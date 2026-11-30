@@ -49,6 +49,7 @@ import { updateEdgeCurves } from './edgeBundling.js';
 import { initZoomEmphasis, refreshNodeZoomEmphasis } from './zoomEmphasis.js';
 import { updateQualityMeasurements } from './qualityMeasurements.js';
 import { initDeviceLabels } from './deviceLabels.js';
+import { initMapExport } from './mapExport.js';
 import { updateAllGroups } from './groupResize.js';
 
 // ─── Утилиты жизненного цикла карты и Socket.IO ────────────────────────────────
@@ -158,6 +159,7 @@ export function initMap(id) {
     // HTML-подписи устройств: слой создаётся до загрузки элементов, чтобы у
     // добавляемых узлов сразу гасилась нативная подпись (без «мигания»).
     initDeviceLabels(cy);
+    registerMapCleanup(initMapExport(cy));
     window.dispatchEvent(new CustomEvent('linkvision:cy-ready', { detail: { cy } }));
 
     // Отмена «телепортации»: если пользователь начал скроллить/зумить/тянуть карту

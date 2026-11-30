@@ -112,6 +112,10 @@
         </button>
     </div>
     {% endif %}
+    <div class="toolbar-group toolbar-section toolbar-section-export">
+        <button type="button" class="toolbar-btn" id="captureMapArea"><i class="fas fa-crop-alt" aria-hidden="true"></i></button>
+        <button type="button" class="toolbar-btn" id="exportFullMap"><i class="fas fa-file-image" aria-hidden="true"></i></button>
+    </div>
     <div class="toolbar-group toolbar-section toolbar-section-view" data-label="{{ _('Вид') }}">
         <button class="toolbar-btn" id="fullscreenBtn" data-map-action="fullscreen" onclick="toggleFullscreen()" title="{{ _('Полноэкранный режим') }}" aria-label="{{ _('Переключить полноэкранный режим') }}">
             <i class="fas fa-expand" aria-hidden="true"></i>
@@ -171,6 +175,7 @@
     <div id="cy-background" class="cy-background"
          data-background="{{ map.background_image or '' }}"></div>
     <div id="cy" class="cy-canvas"
+         data-map-name="{{ map.name }}"
          data-portal-url="{{ url_for('main.follow_map_portal', shape_id=0) }}"
          data-restore-exact-view="{{ 'true' if restore_exact_view else 'false' }}"
          data-pan-x="{{ user_pan_x }}"

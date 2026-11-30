@@ -1,6 +1,17 @@
 /* ============================================================================
 LinkVision - Современный дизайн (финальная версия)
 ============================================================================ */
+.map-export-dialog { width: min(900px, 94vw); max-height: 92dvh; padding: 20px; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; }
+.map-export-dialog::backdrop { background: #0008; }
+.map-export-dialog h2 { font-size: 18px; }
+.map-export-body { overflow: auto; max-height: 65dvh; padding: 12px 0; }
+.map-export-body img { display: block; max-width: 100%; height: auto; }
+.map-export-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.map-export-actions :is(button, select, a) { padding: 7px 12px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-primary); }
+.map-export-actions a { color: var(--accent-color); }
+.map-export-selection { position: absolute; inset: 0; z-index: 30; cursor: crosshair; overflow: hidden; touch-action: none; }
+.map-export-selection > div { display: none; position: absolute; border: 1px solid var(--accent-color); background: transparent; box-shadow: 0 0 0 10000px #0006; pointer-events: none; }
+.toolbar-section-export { order: 7; }
 :root {
   /* Светлая тема */
   --bg-primary: #f1f5f9;
