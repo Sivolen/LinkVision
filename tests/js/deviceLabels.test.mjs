@@ -217,9 +217,9 @@ test('ниже ZOOM_OFF карточки скрываются классом с�
     const container = new El('div'); const cy = makeCy(container);
     const dispose = initDeviceLabels(cy);
     cy.add(makeNode('1', { name: 'a', iconUrl: '/i.png' })); runFrames();
-    cy._zoom = 0.1; cy.emit('viewport'); runFrames();
+    cy._zoom = 0.29; cy.emit('viewport'); runFrames();
     assert.equal(container.children[0].classList.contains('lv-labels--off'), true);
-    cy._zoom = 0.5; cy.emit('viewport'); runFrames();
+    cy._zoom = 0.3; cy.emit('viewport'); runFrames();
     assert.equal(container.children[0].classList.contains('lv-labels--off'), false);
     dispose();
 });
