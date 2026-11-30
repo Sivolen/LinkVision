@@ -42,7 +42,6 @@ export function openShapeModal(shapeNode = null) {
     const appearanceSelect = document.getElementById('shape_portal_shape');
     const currentAppearance = shapeNode?.data('portal_shape') || 'rectangle';
     appearanceSelect.value = currentAppearance;
-    appearanceSelect.dataset.initial = shapeNode?.data('shape_type') === 'map_link' ? currentAppearance : '';
     const widthInput = document.getElementById('shape_width');
     const heightInput = document.getElementById('shape_height');
     const colorInput = document.getElementById('shape_color');
@@ -132,7 +131,14 @@ export function openShapeModal(shapeNode = null) {
         targetSelect.required = isMapLink;
         descriptionInput.required = isMapLink;
     };
-    typeSelect.onchange = updateForm;
+    typeSelect.onchange = () => {
+        if (typeSelect.value === 'map_link') {
+            const size = PORTAL_SIZES[appearanceSelect.value];
+            widthInput.value = size.width;
+            heightInput.value = size.height;
+        }
+        updateForm();
+    };
     updateForm();
     [typeSelect, widthInput, heightInput, colorInput, opacityInput, descriptionInput, fontSizeInput].forEach((el) => {
         if (el) el.disabled = !canEdit;
@@ -197,8 +203,6 @@ export async function saveShape() {
         : { x: 100, y: 100 };
     const appearanceSelect = document.getElementById('shape_portal_shape');
     const appearance = appearanceSelect.value;
-    const size = isMapLink && appearance !== appearanceSelect.dataset.initial
-        ? PORTAL_SIZES[appearance] : null;
     const data = {
         portal_shape: isMapLink ? appearance : null,
         target_map_id: isMapLink ? destination : null,
@@ -206,8 +210,8 @@ export async function saveShape() {
         shape_type: shapeType,
         x: id && shapeEditX !== null ? shapeEditX : newPosition.x,
         y: id && shapeEditY !== null ? shapeEditY : newPosition.y,
-        width: size?.width ?? width,
-        height: size?.height ?? height,
+        width,
+        height,
         color: color,
         opacity: opacity,
         description: description,

@@ -103,6 +103,11 @@ def test_portal_marker_can_change_shape_without_changing_destination(client, log
     assert (marker["portal_shape"], marker["width"], marker["height"]) == ("square", 90, 90)
     assert urlsplit(client.get(f"/map/portal/{portal_id}").location).path == f"/map/{destination}"
 
+    assert client.put(endpoint, json={"width": 240, "height": 160}).status_code == 200
+    shapes = client.get(f"/api/map/{source}/elements").json["shapes"]
+    resized = next(shape for shape in shapes if shape["id"] == portal_id)
+    assert (resized["width"], resized["height"], resized["target_map_id"]) == (240, 160, destination)
+
 
 
 def test_portal_statuses_follow_current_monitoring_and_permissions(client, login, map_ids, app):
