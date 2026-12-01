@@ -51,6 +51,7 @@ export function initMapExport(cy) {
     for (const [button, label] of [[areaButton, text.area], [fullButton, text.full]]) {
         button.title = label; button.setAttribute('aria-label', label);
     }
+    areaButton.setAttribute('aria-pressed', 'false');
     let busy = false, disposed = false, overlay = null, dialog = null, url = null;
     let restore = null, operation = 0;
     const release = () => {
@@ -62,6 +63,9 @@ export function initMapExport(cy) {
         restore?.(); restore = null;
         busy = false;
         areaButton.disabled = fullButton.disabled = false;
+        areaButton.classList.remove('active');
+        areaButton.setAttribute('aria-pressed', 'false');
+        areaButton.title = text.area;
     };
     function modal(title) {
         dialog = document.createElement('dialog'); dialog.className = 'map-export-dialog';
@@ -157,11 +161,19 @@ export function initMapExport(cy) {
             if (stale()) return;
             url = URL.createObjectURL(blob);
             const image = document.createElement('img'); image.src = url; image.alt = full ? text.full : text.area;
-            ui.body.replaceChildren(image);
+            const dimensions = document.createElement('p');
+            dimensions.textContent = `${size.width} × ${size.height} px`;
+            ui.body.replaceChildren(dimensions, image);
             generateButton?.remove();
             const download = document.createElement('a'); download.textContent = text.download;
             download.href = url; download.download = exportFilename(cy.container().dataset.mapName, full ? 'full' : 'area');
-            download.onclick = () => setTimeout(release, 100);
+            download.onclick = () => {
+                // Keep the Blob alive while the browser starts saving a large PNG.
+                const savedUrl = url;
+                url = null;
+                setTimeout(() => { if (!stale()) release(); }, 0);
+                setTimeout(() => URL.revokeObjectURL(savedUrl), 60000);
+            };
             ui.actions.prepend(download);
         } catch (error) {
             if (stale()) return;
@@ -187,7 +199,12 @@ export function initMapExport(cy) {
         ui.actions.prepend(select, create);
     }
     function area() {
+        if (overlay) { release(); return; }
         if (!begin()) return;
+        areaButton.disabled = false;
+        areaButton.classList.add('active');
+        areaButton.setAttribute('aria-pressed', 'true');
+        areaButton.title = `${text.cancel} (Esc)`;
         const container = cy.container();
         overlay = document.createElement('div'); overlay.className = 'map-export-selection';
         overlay.tabIndex = 0;
@@ -216,6 +233,7 @@ export function initMapExport(cy) {
             event.stopPropagation();
             const rect = selectionRect(start, point(event)); start = null;
             overlay.remove(); overlay = null;
+            areaButton.disabled = true;
             const ui = modal(text.area);
             if (rect.width < 8 || rect.height < 8) ui.body.textContent = text.empty;
             else generate(false, rect, 1, ui);

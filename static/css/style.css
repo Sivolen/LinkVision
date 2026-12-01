@@ -12,6 +12,11 @@ LinkVision - Современный дизайн (финальная верси�
 .map-export-selection { position: absolute; inset: 0; z-index: 30; cursor: crosshair; overflow: hidden; touch-action: none; }
 .map-export-selection > div { display: none; position: absolute; border: 1px solid var(--accent-color); background: transparent; box-shadow: 0 0 0 10000px #0006; pointer-events: none; }
 .toolbar-section-export { order: 7; }
+.map-view-layout .toolbar-section-export .toolbar-btn.active {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: var(--accent-on, #fff);
+}
 :root {
   /* Светлая тема */
   --bg-primary: #f1f5f9;

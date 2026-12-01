@@ -4,7 +4,10 @@ export function fullMapScale(width, height, quality) {
     // quality multiplier, independently of the user's viewport or screen size.
     if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0
         || ![1, 2, 4].includes(quality)) throw new Error('export-size');
-    return Math.min(1, 2048 / Math.max(width, height)) * quality;
+    const requested = Math.min(1, 2048 / Math.max(width, height)) * quality;
+    // Reserve room for rounding each side up to a whole pixel.
+    const memoryScale = Math.sqrt(23900000 / (width * height));
+    return Math.min(requested, memoryScale);
 }
 
 export function exportSize(width, height, scale) {
