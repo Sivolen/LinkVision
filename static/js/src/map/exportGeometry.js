@@ -1,4 +1,12 @@
 // Limits include room for Canvas encoding and the preview image in memory.
+export function fullMapScale(width, height, quality) {
+    // Graph units are unbounded. Fit the standard image before applying the
+    // quality multiplier, independently of the user's viewport or screen size.
+    if (![width, height].every(Number.isFinite) || width <= 0 || height <= 0
+        || ![1, 2, 4].includes(quality)) throw new Error('export-size');
+    return Math.min(1, 2048 / Math.max(width, height)) * quality;
+}
+
 export function exportSize(width, height, scale) {
     const w = Math.ceil(width * scale), h = Math.ceil(height * scale);
     if (![w, h, scale].every(Number.isFinite) || w <= 0 || h <= 0

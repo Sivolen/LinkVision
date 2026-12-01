@@ -1,5 +1,5 @@
 import { t } from '../i18n/i18n.js';
-import { exportSize, selectionRect, exportFilename } from './exportGeometry.js';
+import { exportSize, fullMapScale, selectionRect, exportFilename } from './exportGeometry.js';
 
 const messageKeys = ['area', 'full', 'quality', 'standard', 'high', 'maximum',
     'create', 'download', 'cancel', 'busy', 'size', 'error', 'empty', 'icons'];
@@ -127,7 +127,8 @@ export function initMapExport(cy) {
                 });
                 if (!intersects) throw new Error('export-empty');
             }
-            const scale = full ? quality : cy.zoom() * (window.devicePixelRatio || 1);
+            const scale = full ? fullMapScale(bounds.width, bounds.height, quality)
+                : cy.zoom() * (window.devicePixelRatio || 1);
             const size = exportSize(bounds.width, bounds.height, scale);
             canvas = document.createElement('canvas'); Object.assign(canvas, size);
             const ctx = canvas.getContext('2d');
