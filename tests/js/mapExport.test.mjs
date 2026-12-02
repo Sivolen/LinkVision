@@ -65,3 +65,29 @@ assert.equal(zoomEnabled, true);
 dispose();
 assert.equal(keys.size, 0);
 console.log('Area capture active state, toggle cancellation and Escape passed');
+
+const { renderExportGraph } = await import('../../static/js/src/map/exportRenderer.js');
+const draws = [], calls = [];
+let closed = 0;
+globalThis.createImageBitmap = async () => ({ close() { closed++; } });
+const graph = {
+    elements: () => ({ boundingBox: () => ({ x1: -100, y1: -200, w: 2000, h: 1000 }) }),
+    zoom: () => 0.1, pan: () => ({ x: 50, y: 30 }), width: () => 800, height: () => 600,
+    png: async options => { calls.push(options); return new Blob(); },
+    renderTo: () => { throw new Error('viewport-culling renderer must not be used'); }
+};
+const context = { drawImage: (...args) => draws.push(args.slice(1)) };
+await renderExportGraph(context, graph, { x: -124, y: -224 }, 2, true);
+assert.equal(calls[0].full, true);
+assert.equal(calls[0].scale, 2);
+assert.equal(calls[0].maxWidth, 4000);
+assert.deepEqual(draws[0], [48, 48]);
+// Current viewport at graph x=100,y=200 translates to screen x=60,y=50.
+await renderExportGraph(context, graph, { x: 100, y: 200 }, 0.2, false);
+assert.equal(calls[1].scale, 2);
+assert.deepEqual(draws[1], [-120, -100]);
+graph.zoom = () => 4;
+await renderExportGraph(context, graph, { x: -124, y: -224 }, 2, true);
+assert.deepEqual(calls[2], calls[0], 'full export must not depend on camera zoom');
+assert.equal(closed, 3);
+console.log('Full export bypasses viewport culling, area crop preserves coordinates and bitmaps are closed');

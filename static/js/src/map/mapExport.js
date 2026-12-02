@@ -1,5 +1,6 @@
 import { t } from '../i18n/i18n.js';
 import { exportSize, fullMapScale, selectionRect, exportFilename } from './exportGeometry.js';
+import { renderExportGraph } from './exportRenderer.js';
 
 const messageKeys = ['area', 'full', 'quality', 'standard', 'high', 'maximum',
     'create', 'download', 'cancel', 'busy', 'size', 'error', 'empty', 'icons'];
@@ -29,7 +30,7 @@ function readCards(cy, full) {
             for (let i = 0; i < textNode.length; i++) {
                 range.setStart(textNode, i); range.setEnd(textNode, i + 1);
                 const r = range.getBoundingClientRect();
-                let line = groups.find(item => Math.abs(item.top - r.top) < 1);
+                let line = groups.find(item => Math.abs(item.top - r.top) < Math.max(0.001, cy.zoom() * 0.5));
                 if (!line) { line = { top: r.top, text: '' }; groups.push(line); }
                 line.text += textNode.textContent[i];
             }
@@ -137,7 +138,8 @@ export function initMapExport(cy) {
             canvas = document.createElement('canvas'); Object.assign(canvas, size);
             const ctx = canvas.getContext('2d');
             if (!ctx) throw new Error('export-size');
-            cy.renderTo(ctx, scale, { x: -bounds.x * scale, y: -bounds.y * scale }, 1);
+            await renderExportGraph(ctx, cy, bounds, scale, full);
+            if (stale()) return;
             ctx.setTransform(scale, 0, 0, scale, -bounds.x * scale, -bounds.y * scale);
             cards.forEach(c => {
                 ctx.save(); ctx.globalAlpha = c.opacity;
