@@ -84,6 +84,7 @@ function darkColor(original) {
 }
 
 function edgeColor(edge) {
+    if (edge.data('enabled') === false) return isDarkTheme() ? '#8993a2' : '#89919c';
     const original = edge.data('color') || '#6c757d';
     return isDarkTheme() ? darkColor(original) : original;
 }
@@ -441,6 +442,17 @@ export const CY_STYLE = [
             'text-rotation': 'autorotate',
             'text-margin-y': -8,
             ...edgeLabelStyle
+        }
+    },
+    {
+        selector: 'edge[?manual_route]',
+        style: {
+            'curve-style': edge => edge.data('manual_route').mode === 'segments' ? 'segments' : 'unbundled-bezier',
+            'control-point-distances': edge => edge.data('manual_route').points.map(p => p.distance),
+            'control-point-weights': edge => edge.data('manual_route').points.map(p => p.weight),
+            'segment-distances': edge => edge.data('manual_route').points.map(p => p.distance),
+            'segment-weights': edge => edge.data('manual_route').points.map(p => p.weight),
+            'edge-distances': 'node-position',
         }
     },
     {

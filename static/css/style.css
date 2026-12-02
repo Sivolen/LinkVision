@@ -1,6 +1,11 @@
 /* ============================================================================
 LinkVision - Современный дизайн (финальная версия)
 ============================================================================ */
+.link-route-editor { position: absolute; inset: 0; z-index: 35; touch-action: none; }
+.link-route-panel { position: absolute; bottom: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background: var(--bg-secondary); }
+.link-route-panel :is(button, select) { padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px; color: inherit; background: var(--bg-primary); }
+.link-route-handle { position: absolute; width: 24px; height: 24px; transform: translate(-50%, -50%); border: 2px solid var(--accent-color); border-radius: 50%; color: var(--text-primary); background: var(--bg-secondary); cursor: move; touch-action: none; font-size: 11px; }
+.link-route-handle.active { outline: 3px solid color-mix(in srgb, var(--accent-color) 35%, transparent); }
 .map-export-dialog { width: min(900px, 94vw); max-height: 92dvh; padding: 20px; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; }
 .map-export-dialog::backdrop { background: #0008; }
 .map-export-dialog h2 { font-size: 18px; }

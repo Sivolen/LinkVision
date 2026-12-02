@@ -35,6 +35,8 @@ export function openLinkModal(sourceId, targetId) {
     }
     
     document.getElementById('link_id').value = '';
+    document.getElementById('link_enabled').checked = true;
+    document.getElementById('linkEnabledLabel').textContent = t('linkEditing.enabled');
     document.getElementById('link_source').value = sourceId;
     document.getElementById('link_target').value = targetId;
     document.getElementById('link_src_iface').value = 'eth0';
@@ -85,6 +87,8 @@ export function openLinkModalForEdit(edge) {
     document.getElementById('linkDeleteBtn').style.display = 'inline-block';
     document.getElementById('linkDeleteBtn').onclick = () => deleteLink(data.id);
     document.getElementById('link_font_size').value = data.font_size || 8;
+    document.getElementById('link_enabled').checked = data.enabled !== false;
+    document.getElementById('linkEnabledLabel').textContent = t('linkEditing.enabled');
     updateLinkPreview();
     applyLinkModalEditPermission();
     linkModal.show();
@@ -158,6 +162,7 @@ export function confirmCreateLink() {
  * Создать связь с интерфейсами
  */
 function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize) {
+    const enabled = document.getElementById('link_enabled').checked;
     beginSelfUpdate();
 
     http.post('/api/link', {
@@ -170,7 +175,8 @@ function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkTy
         line_color: lineColor,
         line_width: lineWidth,
         line_style: lineStyle,
-        font_size: fontSize
+        font_size: fontSize,
+        enabled,
     })
     .then(data => {
         if (data.id && window.cy) {
@@ -209,7 +215,8 @@ function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkTy
                             color: lineColor,
                             width: lineWidth,
                             style: lineStyle,
-                            font_size: fontSize
+                            font_size: fontSize,
+                            enabled,
                         }
                     });
                 });
@@ -234,6 +241,7 @@ function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkTy
  * Обновить связь
  */
 export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize) {
+    const enabled = document.getElementById('link_enabled').checked;
     const numericId = parseRawId(linkId);
     beginSelfUpdate();
 
@@ -244,7 +252,8 @@ export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, line
         line_color: lineColor,
         line_width: lineWidth,
         line_style: lineStyle,
-        font_size: fontSize
+        font_size: fontSize,
+        enabled,
     })
     .then(data => {
         const edge = window.cy.getElementById(linkId);
@@ -269,11 +278,13 @@ export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, line
                 color: lineColor,
                 width: lineWidth,
                 style: lineStyle,
-                font_size: fontSize
+                font_size: fontSize,
+                enabled,
             });
             
             // Стиль берётся из data через stylesheet; bypass мешал hover-подсветке
             edge.removeStyle('line-color width line-style');
+            window.saveState?.(t('linkEditing.changed'));
             
             window.cy.style().update();
         }

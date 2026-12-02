@@ -17,8 +17,53 @@ from services.notifications import (
     notify_link_deleted,
 )
 from utils.logger import api_logger
+from services.link_routing import validate_link_routing
+from models import Link, db
+from services.map_service import invalidate_map_elements_cache
 
 links_bp = Blueprint("links", __name__)
+
+
+@links_bp.route("/links/appearance", methods=["PUT"])
+@login_required
+def restore_link_appearance():
+    """Restore an undo step atomically, including all changed links."""
+    changes = request.get_json(silent=True)
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 5000:
+        return jsonify({"error": "Expected 1 to 5000 link changes"}), 400
+    links = []
+    ids = set()
+    for change in changes:
+        if not isinstance(change, dict) or type(change.get("id")) is not int or change["id"] in ids:
+            return jsonify({"error": "Invalid link ID"}), 400
+        ids.add(change["id"])
+        try:
+            validate_link_routing(change)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        link = db.session.get(Link, change["id"])
+        if not link:
+            return jsonify({"error": "Link not found"}), 404
+        if not can_edit_map(link.map_id):
+            return jsonify({"error": "Access denied"}), 403
+        links.append((link, change))
+    try:
+        for link, change in links:
+            if "enabled" in change:
+                link.enabled = change["enabled"]
+            if "manual_route" in change:
+                link.manual_route = change["manual_route"]
+        db.session.commit()
+        for map_id in {link.map_id for link, _ in links}:
+            invalidate_map_elements_cache(map_id)
+        for link, _ in links:
+            notify_link_updated(link.map_id, {"id": link.id, "enabled": link.enabled,
+                "manual_route": link.manual_route})
+        return jsonify({"status": "updated"})
+    except Exception:
+        db.session.rollback()
+        api_logger.exception("Failed to restore link appearance")
+        return jsonify({"error": "Internal server error"}), 500
 
 
 @links_bp.route("/link", methods=["POST"])
@@ -26,6 +71,8 @@ links_bp = Blueprint("links", __name__)
 def create_link():
     """Создать связь между устройствами."""
     data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({"error": "Expected a JSON object"}), 400
     required = ["map_id", "source_id", "target_id"]
 
     if not all(k in data for k in required):
@@ -64,6 +111,8 @@ def create_link():
             line_width=data.get("line_width", 2),
             line_style=data.get("line_style", "solid"),
             font_size=data.get("font_size", 8),
+            enabled=data.get("enabled", True),
+            manual_route=data.get("manual_route"),
         )
 
         link_data = {
@@ -76,6 +125,9 @@ def create_link():
             "line_color": link.line_color,
             "line_width": link.line_width,
             "line_style": link.line_style,
+            "enabled": link.enabled,
+            "manual_route": link.manual_route,
+            "font_size": link.font_size,
         }
         notify_link_created(data["map_id"], link_data)
         return jsonify({"id": link.id}), 201
@@ -101,6 +153,12 @@ def update_link(link_id):
         return jsonify({"error": "Доступ запрещён"}), 403
 
     data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({"error": "Expected a JSON object"}), 400
+    try:
+        validate_link_routing(data)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
     try:
         # Сохраняем старые значения для аудита
         old_values = {
@@ -110,6 +168,9 @@ def update_link(link_id):
             "line_color": link.line_color,
             "line_width": link.line_width,
             "line_style": link.line_style,
+            "enabled": link.enabled,
+            "manual_route": link.manual_route,
+            "font_size": link.font_size,
         }
 
         # Сохраняем map_id до обновления
@@ -126,6 +187,9 @@ def update_link(link_id):
             "line_color": link.line_color,
             "line_width": link.line_width,
             "line_style": link.line_style,
+            "enabled": link.enabled,
+            "manual_route": link.manual_route,
+            "font_size": link.font_size,
         }
         notify_link_updated(map_id, link_data)
 
@@ -137,6 +201,9 @@ def update_link(link_id):
             "line_color": link.line_color,
             "line_width": link.line_width,
             "line_style": link.line_style,
+            "enabled": link.enabled,
+            "manual_route": link.manual_route,
+            "font_size": link.font_size,
         }
         log_map_action(
             action="update_link",

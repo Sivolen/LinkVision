@@ -49,6 +49,7 @@ def test_full_migration_validates_marker_and_preserves_data_on_repeat(
     assert len(list(tmp_path.glob("full.db.migration_backup_*"))) == 2
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM device").fetchone()[0] == 1
+        assert conn.execute("SELECT enabled, manual_route, line_color FROM link WHERE id=1").fetchone() == (1, None, '#123456')
 
 
 def _create_legacy_database(path):
@@ -170,6 +171,8 @@ def _create_legacy_database(path):
             ) VALUES (1, 1, 'Legacy device', '192.0.2.10', 1, 1, 1);
             INSERT INTO device_history (device_id, old_status, new_status)
             VALUES (1, 0, 1);
+            INSERT INTO link (id, map_id, source_device_id, target_device_id, line_color)
+            VALUES (1, 1, 1, 1, '#123456');
             """)
         conn.commit()
     finally:

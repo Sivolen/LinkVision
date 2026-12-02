@@ -9,6 +9,7 @@ import { updateAllGroups } from './groupResize.js';
 import { updateAllEdgeLabels } from './edgeLabels.js';
 import { updateEdgeCurves } from './edgeBundling.js';
 import { registerCleanup } from './moduleRegistry.js';
+import { refreshCollapsedLinkStates } from './groupCollapse.js';
 
 let history = [];
 let currentIndex = -1;
@@ -41,7 +42,14 @@ export function initUndoRedo(cy) {
             history = history.slice(0, currentIndex + 1);
         }
 
-        history.push({ positions, viewport, description });
+        const links = {};
+        cy.edges().forEach(edge => {
+            if (!edge.data('isCollapseProxy')) links[edge.id()] = {
+                enabled: edge.data('enabled') !== false,
+                manual_route: structuredClone(edge.data('manual_route') || null)
+            };
+        });
+        history.push({ positions, viewport, description, links });
         const nodeCount = movableNodes.length;
         const historyLimit = nodeCount
             ? Math.max(2, Math.min(MAX_HISTORY, Math.floor(MAX_HISTORY_NODE_SNAPSHOTS / nodeCount)))
@@ -54,13 +62,30 @@ export function initUndoRedo(cy) {
         updateButtons();
     }
 
-    function restoreState(index) {
+    async function restoreState(index) {
+        if (isUndoRedo || window.linkGeometryEditing || window.canEditMap !== true) return;
         if (index < 0 || index >= history.length) return;
         const state = history[index];
         if (!state) return;
 
         isUndoRedo = true;
+        updateButtons();
+        beginSelfUpdate();
         try {
+            const changes = Object.entries(state.links || {}).filter(([id, value]) => {
+                const edge = cy.getElementById(id);
+                return edge.length && (edge.data('enabled') !== false) !== value.enabled
+                    || edge.length && JSON.stringify(edge.data('manual_route') || null) !== JSON.stringify(value.manual_route);
+            });
+            if (changes.length) {
+                await http.put('/api/links/appearance', changes.map(([id, value]) => ({ id: Number(parseRawId(id)), ...value })));
+                if (cy.destroyed()) return;
+                changes.forEach(([id, value]) => {
+                    const edge = cy.getElementById(id);
+                    if (edge.length) { edge.removeStyle('curve-style control-point-distances control-point-weights'); edge.data(structuredClone(value)); }
+                });
+                refreshCollapsedLinkStates(cy);
+            }
             cy.batch(() => {
                 for (const [id, pos] of Object.entries(state.positions)) {
                     const node = cy.getElementById(id);
@@ -95,8 +120,11 @@ export function initUndoRedo(cy) {
             updateButtons();
         } catch (err) {
             console.error('Restore error:', err);
+            showToast(t('toast.errorTitle'), err.message, 'error');
         } finally {
             isUndoRedo = false;
+            endSelfUpdate();
+            updateButtons();
         }
     }
     // Синхронизация позиций устройств и фигур с сервером
@@ -141,7 +169,7 @@ export function initUndoRedo(cy) {
         // карта заблокирована для нас (canEditMap=false), сохранить откат
         // всё равно не получится (бэкенд отклонит), поэтому кнопка тоже
         // должна выглядеть неактивной, а не просто кликабельной вхолостую.
-        const canEdit = window.canEditMap !== false;
+        const canEdit = window.canEditMap !== false && !isUndoRedo && !window.linkGeometryEditing;
         undoBtns.forEach(button => { button.disabled = (currentIndex <= 0) || !canEdit; });
         redoBtns.forEach(button => { button.disabled = (currentIndex >= history.length - 1) || !canEdit; });
     }
@@ -163,7 +191,7 @@ export function initUndoRedo(cy) {
             console.error('flushPendingDragSaves error:', e);
         }
 
-        if (currentIndex > 0) restoreState(currentIndex - 1);
+        if (currentIndex > 0) await restoreState(currentIndex - 1);
         else if (typeof showToast === 'function') showToast(t('undoRedo.nothingUndo'), '', 'info');
     };
 
@@ -174,7 +202,7 @@ export function initUndoRedo(cy) {
             console.error('flushPendingDragSaves error:', e);
         }
 
-        if (currentIndex < history.length - 1) restoreState(currentIndex + 1);
+        if (currentIndex < history.length - 1) await restoreState(currentIndex + 1);
         else if (typeof showToast === 'function') showToast(t('undoRedo.nothingRedo'), '', 'info');
     };
 

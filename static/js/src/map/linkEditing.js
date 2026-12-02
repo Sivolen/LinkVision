@@ -1,0 +1,165 @@
+import { t } from '../i18n/i18n.js';
+import { http } from '../utils/http.js';
+import { showToast } from '../utils/toast.js';
+import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
+import { parseRawId } from './ids.js';
+import { recomputeEdgeCurves } from './edgeBundling.js';
+import { controlPosition, relativeControl } from './linkGeometry.js';
+import { refreshCollapsedLinkStates } from './groupCollapse.js';
+
+let closeEditor = null;
+const pending = new WeakSet();
+const editable = edge => window.canEditMap === true && !window.dragLocked
+    && !edge.removed() && !edge.data('isCollapseProxy');
+
+export async function saveLinkAppearance(edge, changes) {
+    if (!editable(edge) || pending.has(edge)) return false;
+    pending.add(edge);
+    const map = window.currentMapId;
+    beginSelfUpdate();
+    try {
+        await http.put(`/api/link/${parseRawId(edge.id())}`, changes);
+        if (window.currentMapId !== map || edge.removed()) return true;
+        edge.data(changes);
+        refreshCollapsedLinkStates(edge.cy());
+        recomputeEdgeCurves(edge.cy());
+        window.saveState?.(t('linkEditing.changed'));
+        return true;
+    } catch (error) {
+        showToast(t('toast.errorTitle'), error.message || t('common.loadError'), 'error');
+        return false;
+    } finally { pending.delete(edge); endSelfUpdate(); }
+}
+
+export function startLinkEditing(edge) {
+    if (!editable(edge)) return;
+    closeEditor?.();
+    const cy = edge.cy(), source = edge.source(), target = edge.target();
+    if (Math.hypot(target.position().x - source.position().x, target.position().y - source.position().y) < 0.001) {
+        showToast(t('toast.errorTitle'), t('linkEditing.coincident'), 'warning');
+        return;
+    }
+    const original = structuredClone(edge.data('manual_route') || null);
+    const route = structuredClone(original || { mode: 'bezier', points: [{ weight: 0.5, distance: 30 }] });
+    let selected = 0, saving = false, disposed = false;
+    const overlay = document.createElement('div'); overlay.className = 'link-route-editor';
+    // Cytoscape listens on the container. Keep editor gestures from reaching
+    // its node grabbing, box selection and context menu handlers.
+    for (const event of ['pointerdown', 'pointermove', 'pointerup', 'mousedown', 'mousemove',
+        'mouseup', 'click', 'dblclick', 'touchstart', 'touchmove', 'touchend', 'wheel', 'contextmenu']) {
+        overlay.addEventListener(event, e => e.stopPropagation());
+    }
+    const handles = document.createElement('div'); handles.className = 'link-route-handles';
+    const panel = document.createElement('div'); panel.className = 'link-route-panel';
+    panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', t('linkEditing.edit'));
+    const mode = document.createElement('select'); mode.setAttribute('aria-label', t('linkEditing.shape'));
+    mode.append(new Option(t('linkEditing.smooth'), 'bezier'), new Option(t('linkEditing.segments'), 'segments'));
+    mode.value = route.mode;
+    const button = (label, action) => {
+        const el = document.createElement('button'); el.type = 'button'; el.textContent = t(`linkEditing.${label}`);
+        el.onclick = action; panel.append(el); return el;
+    };
+    panel.append(mode);
+    const add = button('add', () => {
+        if (route.points.length >= 16) return;
+        const left = route.points[selected], right = route.points[selected + 1] || { weight: 1, distance: 0 };
+        route.points.splice(selected + 1, 0, { weight: (left.weight + right.weight) / 2, distance: (left.distance + right.distance) / 2 });
+        selected++; preview(); rebuild();
+    });
+    const remove = button('remove', () => {
+        if (route.points.length <= 1) return;
+        route.points.splice(selected, 1); selected = Math.min(selected, route.points.length - 1); preview(); rebuild();
+    });
+    button('save', async () => {
+        if (!editable(edge) || saving) return;
+        saving = true;
+        panel.querySelectorAll('button, select').forEach(el => { el.disabled = true; });
+        // Restore the committed value before taking an undo snapshot or receiving socket echoes.
+        edge.data('manual_route', original);
+        const saved = await saveLinkAppearance(edge, { manual_route: structuredClone(route) });
+        saving = false;
+        if (disposed) return;
+        if (saved) finish(false);
+        else { preview(); panel.querySelectorAll('button, select').forEach(el => { el.disabled = false; }); rebuild(); }
+    });
+    button('cancel', () => { if (!saving) finish(true); });
+    overlay.append(handles, panel); cy.container().append(overlay);
+    const previousZoom = cy.userZoomingEnabled(), previousPan = cy.userPanningEnabled();
+    cy.userZoomingEnabled(false); cy.userPanningEnabled(false);
+    window.linkGeometryEditing = true;
+    window.refreshUndoRedoButtons?.();
+    function preview() {
+        edge.removeStyle('curve-style control-point-distances control-point-weights');
+        edge.data('manual_route', structuredClone(route));
+    }
+    function positionHandles() {
+        const pan = cy.pan(), zoom = cy.zoom();
+        [...handles.children].forEach((el, i) => {
+            const p = controlPosition(source.position(), target.position(), route.points[i]);
+            el.style.left = `${p.x * zoom + pan.x}px`; el.style.top = `${p.y * zoom + pan.y}px`;
+            el.classList.toggle('active', i === selected);
+        });
+    }
+    function rebuild() {
+        handles.replaceChildren();
+        route.points.forEach((point, index) => {
+            const el = document.createElement('button'); el.type = 'button';
+            el.className = 'link-route-handle'; el.textContent = String(index + 1);
+            el.setAttribute('aria-label', `${t('linkEditing.point')} ${index + 1}`);
+            el.onpointerdown = event => {
+                if (saving || event.button !== 0) return;
+                event.preventDefault(); selected = index; positionHandles(); el.setPointerCapture(event.pointerId);
+            };
+            el.onpointermove = event => {
+                if (saving || !el.hasPointerCapture(event.pointerId)) return;
+                const rect = cy.container().getBoundingClientRect(), pan = cy.pan(), zoom = cy.zoom();
+                const p = { x: ((event.clientX - rect.left) * cy.width() / rect.width - pan.x) / zoom,
+                    y: ((event.clientY - rect.top) * cy.height() / rect.height - pan.y) / zoom };
+                route.points[index] = relativeControl(source.position(), target.position(), p);
+                preview(); positionHandles();
+            };
+            el.onpointerup = event => { if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId); };
+            el.onkeydown = event => {
+                const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+                if (!delta || saving) return;
+                event.preventDefault(); selected = index;
+                const p = controlPosition(source.position(), target.position(), route.points[index]);
+                const step = (event.shiftKey ? 10 : 1) / cy.zoom();
+                route.points[index] = relativeControl(source.position(), target.position(), { x: p.x + delta[0] * step, y: p.y + delta[1] * step });
+                preview(); positionHandles();
+            };
+            el.onfocus = () => { selected = index; positionHandles(); };
+            handles.append(el);
+        });
+        add.disabled = route.points.length >= 16; remove.disabled = route.points.length <= 1;
+        positionHandles();
+    }
+    function finish(cancelled) {
+        if (disposed) return;
+        disposed = true;
+        if (cancelled && !edge.removed() && !saving) edge.data('manual_route', original);
+        overlay.remove();
+        if (!cy.destroyed()) { cy.userZoomingEnabled(previousZoom); cy.userPanningEnabled(previousPan); recomputeEdgeCurves(cy); }
+        cy.off('pan zoom position', positionHandles); cy.off('remove', removed);
+        document.removeEventListener('keydown', escape, true);
+        window.removeEventListener('linkvision:edit-permission-changed', permission);
+        window.removeEventListener('linkvision:mode-changed', cancel);
+        window.removeEventListener('linkvision:link-mode-changed', cancel);
+        window.linkGeometryEditing = false; closeEditor = null;
+        window.refreshUndoRedoButtons?.();
+    }
+    const cancel = () => finish(true);
+    const escape = event => { if (event.key === 'Escape' && !saving) { event.preventDefault(); event.stopImmediatePropagation(); finish(true); } };
+    const removed = () => { if (edge.removed()) finish(true); };
+    const permission = () => { if (!editable(edge)) finish(true); };
+    mode.onchange = () => { route.mode = mode.value; preview(); };
+    cy.on('pan zoom position', positionHandles); cy.on('remove', removed);
+    document.addEventListener('keydown', escape, true);
+    window.addEventListener('linkvision:edit-permission-changed', permission);
+    window.addEventListener('linkvision:mode-changed', cancel);
+    window.addEventListener('linkvision:link-mode-changed', cancel);
+    closeEditor = cancel;
+    preview(); rebuild(); mode.focus();
+}
+
+export function cleanupLinkEditing() { closeEditor?.(); }

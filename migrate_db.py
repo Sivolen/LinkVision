@@ -262,6 +262,12 @@ def _ensure_supported_schema_objects(conn):
     _migrate_nested_groups(conn)
     _ensure_permission_tables(conn)
     _ensure_map_layers(conn)
+    if "link" in _table_names(conn):
+        link_columns = _columns(conn, "link")
+        if "enabled" not in link_columns:
+            conn.execute(text("ALTER TABLE link ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT 1"))
+        if "manual_route" not in link_columns:
+            conn.execute(text("ALTER TABLE link ADD COLUMN manual_route JSON"))
     if "map_shape" in _table_names(conn):
         shape_columns = _columns(conn, "map_shape")
         if "target_map_id" not in shape_columns:

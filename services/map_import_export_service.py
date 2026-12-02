@@ -16,6 +16,7 @@ from models import (
 )
 from services.permissions import can_edit_map
 from utils.logger import api_logger
+from services.link_routing import validate_link_routing
 
 
 def _check_map_edit_permission(map_id: int) -> None:
@@ -64,6 +65,8 @@ def export_map_data(map_id: int) -> dict:
             "line_color": link.line_color,
             "line_width": link.line_width,
             "line_style": link.line_style,
+            "enabled": link.enabled,
+            "manual_route": link.manual_route,
             "font_size": link.font_size,
         }
         for link in map_obj.links
@@ -180,6 +183,10 @@ def import_map(data: dict, current_user) -> Map:
             raise ValueError(f"Поле '{field}' должно быть массивом")
 
     groups_data = data.get("groups", [])
+    for link_data in data.get("links", []):
+        if not isinstance(link_data, dict):
+            raise ValueError("Invalid link")
+        validate_link_routing(link_data)
     shapes_data = data.get("shapes", [])
     _validate_groups(groups_data)
 
@@ -290,6 +297,7 @@ def import_map(data: dict, current_user) -> Map:
         device_id_map[old_device_key] = dev.id
 
     for link_data in data.get("links", []):
+        validate_link_routing(link_data)
         src_old = link_data.get("source_device_id")
         tgt_old = link_data.get("target_device_id")
         src_id = device_id_map.get(_id_key(src_old)) if src_old is not None else None
@@ -310,6 +318,8 @@ def import_map(data: dict, current_user) -> Map:
                 line_color=link_data.get("line_color", "#6c757d"),
                 line_width=link_data.get("line_width", 2),
                 line_style=link_data.get("line_style", "solid"),
+                enabled=link_data.get("enabled", True),
+                manual_route=link_data.get("manual_route"),
                 font_size=link_data.get("font_size", 8),
             )
         )

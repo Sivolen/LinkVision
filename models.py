@@ -164,6 +164,8 @@ class Link(db.Model):
     line_color = db.Column(db.String(7), default="#6c757d")  # hex-код цвета
     line_width = db.Column(db.Integer, default=2)  # толщина линии в пикселях
     line_style = db.Column(db.String(10), default="solid")  # solid, dashed, dotted
+    enabled = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
+    manual_route = db.Column(db.JSON, nullable=True)
     font_size = db.Column(db.Integer, default=8)
 
 

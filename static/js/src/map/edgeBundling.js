@@ -46,7 +46,7 @@ export function recomputeEdgeCurves(cy) {
 
             // Настоящие мульти-рёбра одной пары Cytoscape разводит сам (bezier в
             // styles.js) — их не трогаем.
-            const edges = node.connectedEdges().filter(e => e.parallelEdges().length <= 1);
+            const edges = node.connectedEdges().filter(e => !e.data('manual_route') && e.parallelEdges().length <= 1);
             if (edges.length < 2) return;
 
             // Группируем по НАПРАВЛЕННОМУ курсу [0, 360). Это ключевое отличие от

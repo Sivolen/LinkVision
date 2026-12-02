@@ -49,6 +49,8 @@ import { updateEdgeCurves } from './edgeBundling.js';
 import { initZoomEmphasis, refreshNodeZoomEmphasis } from './zoomEmphasis.js';
 import { updateQualityMeasurements } from './qualityMeasurements.js';
 import { initDeviceLabels } from './deviceLabels.js';
+import { cleanupLinkEditing } from './linkEditing.js';
+import { refreshCollapsedLinkStates } from './groupCollapse.js';
 import { initMapExport } from './mapExport.js';
 import { updateAllGroups } from './groupResize.js';
 
@@ -155,7 +157,8 @@ export function initMap(id) {
 
     const cy = initCy(mapId);
     window.cy = cy;
-    registerMapCleanup(initResync(cy, { isExtraBusy: isLinkMode }));
+    registerMapCleanup(cleanupLinkEditing);
+    registerMapCleanup(initResync(cy, { isExtraBusy: () => isLinkMode() || window.linkGeometryEditing === true }));
     // HTML-подписи устройств: слой создаётся до загрузки элементов, чтобы у
     // добавляемых узлов сразу гасилась нативная подпись (без «мигания»).
     initDeviceLabels(cy);
@@ -488,6 +491,7 @@ export function initMap(id) {
     // Обновление связи
     onMapEvent(window.socket, mapId, 'link_updated', (data) => {
         updateLinkInGraph(data.link);
+        refreshCollapsedLinkStates(cy);
         if (typeof window.updateEdgeCurves === 'function') window.updateEdgeCurves();
     });
 

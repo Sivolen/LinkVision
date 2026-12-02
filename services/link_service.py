@@ -4,6 +4,7 @@
 
 from models import Link, db
 from utils.logger import api_logger
+from .link_routing import validate_link_routing
 
 
 def get_link_by_id(link_id: int):
@@ -22,8 +23,11 @@ def create_link(
     line_width: int = 2,
     line_style: str = "solid",
     font_size: int = 8,
+    enabled: bool = True,
+    manual_route: dict = None,
 ) -> Link:
     """Создать связь между устройствами."""
+    validate_link_routing({"enabled": enabled, "manual_route": manual_route})
     link = Link(
         map_id=map_id,
         source_device_id=source_id,
@@ -35,6 +39,8 @@ def create_link(
         line_width=line_width,
         line_style=line_style,
         font_size=font_size,
+        enabled=enabled,
+        manual_route=manual_route,
     )
     db.session.add(link)
     db.session.commit()
@@ -58,6 +64,7 @@ def create_link(
 
 def update_link(link_id: int, **kwargs) -> Link:
     """Обновить поля связи."""
+    validate_link_routing(kwargs)
     link = Link.query.get_or_404(link_id)
 
     if "font_size" in kwargs:
@@ -70,6 +77,8 @@ def update_link(link_id: int, **kwargs) -> Link:
         "line_color",
         "line_width",
         "line_style",
+        "enabled",
+        "manual_route",
     ]:
         if field in kwargs:
             setattr(link, field, kwargs[field])

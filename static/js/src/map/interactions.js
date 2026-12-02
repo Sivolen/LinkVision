@@ -1,6 +1,7 @@
 // interactions.js – перетаскивание узлов, клики, групповое перемещение
 import { getCy } from './core.js';
 import { openLayerMembership } from './layers.js';
+import { startLinkEditing, saveLinkAppearance } from './linkEditing.js';
 import { canAcknowledge, toggleAcknowledgment } from './deviceAck.js';
 import { t } from '../i18n/i18n.js';
 import { boundNodePosition, getBgDimensions } from './background.js';
@@ -921,6 +922,12 @@ export function initInteractions(cy) {
             }}
         ];
         if (window.canEditMap === true && window.dragLocked !== true && !edge.data('isCollapseProxy')) {
+            items.push(
+                { icon: 'fa-bezier-curve', label: t('linkEditing.edit'), action: () => startLinkEditing(edge) },
+                { icon: 'fa-magic', label: t('linkEditing.automatic'), action: () => saveLinkAppearance(edge, { manual_route: null }) },
+                { icon: 'fa-power-off', label: t(edge.data('enabled') === false ? 'linkEditing.enable' : 'linkEditing.disable'),
+                    action: () => saveLinkAppearance(edge, { enabled: edge.data('enabled') === false }) }
+            );
             items.push({ icon: 'fa-layer-group', label: t('layers.membership'), action: () => openLayerMembership(edge) });
         }
         showContextMenu(items, x, y);

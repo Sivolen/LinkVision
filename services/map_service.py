@@ -676,6 +676,8 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
                     "color": link.line_color,
                     "width": link.line_width,
                     "style": link.line_style,
+                    "enabled": link.enabled,
+                    "manual_route": link.manual_route,
                     "font_size": link.font_size,
                 },
             }

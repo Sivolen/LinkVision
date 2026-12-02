@@ -191,6 +191,7 @@ function syncProxyEdges(cy) {
                 label: count === 1 ? first.data('label') : `× ${count}`,
                 font_size: first.data('font_size'),
                 color: first.data('color'),
+                enabled: bucket.edges.some(edge => edge.data('enabled') !== false),
                 width: first.data('width'),
                 style: 'dashed',
             },
@@ -216,6 +217,16 @@ export function aggregateGroupStatus(groupNode) {
         if (isWorseGroupStatus(status, worst)) worst = status;
     });
     return worst;
+}
+
+export function refreshCollapsedLinkStates(cy) {
+    cy.edges('[?isCollapseProxy]').forEach(proxy => {
+        const enabled = (proxy.data('originalEdgeIds') || []).some(id => {
+            const edge = cy.getElementById(id);
+            return edge.length && edge.data('enabled') !== false;
+        });
+        if (proxy.data('enabled') !== enabled) proxy.data('enabled', enabled);
+    });
 }
 
 /**
