@@ -22,6 +22,9 @@ const PORTAL_SIZES = {
     rectangle: { width: 145, height: 48 },
     square: { width: 90, height: 90 },
     circle: { width: 96, height: 96 },
+    ellipse: { width: 96, height: 96 },
+    triangle: { width: 100, height: 90 },
+    diamond: { width: 100, height: 100 },
 };
 
 /**
@@ -40,7 +43,8 @@ export function openShapeModal(shapeNode = null) {
     const targetField = document.getElementById('shapeTargetMapField');
     const appearanceField = document.getElementById('shapePortalAppearanceField');
     const appearanceSelect = document.getElementById('shape_portal_shape');
-    const currentAppearance = shapeNode?.data('portal_shape') || 'rectangle';
+    const storedAppearance = shapeNode?.data('portal_shape') || 'rectangle';
+    const currentAppearance = storedAppearance === 'ellipse' ? 'circle' : storedAppearance;
     appearanceSelect.value = currentAppearance;
     const widthInput = document.getElementById('shape_width');
     const heightInput = document.getElementById('shape_height');
@@ -131,12 +135,15 @@ export function openShapeModal(shapeNode = null) {
         targetSelect.required = isMapLink;
         descriptionInput.required = isMapLink;
     };
+    const applyShapeSize = () => {
+        const appearance = typeSelect.value === 'map_link' ? appearanceSelect.value : typeSelect.value;
+        const size = PORTAL_SIZES[appearance] || PORTAL_SIZES.rectangle;
+        widthInput.value = size.width;
+        heightInput.value = size.height;
+    };
+    appearanceSelect.onchange = applyShapeSize;
     typeSelect.onchange = () => {
-        if (typeSelect.value === 'map_link') {
-            const size = PORTAL_SIZES[appearanceSelect.value];
-            widthInput.value = size.width;
-            heightInput.value = size.height;
-        }
+        applyShapeSize();
         updateForm();
     };
     updateForm();

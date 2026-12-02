@@ -478,8 +478,9 @@ export const CY_STYLE = [
                 const shapeType = node.data('shape_type');
                 if (shapeType === 'map_link') {
                     const appearance = node.data('portal_shape');
-                    if (appearance === 'circle') return 'ellipse';
+                    if (appearance === 'circle' || appearance === 'ellipse') return 'ellipse';
                     if (appearance === 'square') return 'rectangle';
+                    if (appearance === 'triangle' || appearance === 'diamond') return appearance;
                     return 'roundrectangle';
                 }
                 return shapeType === 'circle' ? 'ellipse' : shapeType;

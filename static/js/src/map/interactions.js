@@ -569,6 +569,9 @@ export function initInteractions(cy) {
 
     cy.on('dbltap', 'node', function(evt) {
         const node = evt.target;
+        // The tap handler already starts navigation. A second tap must not
+        // open the generic shape editor while the destination is loading.
+        if (node.data('shape_type') === 'map_link') return;
         if (node.data('isGroup')) {
             // Сворачивание/разворачивание группы по двойному клику.
             // У свёрнутой группы children() пуст (потомки скрыты), поэтому

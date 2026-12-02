@@ -84,7 +84,8 @@ def export_map_data(map_id: int) -> dict:
         {
             "id": shape.id,
             "shape_type": (
-                {"circle": "ellipse", "square": "square"}.get(shape.portal_shape, "rectangle")
+                {"circle": "ellipse", "ellipse": "ellipse", "square": "square",
+                 "triangle": "triangle", "diamond": "diamond"}.get(shape.portal_shape, "rectangle")
                 if shape.shape_type == "map_link" else shape.shape_type
             ),
             "x": shape.x,

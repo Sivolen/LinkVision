@@ -110,6 +110,22 @@ def test_portal_marker_can_change_shape_without_changing_destination(client, log
 
 
 
+def test_portal_supports_shape_palette(client, login, map_ids, app):
+    login("testuser")
+    source, destination = map_ids["Own Map"], map_ids["Shared Viewer Map"]
+    for appearance in ("triangle", "diamond", "ellipse"):
+        response = client.post("/api/shape", json={
+            **portal_data(source, destination), "portal_shape": appearance,
+        })
+        assert response.status_code == 201
+        shape_id = response.json["id"]
+        with app.app_context():
+            shape = db.session.get(MapShape, shape_id)
+            assert shape.portal_shape == appearance
+            exported = next(s for s in export_map_data(source)["shapes"] if s["id"] == shape_id)
+            assert exported["shape_type"] == appearance
+
+
 def test_portal_statuses_follow_current_monitoring_and_permissions(client, login, map_ids, app):
     source, destination, forbidden = (map_ids[key] for key in (
         "Own Map", "Shared Viewer Map", "Foreign Map",

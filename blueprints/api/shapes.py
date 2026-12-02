@@ -45,7 +45,9 @@ def _portal_fields(data, source_map_id, previous=None):
         if "shape_type" in data or "portal_shape" in data:
             data["portal_shape"] = None
         return None
-    if "portal_shape" in data and data["portal_shape"] not in ("rectangle", "square", "circle"):
+    if "portal_shape" in data and data["portal_shape"] not in (
+        "rectangle", "square", "circle", "ellipse", "triangle", "diamond"
+    ):
         return jsonify({"error": "Invalid map link appearance"}), 400
     has_destination = "target_map_id" in data
     creating_portal = not previous or previous.shape_type != "map_link"
