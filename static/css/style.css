@@ -1,7 +1,11 @@
 /* ============================================================================
 LinkVision - Современный дизайн (финальная версия)
 ============================================================================ */
-.link-route-editor { position: absolute; inset: 0; z-index: 35; touch-action: none; }
+.link-route-editor { position: absolute; inset: 0; z-index: 35; touch-action: none; cursor: grab; }
+.link-route-editor.panning { cursor: grabbing; }
+.cy-canvas:has(.link-route-editor) { z-index: 7; }
+.link-route-panel { cursor: default; }
+.link-route-hint { flex-basis: 100%; color: var(--text-secondary); font-size: 12px; }
 .link-route-panel { position: absolute; bottom: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background: var(--bg-secondary); }
 .link-route-panel :is(button, select) { padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px; color: inherit; background: var(--bg-primary); }
 .link-route-handle { position: absolute; width: 24px; height: 24px; transform: translate(-50%, -50%); border: 2px solid var(--accent-color); border-radius: 50%; color: var(--text-primary); background: var(--bg-secondary); cursor: move; touch-action: none; font-size: 11px; }

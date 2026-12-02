@@ -4,8 +4,9 @@ import { showToast } from '../utils/toast.js';
 import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { parseRawId } from './ids.js';
 import { recomputeEdgeCurves } from './edgeBundling.js';
-import { controlPosition, relativeControl, curveHandlePosition, controlForHandle } from './linkGeometry.js';
+import { controlPosition, relativeControl, curveHandlePosition, controlForHandle, visibleHandlePosition } from './linkGeometry.js';
 import { refreshCollapsedLinkStates } from './groupCollapse.js';
+import { markUserInteracted } from './background.js';
 
 let closeEditor = null;
 const pending = new WeakSet();
@@ -62,9 +63,29 @@ export function startLinkEditing(edge) {
     panel.append(mode);
     const add = button('add', () => {
         if (route.points.length >= 16) return;
+        const zoom = cy.zoom(), pan = cy.pan();
+        const current = handlePosition(selected);
+        const next = selected + 1 < route.points.length ? handlePosition(selected + 1) : target.position();
+        const dx = (next.x - current.x) * zoom, dy = (next.y - current.y) * zoom;
+        const length = Math.hypot(dx, dy);
+        // Keep the new handle near the selected one, even if the next node
+        // is far outside the viewport. Leave room for the editor panel.
+        const width = cy.width(), height = Math.max(48, cy.height() - (panel.offsetHeight || 52) - 24);
+        const preferred = {
+            x: current.x * zoom + pan.x + (length > 1 ? dx / length * Math.min(80, length / 2) : 48),
+            y: current.y * zoom + pan.y + (length > 1 ? dy / length * Math.min(80, length / 2) : 0)
+        };
+        const occupied = route.points.map((_, i) => {
+            const p = handlePosition(i);
+            return { x: p.x * zoom + pan.x, y: p.y * zoom + pan.y };
+        });
+        const { x, y } = visibleHandlePosition(preferred,
+            { left: 24, top: 24, right: Math.max(24, width - 24), bottom: height - 24 }, occupied);
         const left = route.points[selected], right = route.points[selected + 1] || { weight: 1, distance: 0 };
         route.points.splice(selected + 1, 0, { weight: (left.weight + right.weight) / 2, distance: (left.distance + right.distance) / 2 });
-        selected++; preview(); rebuild();
+        selected++; preview();
+        moveHandle(selected, { x: (x - pan.x) / zoom, y: (y - pan.y) / zoom });
+        rebuild(); handles.children[selected].focus({ preventScroll: true });
     });
     const remove = button('remove', () => {
         if (route.points.length <= 1) return;
@@ -83,9 +104,39 @@ export function startLinkEditing(edge) {
         else { preview(); panel.querySelectorAll('button, select').forEach(el => { el.disabled = false; }); rebuild(); }
     });
     button('cancel', () => { if (!saving) finish(true); });
+    const hint = document.createElement('span'); hint.className = 'link-route-hint';
+    hint.textContent = t('linkEditing.navigation'); panel.append(hint);
     overlay.append(handles, panel); cy.container().append(overlay);
     const previousZoom = cy.userZoomingEnabled(), previousPan = cy.userPanningEnabled();
-    cy.userZoomingEnabled(false); cy.userPanningEnabled(false);
+    const previousPanning = cy.panningEnabled();
+    cy.userZoomingEnabled(true); cy.userPanningEnabled(true); cy.panningEnabled(true);
+    // The overlay protects devices from accidental dragging while routing.
+    // Pan the viewport ourselves when the gesture starts on its empty area.
+    let panGesture = null;
+    const renderedPointer = event => {
+        const rect = cy.container().getBoundingClientRect();
+        return { x: (event.clientX - rect.left) * cy.width() / rect.width,
+            y: (event.clientY - rect.top) * cy.height() / rect.height };
+    };
+    overlay.onpointerdown = event => {
+        if (event.button !== 0 || (event.target !== overlay && event.target !== handles)) return;
+        event.preventDefault(); markUserInteracted();
+        panGesture = { pointerId: event.pointerId, start: renderedPointer(event), pan: { ...cy.pan() } };
+        overlay.setPointerCapture(event.pointerId);
+        overlay.classList.toggle('panning', true);
+    };
+    overlay.onpointermove = event => {
+        if (!panGesture || event.pointerId !== panGesture.pointerId) return;
+        const p = renderedPointer(event);
+        cy.pan({ x: panGesture.pan.x + p.x - panGesture.start.x, y: panGesture.pan.y + p.y - panGesture.start.y });
+    };
+    const endPan = () => {
+        const pointerId = panGesture?.pointerId;
+        panGesture = null;
+        if (pointerId !== undefined && overlay.hasPointerCapture(pointerId)) overlay.releasePointerCapture(pointerId);
+        overlay.classList.toggle('panning', false);
+    };
+    overlay.onpointerup = overlay.onpointercancel = overlay.onlostpointercapture = endPan;
     window.linkGeometryEditing = true;
     window.refreshUndoRedoButtons?.();
     function preview() {
@@ -118,6 +169,7 @@ export function startLinkEditing(edge) {
     }
     function positionHandles() {
         const pan = cy.pan(), zoom = cy.zoom();
+        edge.style('text-margin-y', -24 / zoom);
         [...handles.children].forEach((el, i) => {
             const p = handlePosition(i);
             el.style.left = `${p.x * zoom + pan.x}px`; el.style.top = `${p.y * zoom + pan.y}px`;
@@ -165,14 +217,19 @@ export function startLinkEditing(edge) {
     function finish(cancelled) {
         if (disposed) return;
         disposed = true;
+        endPan();
+        cy.off('pan zoom position', positionHandles);
         if (!edge.removed()) {
             edge.removeClass('lv-route-dragging');
             edge.removeStyle('text-rotation text-margin-y');
         }
         if (cancelled && !edge.removed() && !saving) edge.data('manual_route', original);
         overlay.remove();
-        if (!cy.destroyed()) { cy.userZoomingEnabled(previousZoom); cy.userPanningEnabled(previousPan); recomputeEdgeCurves(cy); }
-        cy.off('pan zoom position', positionHandles); cy.off('remove', removed);
+        if (!cy.destroyed()) {
+            cy.userZoomingEnabled(previousZoom); cy.userPanningEnabled(previousPan);
+            cy.panningEnabled(previousPanning); recomputeEdgeCurves(cy);
+        }
+        cy.off('remove', removed);
         document.removeEventListener('keydown', escape, true);
         window.removeEventListener('linkvision:edit-permission-changed', permission);
         window.removeEventListener('linkvision:mode-changed', cancel);

@@ -32,3 +32,22 @@ export function controlForHandle(source, target, controls, index, position) {
 }
 
 function midpoint(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+
+export function visibleHandlePosition(preferred, bounds, occupied) {
+    const clamp = p => ({ x: Math.max(bounds.left, Math.min(bounds.right, p.x)),
+        y: Math.max(bounds.top, Math.min(bounds.bottom, p.y)) });
+    const clearance = p => Math.min(...occupied.map(other => Math.hypot(p.x - other.x, p.y - other.y)));
+    const origin = clamp(preferred);
+    let best = origin, bestClearance = clearance(origin);
+    if (bestClearance >= 36) return best;
+    for (const radius of [48, 80, 120]) {
+        for (let direction = 0; direction < 8; direction++) {
+            const angle = direction * Math.PI / 4;
+            const candidate = clamp({ x: origin.x + Math.cos(angle) * radius, y: origin.y + Math.sin(angle) * radius });
+            const space = clearance(candidate);
+            if (space >= 36) return candidate;
+            if (space > bestClearance) { best = candidate; bestClearance = space; }
+        }
+    }
+    return best;
+}

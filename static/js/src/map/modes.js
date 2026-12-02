@@ -59,6 +59,7 @@ export function initModes(instance) {
             || !activeCy.zoomingEnabled()
             || !activeCy.userZoomingEnabled()
             || event.buttons
+            || event.target?.closest?.('.link-route-panel')
             || !container?.contains(event.target)
         ) return;
 

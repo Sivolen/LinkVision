@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { relativeControl, controlPosition, curveHandlePosition, controlForHandle } from '../../static/js/src/map/linkGeometry.js';
+import { relativeControl, controlPosition, curveHandlePosition, controlForHandle, visibleHandlePosition } from '../../static/js/src/map/linkGeometry.js';
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
 globalThis.document = { documentElement: { getAttribute: () => 'light' }, getElementById: () => null };
 const require = createRequire(import.meta.url);
@@ -27,6 +27,13 @@ for (const controls of [[{ x: 50, y: 80 }], [{ x: 20, y: 60 }, { x: 70, y: -30 }
     }
 }
 assert.deepEqual(curveHandlePosition({ x: 0, y: 0 }, { x: 100, y: 0 }, [{ x: 50, y: 80 }], 0), { x: 50, y: 40 });
+const bounds = { left: 24, top: 24, right: 776, bottom: 500 };
+for (const existing of [{ x: 776, y: 24 }, { x: 776, y: 500 }, { x: 24, y: 24 }]) {
+    const placed = visibleHandlePosition(existing, bounds, [existing]);
+    assert.ok(placed.x >= bounds.left && placed.x <= bounds.right);
+    assert.ok(placed.y >= bounds.top && placed.y <= bounds.bottom);
+    assert.ok(Math.hypot(placed.x - existing.x, placed.y - existing.y) >= 36, 'new point must not hide under an existing point at viewport edges');
+}
 const route = { mode: 'segments', points: [{ weight: 0.5, distance: 45 }] };
 const cy = cytoscape({ headless: true, styleEnabled: true, style: CY_STYLE,
     layout: { name: 'preset' }, elements: [
