@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { relativeControl, controlPosition } from '../../static/js/src/map/linkGeometry.js';
+import { relativeControl, controlPosition, curveHandlePosition, controlForHandle } from '../../static/js/src/map/linkGeometry.js';
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
 globalThis.document = { documentElement: { getAttribute: () => 'light' }, getElementById: () => null };
 const require = createRequire(import.meta.url);
@@ -13,6 +13,20 @@ for (const [source, target] of [[{ x: 0, y: 0 }, { x: 100, y: 0 }], [{ x: 20, y:
     assert.ok(Math.abs(actual.weight - point.weight) < 1e-8);
     assert.ok(Math.abs(actual.distance - point.distance) < 1e-8);
 }
+// Handles sit on the quadratic curve and dragging them reaches the requested point.
+for (const controls of [[{ x: 50, y: 80 }], [{ x: 20, y: 60 }, { x: 70, y: -30 }],
+    [{ x: 20, y: 60 }, { x: 50, y: -30 }, { x: 80, y: 90 }]]) {
+    const source = { x: 0, y: 0 }, target = { x: 100, y: 0 };
+    for (let i = 0; i < controls.length; i++) {
+        const desired = { x: 40, y: 75 };
+        const moved = controls.map(p => ({ ...p }));
+        moved[i] = controlForHandle(source, target, controls, i, desired);
+        const actual = curveHandlePosition(source, target, moved, i);
+        assert.ok(Math.abs(actual.x - desired.x) < 1e-8);
+        assert.ok(Math.abs(actual.y - desired.y) < 1e-8);
+    }
+}
+assert.deepEqual(curveHandlePosition({ x: 0, y: 0 }, { x: 100, y: 0 }, [{ x: 50, y: 80 }], 0), { x: 50, y: 40 });
 const route = { mode: 'segments', points: [{ weight: 0.5, distance: 45 }] };
 const cy = cytoscape({ headless: true, styleEnabled: true, style: CY_STYLE,
     layout: { name: 'preset' }, elements: [

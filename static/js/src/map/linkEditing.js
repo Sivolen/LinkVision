@@ -4,7 +4,7 @@ import { showToast } from '../utils/toast.js';
 import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { parseRawId } from './ids.js';
 import { recomputeEdgeCurves } from './edgeBundling.js';
-import { controlPosition, relativeControl } from './linkGeometry.js';
+import { controlPosition, relativeControl, curveHandlePosition, controlForHandle } from './linkGeometry.js';
 import { refreshCollapsedLinkStates } from './groupCollapse.js';
 
 let closeEditor = null;
@@ -91,11 +91,35 @@ export function startLinkEditing(edge) {
     function preview() {
         edge.removeStyle('curve-style control-point-distances control-point-weights');
         edge.data('manual_route', structuredClone(route));
+        edge.style({ 'text-rotation': 'none', 'text-margin-y': -24 / cy.zoom() });
+    }
+    function curveGeometry() {
+        return { source: (!cy.headless() && edge.sourceEndpoint?.()) || source.position(),
+            target: (!cy.headless() && edge.targetEndpoint?.()) || target.position(),
+            controls: route.points.map(point => controlPosition(source.position(), target.position(), point)) };
+    }
+    function handlePosition(index) {
+        const geometry = curveGeometry();
+        return route.mode === 'segments' ? geometry.controls[index]
+            : curveHandlePosition(geometry.source, geometry.target, geometry.controls, index);
+    }
+    function moveHandle(index, position) {
+        // Endpoint intersections change slightly with the curve tangent.
+        // Re-evaluate them to keep the grabbed point under the pointer.
+        const iterations = route.mode === 'bezier' ? 4 : 1;
+        for (let step = 0; step < iterations; step++) {
+            const geometry = curveGeometry();
+            const control = route.mode === 'segments' ? position
+                : controlForHandle(geometry.source, geometry.target, geometry.controls, index, position);
+            route.points[index] = relativeControl(source.position(), target.position(), control);
+            preview();
+        }
+        positionHandles();
     }
     function positionHandles() {
         const pan = cy.pan(), zoom = cy.zoom();
         [...handles.children].forEach((el, i) => {
-            const p = controlPosition(source.position(), target.position(), route.points[i]);
+            const p = handlePosition(i);
             el.style.left = `${p.x * zoom + pan.x}px`; el.style.top = `${p.y * zoom + pan.y}px`;
             el.classList.toggle('active', i === selected);
         });
@@ -109,24 +133,28 @@ export function startLinkEditing(edge) {
             el.onpointerdown = event => {
                 if (saving || event.button !== 0) return;
                 event.preventDefault(); selected = index; positionHandles(); el.setPointerCapture(event.pointerId);
+                edge.addClass('lv-route-dragging');
             };
             el.onpointermove = event => {
                 if (saving || !el.hasPointerCapture(event.pointerId)) return;
                 const rect = cy.container().getBoundingClientRect(), pan = cy.pan(), zoom = cy.zoom();
                 const p = { x: ((event.clientX - rect.left) * cy.width() / rect.width - pan.x) / zoom,
                     y: ((event.clientY - rect.top) * cy.height() / rect.height - pan.y) / zoom };
-                route.points[index] = relativeControl(source.position(), target.position(), p);
-                preview(); positionHandles();
+                moveHandle(index, p);
             };
-            el.onpointerup = event => { if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId); };
+            el.onpointerup = event => {
+                if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+                edge.removeClass('lv-route-dragging');
+            };
+            el.onpointercancel = () => edge.removeClass('lv-route-dragging');
+            el.onlostpointercapture = () => edge.removeClass('lv-route-dragging');
             el.onkeydown = event => {
                 const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
                 if (!delta || saving) return;
                 event.preventDefault(); selected = index;
-                const p = controlPosition(source.position(), target.position(), route.points[index]);
+                const p = handlePosition(index);
                 const step = (event.shiftKey ? 10 : 1) / cy.zoom();
-                route.points[index] = relativeControl(source.position(), target.position(), { x: p.x + delta[0] * step, y: p.y + delta[1] * step });
-                preview(); positionHandles();
+                moveHandle(index, { x: p.x + delta[0] * step, y: p.y + delta[1] * step });
             };
             el.onfocus = () => { selected = index; positionHandles(); };
             handles.append(el);
@@ -137,6 +165,10 @@ export function startLinkEditing(edge) {
     function finish(cancelled) {
         if (disposed) return;
         disposed = true;
+        if (!edge.removed()) {
+            edge.removeClass('lv-route-dragging');
+            edge.removeStyle('text-rotation text-margin-y');
+        }
         if (cancelled && !edge.removed() && !saving) edge.data('manual_route', original);
         overlay.remove();
         if (!cy.destroyed()) { cy.userZoomingEnabled(previousZoom); cy.userPanningEnabled(previousPan); recomputeEdgeCurves(cy); }
@@ -152,7 +184,7 @@ export function startLinkEditing(edge) {
     const escape = event => { if (event.key === 'Escape' && !saving) { event.preventDefault(); event.stopImmediatePropagation(); finish(true); } };
     const removed = () => { if (edge.removed()) finish(true); };
     const permission = () => { if (!editable(edge)) finish(true); };
-    mode.onchange = () => { route.mode = mode.value; preview(); };
+    mode.onchange = () => { route.mode = mode.value; preview(); positionHandles(); };
     cy.on('pan zoom position', positionHandles); cy.on('remove', removed);
     document.addEventListener('keydown', escape, true);
     window.addEventListener('linkvision:edit-permission-changed', permission);

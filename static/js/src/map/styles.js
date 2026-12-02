@@ -447,6 +447,7 @@ export const CY_STYLE = [
     {
         selector: 'edge[?manual_route]',
         style: {
+            'text-rotation': 'none',
             'curve-style': edge => edge.data('manual_route').mode === 'segments' ? 'segments' : 'unbundled-bezier',
             'control-point-distances': edge => edge.data('manual_route').points.map(p => p.distance),
             'control-point-weights': edge => edge.data('manual_route').points.map(p => p.weight),
@@ -454,6 +455,10 @@ export const CY_STYLE = [
             'segment-weights': edge => edge.data('manual_route').points.map(p => p.weight),
             'edge-distances': 'node-position',
         }
+    },
+    {
+        selector: 'edge.lv-route-dragging',
+        style: { 'text-opacity': 0 }
     },
     {
         selector: 'edge:selected',
