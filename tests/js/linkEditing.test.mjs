@@ -63,7 +63,7 @@ assert.deepEqual(cy.nodes().map(node => node.position()), savedPositions, 'panni
 assert.deepEqual(edge.data('manual_route'), initialRoute, 'panning must not change the route');
 cy.zoom(2);
 const firstHandle = overlay.children[0].children[0];
-assert.equal(Number.parseFloat(firstHandle.style.top), 15 * cy.zoom() + cy.pan().y, 'zoom must update handle positions');
+assert.equal(Number.parseFloat(firstHandle.style.top), cy.pan().y, 'zoom must update handle positions');
 cancel();
 assert.equal(edge.data('manual_route'), null);
 assert.equal(cy.userZoomingEnabled(), true);
@@ -83,6 +83,9 @@ for (const mode of ['segments', 'bezier']) {
     assert.equal(edge.style('curve-style'), mode === 'segments' ? 'segments' : 'unbundled-bezier');
     await saveLinkAppearance(edge, { manual_route: null });
     assert.deepEqual(curveStyle(), automaticCurve, 'automatic reset must restore the same geometry immediately');
+    startLinkEditing(edge);
+    assert.deepEqual(edge.data('manual_route').points.map(p => p.distance), automaticCurve[1].split(/\s+/).map(Number.parseFloat), 'reopening must use current automatic geometry, not old edits or a default bend');
+    cancel();
 }
 requests.length = 0; snapshots = 0;
 cy.$id('c').remove(); recomputeEdgeCurves(cy);
@@ -96,9 +99,9 @@ cy.userPanningEnabled(true); cy.panningEnabled(true);
 startLinkEditing(edge);
 const panel = container.children[0].children[1];
 const handle = container.children[0].children[0].children[0];
-assert.equal(Number.parseFloat(handle.style.top), 15 * cy.zoom() + cy.pan().y, 'smooth handle must sit on the curve, not its control point');
+assert.equal(Number.parseFloat(handle.style.top), cy.pan().y, 'straight automatic line must stay straight when editing starts');
 panel.children[0].value = 'segments'; panel.children[0].onchange();
-assert.equal(Number.parseFloat(handle.style.top), 30 * cy.zoom() + cy.pan().y, 'changing mode must reposition the handle');
+assert.equal(Number.parseFloat(handle.style.top), cy.pan().y, 'changing mode must preserve the initial straight route');
 panel.children[1].onclick();
 assert.equal(edge.data('manual_route').points.length, 2);
 const secondHandle = container.children[0].children[0].children[1];

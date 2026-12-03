@@ -42,7 +42,7 @@ export function startLinkEditing(edge) {
         return;
     }
     const original = structuredClone(edge.data('manual_route') || null);
-    const route = structuredClone(original || { mode: 'bezier', points: [{ weight: 0.5, distance: 30 }] });
+    const route = original ? structuredClone(original) : routeFromAutomaticEdge(edge);
     let selected = 0, saving = false, disposed = false;
     const overlay = document.createElement('div'); overlay.className = 'link-route-editor';
     // Cytoscape listens on the container. Keep editor gestures from reaching
@@ -265,3 +265,17 @@ export function startLinkEditing(edge) {
 }
 
 export function cleanupLinkEditing() { closeEditor?.(); }
+
+export function routeFromAutomaticEdge(edge) {
+    const source = edge.source().position(), target = edge.target().position();
+    // Capture the rendered automatic geometry before removing its overrides.
+    // In particular, parallel links have renderer-generated control points.
+    const controls = !edge.cy().headless() ? edge.controlPoints() : null;
+    if (controls?.length) return { mode: 'bezier', points: controls.map(p => relativeControl(source, target, p)) };
+    if (edge.style('curve-style') === 'unbundled-bezier') {
+        const values = name => String(edge.style(name)).split(/\s+/).map(Number.parseFloat);
+        const distances = values('control-point-distances'), weights = values('control-point-weights');
+        return { mode: 'bezier', points: distances.map((distance, i) => ({ distance, weight: weights[i] ?? .5 })) };
+    }
+    return { mode: 'bezier', points: [{ weight: .5, distance: 0 }] };
+}
