@@ -4,10 +4,17 @@ LinkVision - Современный дизайн (финальная верси�
 .link-route-editor { position: absolute; inset: 0; z-index: 35; touch-action: none; cursor: grab; }
 .link-route-editor.panning { cursor: grabbing; }
 .cy-canvas:has(.link-route-editor) { z-index: 7; }
-.link-route-panel { cursor: default; }
-.link-route-hint { flex-basis: 100%; color: var(--text-secondary); font-size: 12px; }
-.link-route-panel { position: absolute; bottom: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background: var(--bg-secondary); }
-.link-route-panel :is(button, select) { padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px; color: inherit; background: var(--bg-primary); }
+.link-route-panel { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px; border: 1px solid var(--border-color); border-radius: 12px; box-shadow: var(--card-shadow); color: var(--text-primary); background: var(--bg-secondary); cursor: default; }
+.link-route-count { order: -1; padding: 0 6px; color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.link-route-panel .link-route-mode { width: 112px; min-width: 0; height: 30px; padding: 3px 28px 3px 8px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background-color: var(--bg-primary); font-size: 12px; }
+.link-route-panel .link-route-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background: var(--bg-primary); white-space: nowrap; font-size: 12px; font-weight: 500; cursor: pointer; }
+.link-route-panel .link-route-icon { width: 30px; padding: 0; }
+.link-route-icon > span { display: none; }
+.link-route-panel .link-route-save { background: var(--accent-color); border-color: var(--accent-color); color: #fff; }
+.link-route-action:hover:not(:disabled) { background: var(--accent-color); border-color: var(--accent-color); color: #fff; }
+.link-route-save:hover:not(:disabled) { background: var(--accent-hover); }
+.link-route-action:disabled { opacity: .4; cursor: default; }
+.link-route-panel :is(button, select):focus-visible, .link-route-handle:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 3px; }
 .link-route-handle { position: absolute; width: 24px; height: 24px; transform: translate(-50%, -50%); border: 2px solid var(--accent-color); border-radius: 50%; color: var(--text-primary); background: var(--bg-secondary); cursor: move; touch-action: none; font-size: 11px; }
 .link-route-handle.active { outline: 3px solid color-mix(in srgb, var(--accent-color) 35%, transparent); }
 .map-export-dialog { width: min(900px, 94vw); max-height: 92dvh; padding: 20px; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; }

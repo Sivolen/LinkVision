@@ -30,7 +30,8 @@ globalThis.fetch = async (url, options) => {
     return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({}) };
 };
 const cytoscape = createRequire(import.meta.url)('../../static/js/cytoscape.min.js');
-const cy = cytoscape({ headless: true, styleEnabled: true, layout: { name: 'preset' },
+const { CY_STYLE } = await import('../../static/js/src/map/styles.js');
+const cy = cytoscape({ headless: true, styleEnabled: true, style: CY_STYLE, layout: { name: 'preset' },
     elements: [{ data: { id: 'a' }, position: { x: 0, y: 0 } },
         { data: { id: 'b' }, position: { x: 100, y: 0 } },
         { data: { id: 'link_1', source: 'a', target: 'b', enabled: true } }] });
@@ -40,6 +41,7 @@ cy.width = () => 800; cy.height = () => 600;
 container.getBoundingClientRect = () => ({ left: 20, top: 30, width: 800, height: 600 });
 const edge = cy.$id('link_1');
 const { startLinkEditing, saveLinkAppearance } = await import('../../static/js/src/map/linkEditing.js');
+const { recomputeEdgeCurves } = await import('../../static/js/src/map/edgeBundling.js');
 const cancel = () => listeners.get('keydown')({ key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
 startLinkEditing(edge);
 assert.equal(cy.userZoomingEnabled(), true);
@@ -67,6 +69,23 @@ assert.equal(edge.data('manual_route'), null);
 assert.equal(cy.userZoomingEnabled(), true);
 assert.equal(container.children.length, 0);
 assert.equal(requests.length, 0, 'cancel must not save a preview');
+cy.add([{ data: { id: 'c' }, position: { x: 100, y: 4 } },
+    { data: { id: 'link_2', source: 'a', target: 'c' } }]);
+recomputeEdgeCurves(cy);
+const curveStyle = () => ['curve-style', 'control-point-distances', 'control-point-weights'].map(name => edge.style(name));
+const automaticCurve = curveStyle();
+assert.equal(edge.style('curve-style'), 'unbundled-bezier');
+startLinkEditing(edge); cancel();
+assert.equal(edge.style('curve-style'), 'unbundled-bezier', 'cancel must restore the automatic fan without reloading');
+assert.deepEqual(curveStyle(), automaticCurve);
+for (const mode of ['segments', 'bezier']) {
+    await saveLinkAppearance(edge, { manual_route: { mode, points: [{ weight: .4, distance: 80 }] } });
+    assert.equal(edge.style('curve-style'), mode === 'segments' ? 'segments' : 'unbundled-bezier');
+    await saveLinkAppearance(edge, { manual_route: null });
+    assert.deepEqual(curveStyle(), automaticCurve, 'automatic reset must restore the same geometry immediately');
+}
+requests.length = 0; snapshots = 0;
+cy.$id('c').remove(); recomputeEdgeCurves(cy);
 cy.userPanningEnabled(false); cy.panningEnabled(false);
 startLinkEditing(edge);
 assert.equal(cy.panningEnabled(), true);

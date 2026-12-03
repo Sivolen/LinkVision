@@ -25,6 +25,13 @@ const CURVE_SPACING = 26;    // перпендикулярный шаг межд
 // как набор параллельных линий, а не как пересекающиеся мешки.
 const CP_WEIGHTS = '0.2 0.8';
 
+// The route editor temporarily removes these bypasses. Invalidate their
+// cached value too, so restoring automatic routing actually reapplies it.
+export function clearEdgeCurveOverride(edge) {
+    edge.removeStyle('curve-style control-point-distances control-point-weights');
+    if (appliedCurves.get(edge.id())?.edge === edge) appliedCurves.delete(edge.id());
+}
+
 export function recomputeEdgeCurves(cy) {
     // Пересчёт обходит все рёбра и узлы карты. Во время перетаскивания
     // геометрия меняется непрерывно, поэтому откладываем полный проход до

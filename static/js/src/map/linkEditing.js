@@ -3,7 +3,7 @@ import { http } from '../utils/http.js';
 import { showToast } from '../utils/toast.js';
 import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { parseRawId } from './ids.js';
-import { recomputeEdgeCurves } from './edgeBundling.js';
+import { recomputeEdgeCurves, clearEdgeCurveOverride } from './edgeBundling.js';
 import { controlPosition, relativeControl, curveHandlePosition, controlForHandle, visibleHandlePosition } from './linkGeometry.js';
 import { refreshCollapsedLinkStates } from './groupCollapse.js';
 import { markUserInteracted } from './background.js';
@@ -21,6 +21,7 @@ export async function saveLinkAppearance(edge, changes) {
     try {
         await http.put(`/api/link/${parseRawId(edge.id())}`, changes);
         if (window.currentMapId !== map || edge.removed()) return true;
+        if (Object.hasOwn(changes, 'manual_route')) clearEdgeCurveOverride(edge);
         edge.data(changes);
         refreshCollapsedLinkStates(edge.cy());
         recomputeEdgeCurves(edge.cy());
@@ -54,10 +55,19 @@ export function startLinkEditing(edge) {
     const panel = document.createElement('div'); panel.className = 'link-route-panel';
     panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', t('linkEditing.edit'));
     const mode = document.createElement('select'); mode.setAttribute('aria-label', t('linkEditing.shape'));
+    mode.className = 'form-select form-select-sm link-route-mode';
     mode.append(new Option(t('linkEditing.smooth'), 'bezier'), new Option(t('linkEditing.segments'), 'segments'));
     mode.value = route.mode;
     const button = (label, action) => {
-        const el = document.createElement('button'); el.type = 'button'; el.textContent = t(`linkEditing.${label}`);
+        const el = document.createElement('button'); el.type = 'button';
+        el.className = `link-route-action${label === 'save' ? ' link-route-save' : ' link-route-icon'}`;
+        el.setAttribute('aria-label', t(`linkEditing.${label}`));
+        el.setAttribute('title', t(`linkEditing.${label}`));
+        const icon = document.createElement('i');
+        icon.className = `fas fa-${({ add: 'plus', remove: 'minus', save: 'check', cancel: 'times' })[label]}`;
+        icon.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span'); text.textContent = t(`linkEditing.${label}`);
+        el.append(icon, text);
         el.onclick = action; panel.append(el); return el;
     };
     panel.append(mode);
@@ -104,8 +114,10 @@ export function startLinkEditing(edge) {
         else { preview(); panel.querySelectorAll('button, select').forEach(el => { el.disabled = false; }); rebuild(); }
     });
     button('cancel', () => { if (!saving) finish(true); });
-    const hint = document.createElement('span'); hint.className = 'link-route-hint';
-    hint.textContent = t('linkEditing.navigation'); panel.append(hint);
+    panel.setAttribute('title', t('linkEditing.navigation'));
+    const count = document.createElement('span'); count.className = 'link-route-count';
+    count.setAttribute('aria-label', t('linkEditing.point'));
+    panel.append(count);
     overlay.append(handles, panel); cy.container().append(overlay);
     const previousZoom = cy.userZoomingEnabled(), previousPan = cy.userPanningEnabled();
     const previousPanning = cy.panningEnabled();
@@ -140,7 +152,7 @@ export function startLinkEditing(edge) {
     window.linkGeometryEditing = true;
     window.refreshUndoRedoButtons?.();
     function preview() {
-        edge.removeStyle('curve-style control-point-distances control-point-weights');
+        clearEdgeCurveOverride(edge);
         edge.data('manual_route', structuredClone(route));
         edge.style({ 'text-rotation': 'none', 'text-margin-y': -24 / cy.zoom() });
     }
@@ -212,6 +224,7 @@ export function startLinkEditing(edge) {
             handles.append(el);
         });
         add.disabled = route.points.length >= 16; remove.disabled = route.points.length <= 1;
+        count.textContent = `${route.points.length} / 16`;
         positionHandles();
     }
     function finish(cancelled) {
