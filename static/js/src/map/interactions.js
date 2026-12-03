@@ -590,6 +590,7 @@ export function initInteractions(cy) {
     });
 
     cy.on('dbltap', 'edge', (evt) => {
+        if (window.canEditMap !== true || window.dragLocked === true || evt.target.data('isCollapseProxy')) return;
         if (typeof window.openLinkModalForEdit === 'function') {
             window.openLinkModalForEdit(evt.target);
         }
@@ -911,6 +912,7 @@ export function initInteractions(cy) {
     // Обработчик правого клика на рёбрах
     cy.on('cxttap', 'edge', function(evt) {
         const edge = evt.target;
+        if (window.canEditMap !== true || window.dragLocked === true || edge.data('isCollapseProxy')) return;
         const { x, y } = getAbsoluteMousePosition(evt);
         const linkId = edge.id();
         const items = [

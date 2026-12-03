@@ -28,6 +28,7 @@ function updateLinkPreview() {
  * Открыть модальное окно для новой связи
  */
 export function openLinkModal(sourceId, targetId) {
+    if (window.canEditMap !== true || window.dragLocked === true) return;
     if (!linkModal) {
         const el = document.getElementById('linkModal');
         if (el) linkModal = new bootstrap.Modal(el);
@@ -58,6 +59,7 @@ export function openLinkModal(sourceId, targetId) {
  * Открыть модальное окно для редактирования связи
  */
 export function openLinkModalForEdit(edge) {
+    if (window.canEditMap !== true || window.dragLocked === true || edge.data('isCollapseProxy')) return;
     if (!linkModal) {
         const el = document.getElementById('linkModal');
         if (el) linkModal = new bootstrap.Modal(el);
@@ -104,7 +106,7 @@ export function openLinkModalForEdit(edge) {
  * по-прежнему зависит от того, новая это связь или существующая (см. выше).
  */
 function applyLinkModalEditPermission() {
-    const canEdit = window.canEditMap === true;
+    const canEdit = window.canEditMap === true && window.dragLocked !== true;
     document.querySelectorAll('#linkModal input, #linkModal select, #linkModal .color-btn, #linkModal .color-swatch').forEach(el => {
         el.disabled = !canEdit;
     });
@@ -124,6 +126,7 @@ function applyLinkModalEditPermission() {
  * Подтвердить создание/обновление связи
  */
 export function confirmCreateLink() {
+    if (window.canEditMap !== true || window.dragLocked === true) return;
     const linkId = document.getElementById('link_id').value;
     const src = document.getElementById('link_source')?.value;
     const tgt = document.getElementById('link_target')?.value;
@@ -306,7 +309,9 @@ export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, line
  * Удалить связь
  */
 export function deleteLink(linkId) {
+    if (window.canEditMap !== true || window.dragLocked === true) return;
     window.confirmAction(t('modal.link.deleteTitle'), t('modal.link.deleteMsg'), () => {
+        if (window.canEditMap !== true || window.dragLocked === true) return;
         const numericId = parseRawId(String(linkId));
         beginSelfUpdate();
 
