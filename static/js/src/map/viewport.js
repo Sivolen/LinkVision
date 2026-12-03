@@ -5,16 +5,24 @@ import { http } from '../utils/http.js';
 import { registerCleanup } from './moduleRegistry.js';
 
 let viewportTimeout = null;
+let temporaryViewport = false;
+let viewportRevision = 0;
+export function claimViewport() { ++viewportRevision; }
+export function setTemporaryViewport(active) {
+    temporaryViewport = active;
+    clearTimeout(viewportTimeout); viewportTimeout = null;
+}
 
 export function initViewport(cy) {
     cy.on('viewport', () => {
-        enforcePanBounds();
+        if (!temporaryViewport) enforcePanBounds();
         updateBackgroundTransform();
         saveViewportToServer();
     });
 }
 
 export function saveViewportToServer() {
+    if (temporaryViewport) return;
     const cy = getCy();
     const mapId = window.currentMapId;
     if (!cy || !mapId) return;
@@ -30,6 +38,7 @@ export function saveViewportToServer() {
 }
 
 export function cleanup() {
+    temporaryViewport = false;
     if (viewportTimeout) {
         clearTimeout(viewportTimeout);
         viewportTimeout = null;
@@ -39,10 +48,11 @@ export function cleanup() {
 registerCleanup(cleanup);
 
 export function withViewportRestore(callback, skipAutoFit = true) {
+    const revision = viewportRevision;
     const cy = getCy();
     let savedViewport = null;
     if (cy) {
-        savedViewport = { pan: cy.pan(), zoom: cy.zoom() };
+        savedViewport = { pan: { ...cy.pan() }, zoom: cy.zoom() };
     }
     if (skipAutoFit && typeof window.setSkipAutoFit === 'function') {
         window.setSkipAutoFit(true);
@@ -52,6 +62,11 @@ export function withViewportRestore(callback, skipAutoFit = true) {
 
     if (savedViewport && cy) {
         const restore = () => {
+            // A user-selected view wins over an older queued resync restore.
+            if (revision !== viewportRevision || cy.destroyed()) {
+                if (skipAutoFit) window.setSkipAutoFit?.(false);
+                return;
+            }
             cy.viewport({ pan: savedViewport.pan, zoom: savedViewport.zoom });
             cy.resize();         // принудительно пересчитать размеры
             updateBackgroundTransform();

@@ -10,6 +10,18 @@ let requestVersion = 0;
 let visibilitySave = null;
 let layerDialog = null;
 let orderSaving = false;
+let viewVisibleIds = null;
+const effectiveIds = () => viewVisibleIds ?? visibleIds;
+export const getVisibleLayerIds = () => layers.filter(layer => effectiveIds().has(layer.id)).map(layer => layer.id);
+export async function setViewLayers(ids, isCurrent = () => true) {
+    const targetMap = mapId;
+    if (visibilitySave) await visibilitySave.catch(() => {});
+    if (mapId !== targetMap || !isCurrent()) return;
+    const known = new Set(layers.map(layer => layer.id));
+    viewVisibleIds = new Set(ids.filter(id => known.has(id)));
+    apply(); render();
+}
+export function restorePersonalLayers() { viewVisibleIds = null; apply(); render(); }
 const canEditLayers = () => window.canEditMap === true && window.dragLocked !== true;
 const togglePanel = () => { const open = root?.hidden; render(); setPanelOpen(open); };
 const updatePermissions = () => render();
@@ -21,7 +33,7 @@ function apply() {
         layer.device_ids.forEach(id => deviceLayers.set(id, [...(deviceLayers.get(id) || []), layer.id]));
         layer.link_ids.forEach(id => linkLayers.set(id, [...(linkLayers.get(id) || []), layer.id]));
     });
-    setLayerVisibility({ deviceLayers, linkLayers, visibleLayerIds: [...visibleIds] });
+    setLayerVisibility({ deviceLayers, linkLayers, visibleLayerIds: [...effectiveIds()] });
 }
 
 // The toolbar scrolls horizontally on narrow screens and therefore clips an
@@ -46,7 +58,7 @@ function render() {
     const canEdit = canEditLayers();
     root.innerHTML = `<div class="map-layers-head"><strong>${escape(t('layers.title'))}</strong><button type="button" class="btn-close" data-layer-close aria-label="${escape(t('common.close'))}"></button></div>
       <div class="map-layers-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-layer-all>${escape(t('layers.showAll'))}</button>${canEdit ? `<button type="button" class="btn btn-sm btn-primary" data-layer-create>${escape(t('layers.create'))}</button>` : ''}</div>
-      <div class="map-layers-list">${layers.length ? layers.map(layer => `<div class="map-layer-row"><label><input type="checkbox" data-layer-visible="${layer.id}" ${visibleIds.has(layer.id) ? 'checked' : ''}><span class="map-layer-name">${escape(layer.name)}</span><span class="map-layer-count" title="${escape(t('layers.elementCount', { devices: layer.device_count, links: layer.link_count }))}"><i class="fas fa-server" aria-hidden="true"></i>${layer.device_count}<i class="fas fa-link" aria-hidden="true"></i>${layer.link_count}</span></label>${canEdit ? `<div class="map-layer-controls"><button type="button" class="btn btn-sm btn-link" data-layer-assign="${layer.id}" title="${escape(t('layers.assignSelection'))}"><i class="fas fa-check"></i></button><button type="button" class="btn btn-sm btn-link" data-layer-edit="${layer.id}" title="${escape(t('common.edit'))}">⋯</button><button type="button" class="btn btn-sm btn-link text-danger" data-layer-delete="${layer.id}" title="${escape(t('common.delete'))}"><i class="fas fa-trash"></i></button></div>` : ''}</div>`).join('') : `<p class="map-layers-empty">${escape(t('layers.empty'))}</p>`}</div>`;
+      <div class="map-layers-list">${layers.length ? layers.map(layer => `<div class="map-layer-row"><label><input type="checkbox" data-layer-visible="${layer.id}" ${effectiveIds().has(layer.id) ? 'checked' : ''}><span class="map-layer-name">${escape(layer.name)}</span><span class="map-layer-count" title="${escape(t('layers.elementCount', { devices: layer.device_count, links: layer.link_count }))}"><i class="fas fa-server" aria-hidden="true"></i>${layer.device_count}<i class="fas fa-link" aria-hidden="true"></i>${layer.link_count}</span></label>${canEdit ? `<div class="map-layer-controls"><button type="button" class="btn btn-sm btn-link" data-layer-assign="${layer.id}" title="${escape(t('layers.assignSelection'))}"><i class="fas fa-check"></i></button><button type="button" class="btn btn-sm btn-link" data-layer-edit="${layer.id}" title="${escape(t('common.edit'))}">⋯</button><button type="button" class="btn btn-sm btn-link text-danger" data-layer-delete="${layer.id}" title="${escape(t('common.delete'))}"><i class="fas fa-trash"></i></button></div>` : ''}</div>`).join('') : `<p class="map-layers-empty">${escape(t('layers.empty'))}</p>`}</div>`;
     root.querySelector('[data-layer-close]')?.addEventListener('click', () => setPanelOpen(false));
     root.querySelector('[data-layer-all]')?.addEventListener('click', () => updateVisible(layers.map(layer => layer.id)));
     root.querySelector('[data-layer-create]')?.addEventListener('click', createLayer);
@@ -80,6 +92,9 @@ function render() {
 }
 
 async function updateVisible(ids) {
+    if (viewVisibleIds !== null) {
+        viewVisibleIds = new Set(ids); apply(); render(); return;
+    }
     if (visibilitySave) return;
     ++requestVersion;
     const targetMap = mapId;
@@ -312,7 +327,8 @@ export function initLayers(id) {
         const path = event.composedPath();
         if (!root.hidden && !path.includes(root) && !path.includes(button)) setPanelOpen(false);
     };
-    document.addEventListener('click', outsideHandler); refreshLayers().catch(() => showToast(t('toast.errorTitle'), t('layers.loadFailed'), 'error'));
+    document.addEventListener('click', outsideHandler);
+    return refreshLayers();
 }
 export function cleanup() {
     ++requestVersion;
@@ -320,6 +336,7 @@ export function cleanup() {
     layerDialog = null;
     visibilitySave = null;
     orderSaving = false;
+    viewVisibleIds = null;
     setPanelOpen(false);
     toggleButton?.removeEventListener('click', togglePanel);
     window.removeEventListener('linkvision:edit-permission-changed', updatePermissions);

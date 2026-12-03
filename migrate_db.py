@@ -262,6 +262,9 @@ def _ensure_supported_schema_objects(conn):
     _migrate_nested_groups(conn)
     _ensure_permission_tables(conn)
     _ensure_map_layers(conn)
+    from models import MapView, UserMapViewDefault
+    MapView.__table__.create(conn, checkfirst=True)
+    UserMapViewDefault.__table__.create(conn, checkfirst=True)
     if "link" in _table_names(conn):
         link_columns = _columns(conn, "link")
         if "enabled" not in link_columns:

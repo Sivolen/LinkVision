@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const cytoscape = createRequire(import.meta.url)('../../static/js/cytoscape.min.js');
+const handlers = new Map();
+globalThis.window = { canEditMap: false, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} };
+globalThis.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options?.detail; } };
+const root = { hidden: true, innerHTML: '', closest: () => null, querySelector: () => null, querySelectorAll: () => [] };
+const button = { querySelector: () => null, addEventListener() {}, removeEventListener() {} };
+globalThis.document = { documentElement: { getAttribute: () => 'light' },
+ getElementById: id => id === 'mapLayersPanel' ? root : id === 'layersToggle' ? button : null,
+ querySelector: () => null, addEventListener() {}, removeEventListener() {} };
+let list = [{id:1, name:'Core',device_ids:[1],link_ids:[1]}, {id:2,name:'Backup',device_ids:[1,2],link_ids:[]}];
+const writes = [];
+globalThis.fetch = async (url, options) => {
+ if (options.method !== 'GET') writes.push(url);
+ return {ok:true,headers:{get:()=> 'application/json'},json:async()=>url.endsWith('layer-visibility') ? {visible_layer_ids:[1,2]} : {layers:list}};
+};
+const { initVisibility } = await import('../../static/js/src/map/visibility.js');
+const { initLayers, setViewLayers, restorePersonalLayers, getVisibleLayerIds, refreshLayers, cleanup } = await import('../../static/js/src/map/layers.js');
+const elements = Array.from({length:1000},(_,i)=>({data:{id:String(i+1),status:'up'},position:{x:i*3,y:i*2}}));
+elements.push({data:{id:'link_1',source:'1',target:'2',manual_route:{mode:'segments',points:[{weight:.5,distance:20}]}}});
+const cy=cytoscape({headless:true,styleEnabled:true,layout:{name:'preset'},elements});
+initVisibility(cy); await initLayers(1);
+const geometry=cy.json().elements;
+await setViewLayers([1]);
+assert.deepEqual(getVisibleLayerIds(),[1]);
+assert.equal(cy.$id('1').visible(),true,'multiple membership uses ANY visible layer');
+assert.equal(cy.$id('2').visible(),false); assert.equal(cy.$id('3').visible(),true,'unassigned remains visible');
+await setViewLayers([]); assert.equal(cy.$id('1').visible(),false);
+list=[...list,{id:3,name:'New',device_ids:[3],link_ids:[]}];
+await refreshLayers(); assert.equal(cy.$id('3').visible(),false,'new layers stay off in old views');
+list=list.filter(l=>l.id!==1); await refreshLayers();
+assert.deepEqual(getVisibleLayerIds(),[],'deleted IDs are ignored');
+restorePersonalLayers(); assert.deepEqual(getVisibleLayerIds(),[2]);
+assert.equal(cy.$id('1').visible(),true); assert.equal(cy.$id('2').visible(),true);
+await setViewLayers([2]);
+cy.add({data:{id:'1001',status:'up'},position:{x:3000,y:2000}});
+list=list.map(layer=>layer.id===2?{...layer,device_ids:[...layer.device_ids,1001]}:layer);
+await refreshLayers();
+assert.equal(cy.$id('1001').visible(),true,'new device in an enabled existing layer appears automatically');
+restorePersonalLayers();
+assert.deepEqual(writes,[],'temporary view changes must never write personal preferences');
+cy.nodes().forEach((node,i)=>assert.deepEqual(node.position(),{x:i*3,y:i*2}));
+assert.deepEqual(cy.$id('link_1').data('manual_route'),geometry.edges[0].data.manual_route);
+cleanup(); cy.destroy();
+console.log('Saved view layer integration: 1000 devices, memberships, new/deleted layers, personal isolation and geometry passed');

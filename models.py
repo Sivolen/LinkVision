@@ -235,6 +235,32 @@ class MapLayer(db.Model):
     links = db.relationship("Link", secondary=map_layer_link, backref=db.backref("map_layers", lazy="select"), lazy="select")
 
 
+class MapView(db.Model):
+    """A display bookmark; deliberately contains no topology data."""
+    id = db.Column(db.Integer, primary_key=True)
+    map_id = db.Column(db.Integer, db.ForeignKey("map.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = db.Column(db.String(80), nullable=False)
+    zoom = db.Column(db.Float, nullable=False)
+    pan_x = db.Column(db.Float, nullable=False)
+    pan_y = db.Column(db.Float, nullable=False)
+    visible_layer_ids = db.Column(db.JSON, nullable=False)
+    is_shared = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+    map = db.relationship("Map", backref=db.backref("saved_views", cascade="all, delete-orphan"))
+    owner = db.relationship("User", backref=db.backref("saved_views", cascade="all, delete-orphan"))
+
+
+class UserMapViewDefault(db.Model):
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    map_id = db.Column(db.Integer, db.ForeignKey("map.id", ondelete="CASCADE"), primary_key=True)
+    view_id = db.Column(db.Integer, db.ForeignKey("map_view.id", ondelete="CASCADE"), nullable=False)
+    view = db.relationship("MapView", backref=db.backref("defaults", cascade="all, delete-orphan"))
+    user = db.relationship("User", backref=db.backref("view_defaults", cascade="all, delete-orphan"))
+    map = db.relationship("Map", backref=db.backref("view_defaults", cascade="all, delete-orphan"))
+
+
 class MapFolder(db.Model):
     """
     Папка сайдбара для группировки карт (дерево папок/подпапок).

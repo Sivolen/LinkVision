@@ -139,3 +139,8 @@ def notify_shape_deleted(map_id, shape_id, skip_sid=None):
 def notify_layers_updated(map_id, action="updated", skip_sid=None):
     """Layer definitions/assignments changed; clients refresh only layer data."""
     _notify(map_id, "layers_updated", {"action": action}, skip_sid)
+
+
+def notify_views_updated(map_id, view_id):
+    """Refresh bookmark metadata only; never broadcast camera or private state."""
+    _notify(map_id, "views_updated", {"view_id": view_id})

@@ -10,6 +10,7 @@ import { initLayout } from './layout.js';
 import { initSearch } from './search.js';
 import { initVisibility, applyMapVisibility, getStatusFilter } from './visibility.js';
 import { initLayers, refreshLayers } from './layers.js';
+import { initSavedViews } from './savedViews.js';
 import { initLock } from './lock.js';
 import { initFullscreen } from './fullscreen.js';
 import { initPulse, addPulsingNode, removePulsingNode } from './pulse.js';
@@ -191,7 +192,8 @@ export function initMap(id) {
     initLayout(cy);
     initVisibility(cy);
     initSearch(cy);
-    initLayers(id);
+    const layersReady = initLayers(id);
+    registerMapCleanup(initSavedViews(cy, id, layersReady));
     initLock(cy);
     initFullscreen();
     initZoomEmphasis(cy);

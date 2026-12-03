@@ -41,6 +41,9 @@ def test_full_migration_validates_marker_and_preserves_data_on_repeat(
         migrate_db.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{path}"
     )
     migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO map_view (id,map_id,owner_id,name,zoom,pan_x,pan_y,visible_layer_ids,is_shared,created_at,updated_at) VALUES (1,1,1,'Saved',0.5,20,30,'[]',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+        conn.execute("INSERT INTO user_map_view_default (user_id,map_id,view_id) VALUES (1,1,1)")
     migrate_db.run_full_migration()
     result = validate_sqlite_database(
         str(path), db.metadata, expected_version=migrate_db.Config.DB_SCHEMA_VERSION
@@ -50,6 +53,8 @@ def test_full_migration_validates_marker_and_preserves_data_on_repeat(
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM device").fetchone()[0] == 1
         assert conn.execute("SELECT enabled, manual_route, line_color FROM link WHERE id=1").fetchone() == (1, None, '#123456')
+        assert conn.execute("SELECT name,zoom,pan_x,pan_y FROM map_view WHERE id=1").fetchone() == ('Saved', 0.5, 20, 30)
+        assert conn.execute("SELECT view_id FROM user_map_view_default WHERE user_id=1 AND map_id=1").fetchone() == (1,)
 
 
 def _create_legacy_database(path):
