@@ -5,7 +5,7 @@ const original = structuredClone(camera);
 const adapter = {
  capture: () => structuredClone(camera),
  temporary: enabled => { temporary = enabled; },
- layers: async (ids, current) => { if (current()) layers = [...ids]; },
+ layers: ids => { layers = [...ids]; },
  restoreLayers: () => { layers = [...personal]; },
  viewport: view => { camera = { zoom: view.zoom, pan_x: view.pan_x, pan_y: view.pan_y }; }
 };
@@ -32,8 +32,17 @@ assert.equal(session.active, null, 'exit cancels pending requests'); assert.deep
 await assert.rejects(session.select(async () => { throw new Error('offline'); }));
 assert.equal(session.active, null); assert.equal(temporary, false);
 let releaseLayer;
-const blocked = new SavedViewSession({ ...adapter, layers: (ids, current) => new Promise(resolve => { releaseLayer = () => { if (current()) layers = ids; resolve(); }; }) });
+const blocked = new SavedViewSession({ ...adapter, beforeApply: () => new Promise(resolve => { releaseLayer = resolve; }) });
 const selecting = blocked.select(async () => a);
 await Promise.resolve(); blocked.exit(); releaseLayer(); await selecting;
 assert.equal(blocked.active, null); assert.deepEqual(layers, personal);
+await session.select(async () => a);
+const replacing = session.select(() => new Promise(resolve => { resolvePending = resolve; }));
+session.restoreNormal(); // A was removed by another user while B was loading.
+resolvePending(b);
+assert.equal(await replacing,true);
+assert.equal(session.active.id,b.id);
+assert.deepEqual(layers,b.visible_layer_ids);
+session.exit();
+assert.deepEqual(camera,original);
 console.log('Saved views: viewport restoration, explicit updates, request races, exit and errors passed');

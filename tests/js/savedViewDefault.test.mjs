@@ -9,7 +9,7 @@ const cy={zoom:()=>camera.zoom,pan:()=>camera.pan,minZoom:()=>.1,maxZoom:()=>5,p
 const view={id:1,name:'Default Core',zoom:.8,pan_x:60,pan_y:40,visible_layer_ids:[],is_shared:false,can_edit:true};
 globalThis.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>url.endsWith('/views')?{views:[view],default_view_id:1,can_share:true}:view});
 const {initSavedViews}=await import('../../static/js/src/map/savedViews.js');
-const cleanup=initSavedViews(cy,1,Promise.resolve());
+const cleanup=initSavedViews(cy,1,async () => {});
 for(let i=0;i<3;i++)await new Promise(setImmediate);
 assert.equal(camera.zoom,1,'wait for topology readiness');
 handlers.get('elements:loaded')();
@@ -29,7 +29,7 @@ fetch=async url=> {
  if (!url.endsWith('/views')) return response(view);
  return new Promise(resolve=> { if (++count===1)firstList=resolve; else secondList=resolve; });
 };
-const cleanRace=initSavedViews(cy,1,Promise.resolve());
+const cleanRace=initSavedViews(cy,1,async () => {});
 socketHandlers.get('connect')();
 firstList(response({views:[view],default_view_id:1,can_share:true}));
 for(let i=0;i<3;i++)await new Promise(setImmediate);
@@ -39,3 +39,20 @@ for(let i=0;i<3;i++)await new Promise(setImmediate);
 assert.equal(camera.zoom,.8,'latest list response must still initialize default after reconnect supersedes the first request');
 cleanRace();
 console.log('Saved views default survives reconnect/list-response race');
+
+window.__mapLoadedOnce=true;
+camera={zoom:1,pan:{x:0,y:0}};
+fetch=async url=>response(url.endsWith('/views')?{views:[view],default_view_id:1,can_share:true}:view);
+let attempts=0;
+const errors=[];
+globalThis.alert=message=>errors.push(message);
+const cleanRetry=initSavedViews(cy,1,async () => {
+    if (++attempts === 1) throw new Error('Layer request failed');
+});
+await new Promise(setImmediate);
+assert.equal(camera.zoom,1);
+assert.equal(errors.length,1);
+socketHandlers.get('connect')();
+await new Promise(setImmediate);
+assert.equal(camera.zoom,.8,'a successful reconnect must recover from the initial layer failure');
+cleanRetry();

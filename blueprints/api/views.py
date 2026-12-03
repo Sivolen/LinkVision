@@ -15,14 +15,18 @@ def readable(view):
     return view and (view.is_shared or view.owner_id == current_user.id)
 
 
-def writable(view):
-    return can_edit_map(view.map_id) if view.is_shared else view.owner_id == current_user.id
+def writable(view, map_editable=None):
+    if not view.is_shared:
+        return view.owner_id == current_user.id
+    return can_edit_map(view.map_id) if map_editable is None else map_editable
 
 
-def payload(view):
+def payload(view, map_editable=None):
+    if map_editable is None:
+        map_editable = can_edit_map(view.map_id)
     return {**{key: getattr(view, key) for key in ('id', 'map_id', 'owner_id', 'name', 'zoom', 'pan_x', 'pan_y', 'visible_layer_ids', 'is_shared')},
             'created_at': view.created_at.isoformat(), 'updated_at': view.updated_at.isoformat(),
-            'can_edit': writable(view), 'can_share': can_edit_map(view.map_id) and (view.owner_id == current_user.id or view.is_shared)}
+            'can_edit': writable(view, map_editable), 'can_share': map_editable and (view.owner_id == current_user.id or view.is_shared)}
 
 
 def layer_ids(map_id):
@@ -64,7 +68,7 @@ def validated(data, map_id, existing=None):
                 raise ValueError('Layer belongs to another map or no longer exists')
             value = sorted(set(value) & known)
         else:
-            if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 1e9 or (key == 'zoom' and not .1 <= value <= 5):
+            if type(value) not in (int, float) or abs(value) > 1e9 or not math.isfinite(value) or (key == 'zoom' and not .1 <= value <= 5):
                 raise ValueError('Invalid viewport')
         values[key] = value
     return values
@@ -79,7 +83,8 @@ def collection(map_id):
         views = MapView.query.filter(MapView.map_id == map_id, or_(MapView.is_shared.is_(True), MapView.owner_id == current_user.id)).order_by(MapView.name, MapView.id).all()
         default = db.session.get(UserMapViewDefault, (current_user.id, map_id))
         default_id = default.view_id if default and any(v.id == default.view_id for v in views) else None
-        return jsonify(views=[payload(v) for v in views], default_view_id=default_id, can_share=can_edit_map(map_id))
+        map_editable = can_edit_map(map_id)
+        return jsonify(views=[payload(v, map_editable) for v in views], default_view_id=default_id, can_share=map_editable)
     try:
         values = validated(request.get_json(silent=True), map_id)
     except ValueError as error:

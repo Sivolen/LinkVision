@@ -8,7 +8,7 @@ let camera={pan:{x:1,y:2},zoom:1}, writes=0;
 const cy={on(){},pan:()=>camera.pan,zoom:()=>camera.zoom,destroyed:()=>false,resize(){},viewport(value){camera=structuredClone(value);writes++;}};
 globalThis.cytoscape=()=>cy;
 const {initCy}=await import('../../static/js/src/map/core.js');
-const {withViewportRestore,claimViewport}=await import('../../static/js/src/map/viewport.js');
+const {withViewportRestore,claimViewport,saveViewportToServer,setTemporaryViewport}=await import('../../static/js/src/map/viewport.js');
 initCy(1);
 window.setSkipAutoFit=()=>{};
 withViewportRestore(()=>{});
@@ -18,3 +18,17 @@ while(frames.length)frames.shift()();
 assert.equal(writes,0,'older resync must not overwrite a newly selected saved view');
 assert.deepEqual(camera,{pan:{x:100,y:200},zoom:2});
 console.log('Saved view selection takes priority over delayed viewport resync');
+
+window.currentMapId=1;
+document.querySelector=()=>null;
+const persisted=[];
+globalThis.fetch=async (url, options)=>{
+    persisted.push(JSON.parse(options.body));
+    return {ok:true,headers:{get:()=> 'application/json'},json:async()=>({})};
+};
+saveViewportToServer();
+setTemporaryViewport(true);
+camera.pan.x=999;
+saveViewportToServer();
+assert.deepEqual(persisted,[{pan_x:100,pan_y:200,zoom:2}]);
+setTemporaryViewport(false);

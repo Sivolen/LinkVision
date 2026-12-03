@@ -192,8 +192,8 @@ export function initMap(id) {
     initLayout(cy);
     initVisibility(cy);
     initSearch(cy);
-    const layersReady = initLayers(id);
-    registerMapCleanup(initSavedViews(cy, id, layersReady));
+    initLayers(id);
+    registerMapCleanup(initSavedViews(cy, id));
     initLock(cy);
     initFullscreen();
     initZoomEmphasis(cy);

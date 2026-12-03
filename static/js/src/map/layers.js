@@ -11,12 +11,14 @@ let visibilitySave = null;
 let layerDialog = null;
 let orderSaving = false;
 let viewVisibleIds = null;
+let deviceLayers = new Map(), linkLayers = new Map();
+let layersLoaded = false, layerRequest = null;
 const effectiveIds = () => viewVisibleIds ?? visibleIds;
 export const getVisibleLayerIds = () => layers.filter(layer => effectiveIds().has(layer.id)).map(layer => layer.id);
-export async function setViewLayers(ids, isCurrent = () => true) {
-    const targetMap = mapId;
-    if (visibilitySave) await visibilitySave.catch(() => {});
-    if (mapId !== targetMap || !isCurrent()) return;
+export async function waitForLayerVisibility() {
+    while (visibilitySave) await visibilitySave.catch(() => {});
+}
+export function setViewLayers(ids) {
     const known = new Set(layers.map(layer => layer.id));
     viewVisibleIds = new Set(ids.filter(id => known.has(id)));
     apply(); render();
@@ -27,12 +29,20 @@ const togglePanel = () => { const open = root?.hidden; render(); setPanelOpen(op
 const updatePermissions = () => render();
 const escape = value => String(value ?? '').replace(/[&<>'"]/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' }[char]));
 
-function apply() {
-    const deviceLayers = new Map(), linkLayers = new Map();
+function rebuildMemberships() {
+    deviceLayers = new Map();
+    linkLayers = new Map();
+    function addMembership(index, id, layerId) {
+        if (!index.has(id)) index.set(id, []);
+        index.get(id).push(layerId);
+    }
     layers.forEach(layer => {
-        layer.device_ids.forEach(id => deviceLayers.set(id, [...(deviceLayers.get(id) || []), layer.id]));
-        layer.link_ids.forEach(id => linkLayers.set(id, [...(linkLayers.get(id) || []), layer.id]));
+        layer.device_ids.forEach(id => addMembership(deviceLayers, id, layer.id));
+        layer.link_ids.forEach(id => addMembership(linkLayers, id, layer.id));
     });
+}
+
+function apply() {
     setLayerVisibility({ deviceLayers, linkLayers, visibleLayerIds: [...effectiveIds()] });
 }
 
@@ -290,7 +300,23 @@ async function assignSelection(layerId) {
     }
 }
 
-export async function refreshLayers() {
+export function refreshLayers() {
+    const request = fetchLayers();
+    layerRequest = request;
+    request.finally(() => {
+        if (layerRequest === request) layerRequest = null;
+    }).catch(() => {});
+    return request;
+}
+
+export async function ensureLayersReady() {
+    const targetMap = mapId;
+    while (!layersLoaded && mapId === targetMap && targetMap != null) {
+        await (layerRequest ?? refreshLayers());
+    }
+}
+
+async function fetchLayers() {
     if (!mapId) return;
     const version = ++requestVersion;
     const requestedMap = mapId;
@@ -309,7 +335,13 @@ export async function refreshLayers() {
     const visibilityChanged = visibleIds.size !== nextVisible.size || [...nextVisible].some(id => !visibleIds.has(id));
     layers = nextLayers;
     visibleIds = nextVisible;
-    if (topologyChanged || visibilityChanged) apply();
+    if (viewVisibleIds) {
+        const known = new Set(layers.map(layer => layer.id));
+        viewVisibleIds = new Set([...viewVisibleIds].filter(id => known.has(id)));
+    }
+    if (topologyChanged) rebuildMemberships();
+    if (topologyChanged || (viewVisibleIds === null && visibilityChanged)) apply();
+    layersLoaded = true;
     render();
 }
 export function initLayers(id) {
@@ -337,6 +369,10 @@ export function cleanup() {
     visibilitySave = null;
     orderSaving = false;
     viewVisibleIds = null;
+    layersLoaded = false;
+    layerRequest = null;
+    deviceLayers = new Map();
+    linkLayers = new Map();
     setPanelOpen(false);
     toggleButton?.removeEventListener('click', togglePanel);
     window.removeEventListener('linkvision:edit-permission-changed', updatePermissions);

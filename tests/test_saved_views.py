@@ -35,7 +35,7 @@ def test_view_lifecycle_and_display_only(app, client, login, map_ids, emit_recor
         assert UserMapViewDefault.query.count() == 0
 
 
-@pytest.mark.parametrize('bad', [ {'name':''}, {'name':'x'*81}, {'zoom':0}, {'zoom':True}, {'zoom':float('inf')}, {'pan_x':None}, {'visible_layer_ids':[True]}, {'visible_layer_ids':[999999]}, {'is_shared':'true'}, {'device_ids':[1]}, {'visible_layer_ids':{}}, {'pan_y':1e10} ])
+@pytest.mark.parametrize('bad', [ {'name':''}, {'name':'x'*81}, {'zoom':0}, {'zoom':True}, {'zoom':float('inf')}, {'pan_x':None}, {'visible_layer_ids':[True]}, {'visible_layer_ids':[999999]}, {'is_shared':'true'}, {'device_ids':[1]}, {'visible_layer_ids':{}}, {'pan_y':1e10}, {'pan_x':10**400} ])
 def test_invalid_views(client, login, map_ids, bad):
     login('testuser')
     assert client.post(f"/api/map/{map_ids['Own Map']}/views", json=body(**bad)).status_code == 400
@@ -94,6 +94,41 @@ def test_layer_changes_and_foreign_map(app, client, login, map_ids):
     assert client.get(f'/api/map/{foreign}/views/{view}').status_code == 403
     assert client.post(base,json=[]).status_code == 400
     assert client.put(f'{base}/default',json={'view_id':True}).status_code == 400
+
+
+def test_reused_layer_id_stays_hidden_in_existing_view(app, client, login, map_ids):
+    login('testuser')
+    base = f"/api/map/{map_ids['Own Map']}"
+    old_id = client.post(f'{base}/layers', json={'name': 'Old'}).get_json()['id']
+    view_id = client.post(f'{base}/views', json=body(visible_layer_ids=[old_id])).get_json()['id']
+    assert client.delete(f'{base}/layers/{old_id}').status_code == 200
+    assert client.get(f'{base}/views/{view_id}').get_json()['visible_layer_ids'] == []
+    with app.app_context():
+        # Simulate a dangling reference left by a previous release.
+        db.session.get(MapView, view_id).visible_layer_ids = [old_id]
+        db.session.commit()
+    new_id = client.post(f'{base}/layers', json={'name': 'New'}).get_json()['id']
+    assert new_id == old_id
+    assert client.get(f'{base}/views/{view_id}').get_json()['visible_layer_ids'] == []
+
+
+def test_list_checks_map_edit_permission_once(client, login, map_ids, monkeypatch):
+    from blueprints.api import views
+
+    login('testuser')
+    map_id = map_ids['Own Map']
+    base = f'/api/map/{map_id}/views'
+    assert client.post(base, json=body(is_shared=True)).status_code == 201
+    assert client.post(base, json=body(name='Private')).status_code == 201
+    calls = []
+
+    def can_edit(requested_map):
+        calls.append(requested_map)
+        return True
+
+    monkeypatch.setattr(views, 'can_edit_map', can_edit)
+    assert len(client.get(base).get_json()['views']) == 2
+    assert calls == [map_id]
 
 
 def test_locked_map_allows_personal_display_bookmark(client, login, map_ids):

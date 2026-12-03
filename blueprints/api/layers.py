@@ -5,11 +5,17 @@ from sqlalchemy.orm import selectinload
 from flask import Blueprint, jsonify, request
 from flask_login import login_required, current_user
 
-from models import db, Map, MapLayer, Device, Link, UserMapSettings
+from models import db, Map, MapLayer, MapView, Device, Link, UserMapSettings
 from services.permissions import can_edit_map, can_view_map
 from services.notifications import notify_layers_updated
 
 layers_bp = Blueprint("layers", __name__)
+
+
+def _remove_saved_view_layer(map_id, layer_id):
+    for view in MapView.query.filter_by(map_id=map_id):
+        if layer_id in view.visible_layer_ids:
+            view.visible_layer_ids = [item for item in view.visible_layer_ids if item != layer_id]
 
 
 @layers_bp.before_request
@@ -75,6 +81,10 @@ def create_layer(map_id):
     last_position = db.session.query(func.max(MapLayer.position)).filter_by(map_id=map_id).scalar()
     layer = MapLayer(map_id=map_id, name=name, description=description or None, position=(last_position or 0) + 1)
     db.session.add(layer)
+    db.session.flush()
+    # Older releases could leave dangling IDs in bookmarks. A new layer
+    # must start hidden in existing views even if SQLite reuses such an ID.
+    _remove_saved_view_layer(map_id, layer.id)
     db.session.commit()
     notify_layers_updated(map_id, "created")
     return jsonify(_layer_payload(layer)), 201
@@ -114,6 +124,7 @@ def delete_layer(map_id, layer_id):
     for settings in UserMapSettings.query.filter_by(map_id=map_id).all():
         if isinstance(settings.visible_layer_ids, list) and layer_id in settings.visible_layer_ids:
             settings.visible_layer_ids = [item for item in settings.visible_layer_ids if item != layer_id]
+    _remove_saved_view_layer(map_id, layer_id)
     db.session.delete(layer)
     db.session.commit()
     notify_layers_updated(map_id, "deleted")

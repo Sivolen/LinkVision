@@ -5,12 +5,16 @@ import { http } from '../utils/http.js';
 import { registerCleanup } from './moduleRegistry.js';
 
 let viewportTimeout = null;
+let pendingViewportSave = null;
 let temporaryViewport = false;
 let viewportRevision = 0;
 export function claimViewport() { ++viewportRevision; }
 export function setTemporaryViewport(active) {
+    if (active && !temporaryViewport && pendingViewportSave) {
+        clearTimeout(viewportTimeout);
+        pendingViewportSave();
+    }
     temporaryViewport = active;
-    clearTimeout(viewportTimeout); viewportTimeout = null;
 }
 
 export function initViewport(cy) {
@@ -26,19 +30,22 @@ export function saveViewportToServer() {
     const cy = getCy();
     const mapId = window.currentMapId;
     if (!cy || !mapId) return;
-    const pan = cy.pan();
-    const zoom = cy.zoom();
+    const { x, y } = cy.pan();
+    const snapshot = { pan_x: x, pan_y: y, zoom: cy.zoom() };
     clearTimeout(viewportTimeout);
-    viewportTimeout = setTimeout(() => {
+    pendingViewportSave = () => {
         viewportTimeout = null;
+        pendingViewportSave = null;
         if (String(window.currentMapId) !== String(mapId)) return;
-        http.put(`/api/map/${mapId}/viewport`, { pan_x: pan.x, pan_y: pan.y, zoom })
+        http.put(`/api/map/${mapId}/viewport`, snapshot)
         .catch(err => console.debug('Viewport save failed:', err.message));
-    }, 500);
+    };
+    viewportTimeout = setTimeout(pendingViewportSave, 500);
 }
 
 export function cleanup() {
     temporaryViewport = false;
+    pendingViewportSave = null;
     if (viewportTimeout) {
         clearTimeout(viewportTimeout);
         viewportTimeout = null;

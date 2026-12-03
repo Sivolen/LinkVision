@@ -1,7 +1,7 @@
 import { http } from '../utils/http.js';
 import { t } from '../i18n/i18n.js';
 import { showToast } from '../utils/toast.js';
-import { getVisibleLayerIds, setViewLayers, restorePersonalLayers } from './layers.js';
+import { getVisibleLayerIds, setViewLayers, restorePersonalLayers, ensureLayersReady, waitForLayerVisibility } from './layers.js';
 import { setTemporaryViewport, claimViewport } from './viewport.js';
 import { markUserInteracted } from './background.js';
 import { withTemporaryPanning } from './modes.js';
@@ -9,7 +9,7 @@ import { SavedViewSession } from './savedViewSession.js';
 
 const escape = value => String(value ?? '').replace(/[&<>\x22']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\x22':'&quot;',"'":'&#39;'}[c]));
 
-export function initSavedViews(cy, mapId, layersReady) {
+export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
     const root = document.getElementById('savedViewsPanel');
     const toggle = document.getElementById('savedViewsToggle');
     if (!root || !toggle) return () => {};
@@ -17,9 +17,10 @@ export function initSavedViews(cy, mapId, layersReady) {
     let list = [], defaultId = null, canShare = false, disposed = false, refreshing = 0, dialog = null, busy = false;
     let initialChoice = true;
     let choiceVersion = 0;
+    let pendingViewId = null;
     let loaded = window.__mapLoadedOnce, layersLoaded = false, initialResult = null;
     const capture = () => ({ zoom: cy.zoom(), pan_x: cy.pan().x, pan_y: cy.pan().y });
-    const session = new SavedViewSession({ capture, layers: setViewLayers, restoreLayers: restorePersonalLayers,
+    const session = new SavedViewSession({ capture, beforeApply: waitForLayerVisibility, layers: setViewLayers, restoreLayers: restorePersonalLayers,
         temporary: setTemporaryViewport,
         viewport: view => {
             claimViewport();
@@ -31,22 +32,34 @@ export function initSavedViews(cy, mapId, layersReady) {
     const state = () => ({ ...capture(), visible_layer_ids: getVisibleLayerIds() });
     async function apply(id) {
         const choice = ++choiceVersion;
+        session.cancelSelection();
+        pendingViewId = id;
         initialChoice = false;
         try {
-            await layersReady;
+            await readyLayers();
             if (disposed || choice !== choiceVersion) return;
+            layersLoaded = true;
             const applied = await session.select(() => http.get(`${url}/${id}`));
             if (applied && !disposed) render();
-        } catch { error(); }
+        } catch {
+            if (choice === choiceVersion) error();
+        } finally {
+            if (choice === choiceVersion) pendingViewId = null;
+        }
     }
-    function exit() { ++choiceVersion; initialChoice = false; session.exit(); render(); }
+    function exit() { ++choiceVersion; pendingViewId = null; initialChoice = false; session.exit(); render(); }
     async function refresh() {
         const sequence = ++refreshing;
         const result = await http.get(url);
         if (disposed || sequence !== refreshing) return;
         list = result.views; defaultId = result.default_view_id; canShare = result.can_share;
         initialResult = result;
-        if (session.active && !list.some(v => v.id === session.active.id)) session.exit();
+        if (pendingViewId !== null && !list.some(v => v.id === pendingViewId)) {
+            ++choiceVersion;
+            pendingViewId = null;
+            session.cancelSelection();
+        }
+        if (session.active && !list.some(v => v.id === session.active.id)) session.restoreNormal();
         if (session.active) session.active = list.find(v => v.id === session.active.id) || null;
         render();
         tryDefault();
@@ -89,7 +102,7 @@ export function initSavedViews(cy, mapId, layersReady) {
         el.addEventListener('cancel', event => { if (form.querySelector('[type=submit]').disabled) event.preventDefault(); });
         document.body.append(el); el.showModal(); name.focus();
     }
-    const action = (id, command, label, icon) => `<button type="button" class="dropdown-item" data-command="${command}" data-id="${id}" ${busy ? 'disabled' : ''}><i class="fas fa-${icon}" aria-hidden="true"></i>${escape(t(`views.${label}`))}</button>`;
+    const action = (id, command, label, icon) => `<button type="button" class="dropdown-item" data-command="${command}" data-id="${id}" ${busy || ((!layersLoaded || !loaded) && ['create', 'update'].includes(command)) ? 'disabled' : ''}><i class="fas fa-${icon}" aria-hidden="true"></i>${escape(t(`views.${label}`))}</button>`;
     function render() {
         if (disposed) return;
         toggle.title = t('views.title'); toggle.setAttribute('aria-label', t('views.title'));
@@ -118,17 +131,23 @@ export function initSavedViews(cy, mapId, layersReady) {
     };
     root.addEventListener('click', onClick);
     const onRefresh = data => { if (Number(data.map_id) === Number(mapId)) refresh().catch(error); };
-    const reconnect = () => refresh().catch(error);
+    const reconnect = () => {
+        refresh().catch(error);
+        if (!layersLoaded) loadLayers();
+    };
     window.socket?.on('views_updated', onRefresh); window.socket?.on('connect', reconnect);
     function tryDefault() {
         if (disposed || !loaded || !layersLoaded || !initialResult || !initialChoice) return;
         initialChoice = false;
         if (initialResult.default_view_id) apply(initialResult.default_view_id);
     }
-    const onLoaded = () => { loaded = true; tryDefault(); };
+    const onLoaded = () => { loaded = true; render(); tryDefault(); };
     window.addEventListener('elements:loaded', onLoaded);
     render();
-    Promise.resolve(layersReady).then(() => { layersLoaded = true; tryDefault(); }).catch(error);
+    function loadLayers() {
+        readyLayers().then(() => { layersLoaded = true; render(); tryDefault(); }).catch(error);
+    }
+    loadLayers();
     refresh().catch(error);
     return () => {
         disposed = true; ++refreshing; ++choiceVersion; initialChoice = false;
