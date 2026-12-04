@@ -2,18 +2,20 @@ import assert from 'node:assert/strict';
 const handlers=new Map();
 globalThis.window={__mapLoadedOnce:false,addEventListener:(key,fn)=>handlers.set(key,fn),removeEventListener:key=>handlers.delete(key)};
 let badge;
+let onMenuClick;
 const root={
     set innerHTML(html) { this.html=html; badge={hidden:true}; },
     get innerHTML() { return this.html; },
     querySelector:()=>badge,
-    addEventListener(){},
-    removeEventListener(){}
+    addEventListener(name, fn) { if (name==='click') onMenuClick=fn; },
+    removeEventListener() { onMenuClick=null; }
 };
 const toggle={title:'',setAttribute(){},querySelector:()=>({textContent:''}),classList:{toggle(){}}};
 globalThis.document={documentElement:{getAttribute:()=> 'light'},querySelector:()=>null,getElementById:id=>id==='savedViewsPanel'?root:id==='savedViewsToggle'?toggle:null};
 let camera={zoom:1,pan:{x:0,y:0}};
 let onViewport;
-const cy={zoom:()=>camera.zoom,pan:()=>camera.pan,minZoom:()=>.1,maxZoom:()=>5,panningEnabled:()=>true,
+const canvas={dataset:{}};
+const cy={container:()=>canvas,zoom:()=>camera.zoom,pan:()=>camera.pan,minZoom:()=>.1,maxZoom:()=>5,panningEnabled:()=>true,
     on(name, fn) { assert.equal(name,'viewport'); onViewport=fn; },
     off(name, fn) { assert.equal(name,'viewport'); assert.equal(fn,onViewport); onViewport=null; },
     viewport(value) { camera=value; onViewport?.(); }
@@ -78,3 +80,26 @@ socketHandlers.get('connect')();
 await new Promise(setImmediate);
 assert.equal(camera.zoom,.8,'a successful reconnect must recover from the initial layer failure');
 cleanRetry();
+
+canvas.dataset.restoreExactView='true';
+const resumedCamera={zoom:1,pan:{x:100,y:0}};
+camera=resumedCamera;
+let viewReads=0;
+fetch=async url=>{
+    if (url.endsWith('/views')) return response({views:[view],default_view_id:1,can_share:true});
+    viewReads++;
+    return response(view);
+};
+const cleanResume=initSavedViews(cy,1,async () => {});
+await new Promise(setImmediate);
+socketHandlers.get('connect')();
+await new Promise(setImmediate);
+assert.deepEqual(camera,resumedCamera,'portal return must keep the explicit camera even after reconnect');
+assert.equal(viewReads,0,'skip automatic application when returning through a portal');
+await onMenuClick({
+    target:{closest:()=>({dataset:{command:'apply',id:'1'}})},
+    stopPropagation(){}
+});
+assert.equal(camera.zoom,view.zoom,'manual selection still works after returning');
+assert.equal(viewReads,1);
+cleanResume();

@@ -15,7 +15,8 @@ export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
     if (!root || !toggle) return () => {};
     const url = `/api/map/${mapId}/views`;
     let list = [], defaultId = null, canShare = false, disposed = false, refreshing = 0, dialog = null, busy = false;
-    let initialChoice = true;
+    // A portal return carries an explicit viewport from the originating map.
+    let initialChoice = cy.container()?.dataset.restoreExactView !== 'true';
     let choiceVersion = 0;
     let pendingViewId = null;
     let loaded = window.__mapLoadedOnce, layersLoaded = false, initialResult = null;

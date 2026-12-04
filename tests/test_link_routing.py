@@ -46,7 +46,9 @@ def test_route_and_enabled_round_trip(client, app, login, map_ids, router_type_i
     {"enabled": "false"}, {"manual_route": []},
     {"manual_route": {"mode": "other", "points": []}},
     {"manual_route": {"mode": "bezier", "points": [{"weight": True, "distance": 1}]}},
-    {"manual_route": {"mode": "bezier", "points": [{"weight": 0.5, "distance": float('inf')}]}}
+    {"manual_route": {"mode": "bezier", "points": [{"weight": 0.5, "distance": float('inf')}]}},
+    {"manual_route": {"mode": "bezier", "points": [{"weight": 10**400, "distance": 0}]}},
+    {"manual_route": {"mode": "segments", "points": [{"weight": 0.5, "distance": -(10**400)}]}},
 ])
 def test_invalid_route_rejected(client, app, login, map_ids, router_type_id, bad):
     login('testuser')

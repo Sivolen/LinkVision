@@ -18,5 +18,5 @@ def validate_link_routing(data):
             raise ValueError("Invalid control point")
         for key, limit in (("weight", 5), ("distance", 100000)):
             value = point.get(key)
-            if type(value) not in (float, int) or not math.isfinite(value) or abs(value) > limit:
+            if type(value) not in (float, int) or abs(value) > limit or not math.isfinite(value):
                 raise ValueError("Invalid control point coordinate")
