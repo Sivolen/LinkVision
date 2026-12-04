@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 const handlers=new Map();
 globalThis.window={__mapLoadedOnce:false,addEventListener:(key,fn)=>handlers.set(key,fn),removeEventListener:key=>handlers.delete(key)};
-const root={innerHTML:'',addEventListener(){},removeEventListener(){}};
+let badge;
+const root={
+    set innerHTML(html) { this.html=html; badge={hidden:true}; },
+    get innerHTML() { return this.html; },
+    querySelector:()=>badge,
+    addEventListener(){},
+    removeEventListener(){}
+};
 const toggle={title:'',setAttribute(){},querySelector:()=>({textContent:''}),classList:{toggle(){}}};
 globalThis.document={documentElement:{getAttribute:()=> 'light'},querySelector:()=>null,getElementById:id=>id==='savedViewsPanel'?root:id==='savedViewsToggle'?toggle:null};
 let camera={zoom:1,pan:{x:0,y:0}};
-const cy={zoom:()=>camera.zoom,pan:()=>camera.pan,minZoom:()=>.1,maxZoom:()=>5,panningEnabled:()=>true,viewport:value=>{camera=value;}};
+let onViewport;
+const cy={zoom:()=>camera.zoom,pan:()=>camera.pan,minZoom:()=>.1,maxZoom:()=>5,panningEnabled:()=>true,
+    on(name, fn) { assert.equal(name,'viewport'); onViewport=fn; },
+    off(name, fn) { assert.equal(name,'viewport'); assert.equal(fn,onViewport); onViewport=null; },
+    viewport(value) { camera=value; onViewport?.(); }
+};
 const view={id:1,name:'Default Core',zoom:.8,pan_x:60,pan_y:40,visible_layer_ids:[],is_shared:false,can_edit:true};
 globalThis.fetch=async url=>({ok:true,headers:{get:()=> 'application/json'},json:async()=>url.endsWith('/views')?{views:[view],default_view_id:1,can_share:true}:view});
 const {initSavedViews}=await import('../../static/js/src/map/savedViews.js');
@@ -17,7 +29,17 @@ for(let i=0;i<3;i++)await new Promise(setImmediate);
 assert.equal(camera.zoom,.8,'default must apply without requiring an optional viewport-ready event');
 assert.deepEqual(camera.pan,{x:60,y:40});
 assert.ok(root.innerHTML.includes('Default Core'));
+assert.equal(badge.hidden,true,'the applied camera matches the bookmark');
+const renderedBadge=badge;
+cy.viewport({zoom:.8,pan:{x:80,y:40}});
+assert.equal(badge.hidden,false,'panning marks the saved view as modified');
+cy.viewport({zoom:1,pan:{x:60,y:40}});
+assert.equal(badge.hidden,false,'zooming also marks the saved view as modified');
+cy.viewport({zoom:.8,pan:{x:60,y:40}});
+assert.equal(badge.hidden,true,'returning to the saved camera clears the mark');
+assert.equal(badge,renderedBadge,'viewport changes do not rebuild the menu');
 cleanup(); assert.equal(handlers.has('elements:loaded'),false);
+assert.equal(onViewport,null);
 console.log('Saved views initialization: default applies after elements and layer readiness, listeners cleaned');
 // A reconnect may supersede the first list request before it completes.
 const socketHandlers = new Map();

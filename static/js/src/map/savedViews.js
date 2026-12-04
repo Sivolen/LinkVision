@@ -19,6 +19,7 @@ export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
     let choiceVersion = 0;
     let pendingViewId = null;
     let loaded = window.__mapLoadedOnce, layersLoaded = false, initialResult = null;
+    let changedBadge = null;
     const capture = () => ({ zoom: cy.zoom(), pan_x: cy.pan().x, pan_y: cy.pan().y });
     const session = new SavedViewSession({ capture, beforeApply: waitForLayerVisibility, layers: setViewLayers, restoreLayers: restorePersonalLayers,
         temporary: setTemporaryViewport,
@@ -28,6 +29,19 @@ export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
             withTemporaryPanning(cy, () => cy.viewport({ zoom: Math.min(cy.maxZoom(), Math.max(cy.minZoom(), view.zoom)), pan: { x: view.pan_x, y: view.pan_y } }));
         }
     });
+    function updateChangedBadge() {
+        if (!changedBadge) return;
+        const view = session.active;
+        let changed = false;
+        if (view) {
+            const { x, y } = cy.pan();
+            const savedZoom = Math.min(cy.maxZoom(), Math.max(cy.minZoom(), view.zoom));
+            changed = Math.abs(cy.zoom() - savedZoom) > 0.0001
+                || Math.abs(x - view.pan_x) > 0.5
+                || Math.abs(y - view.pan_y) > 0.5;
+        }
+        if (changedBadge.hidden === changed) changedBadge.hidden = !changed;
+    }
     const error = () => { if (!disposed) showToast(t('toast.errorTitle'), t('views.failed'), 'error'); };
     const state = () => ({ ...capture(), visible_layer_ids: getVisibleLayerIds() });
     async function apply(id) {
@@ -109,7 +123,9 @@ export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
         toggle.querySelector('[data-saved-views-label]').textContent = t('views.title');
         toggle.classList.toggle('active', Boolean(session.active));
         const group = shared => `<div class="map-views-section">${escape(t(shared ? 'views.shared' : 'views.private'))}</div>${list.filter(v => v.is_shared === shared).map(v => `<div class="map-view-row ${session.active?.id === v.id ? 'active' : ''}"><button type="button" class="map-view-apply" data-command="apply" data-id="${v.id}" title="${escape(v.name)}" aria-pressed="${session.active?.id === v.id}"><i class="fas fa-${session.active?.id === v.id ? 'check' : 'bookmark'}" aria-hidden="true"></i><span>${escape(v.name)}</span>${defaultId === v.id ? `<i class="fas fa-star" title="${escape(t('views.default'))}"></i>` : ''}</button><details class="map-view-actions"><summary title="${escape(t('views.actions'))}" aria-label="${escape(t('views.actions'))}"><i class="fas fa-ellipsis-v" aria-hidden="true"></i></summary><div>${action(v.id, 'apply', 'apply', 'eye')}${v.can_edit ? action(v.id, 'update', 'update', 'sync-alt') + action(v.id, 'rename', 'rename', 'pen') : ''}${action(v.id, 'default', 'makeDefault', 'star')}${v.can_share ? action(v.id, 'share', v.is_shared ? 'makePrivate' : 'makeShared', 'users') : ''}${v.can_edit ? action(v.id, 'delete', 'delete', 'trash') : ''}</div></details></div>`).join('')}`;
-        root.innerHTML = `<div class="map-views-current">${escape(t('views.active'))}: <strong>${escape(session.active?.name || t('views.normal'))}</strong></div><div class="map-views-list">${list.length ? group(false) + group(true) : `<p>${escape(t('views.empty'))}</p>`}</div><div class="map-views-footer">${action('', 'create', 'create', 'plus')}${action('', 'exit', 'normal', 'map')}${defaultId ? action('', 'clearDefault', 'clearDefault', 'star') : ''}</div>`;
+        root.innerHTML = `<div class="map-views-current">${escape(t('views.active'))}: <strong>${escape(session.active?.name || t('views.normal'))}</strong><span class="map-view-changed" data-view-changed hidden>${escape(t('views.changed'))}</span></div><div class="map-views-list">${list.length ? group(false) + group(true) : `<p>${escape(t('views.empty'))}</p>`}</div><div class="map-views-footer">${action('', 'create', 'create', 'plus')}${action('', 'exit', 'normal', 'map')}${defaultId ? action('', 'clearDefault', 'clearDefault', 'star') : ''}</div>`;
+        changedBadge = root.querySelector('[data-view-changed]');
+        updateChangedBadge();
     }
     const onClick = event => {
         const button = event.target.closest('[data-command]'); if (!button || button.disabled) return;
@@ -143,6 +159,7 @@ export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
     }
     const onLoaded = () => { loaded = true; render(); tryDefault(); };
     window.addEventListener('elements:loaded', onLoaded);
+    cy.on('viewport', updateChangedBadge);
     render();
     function loadLayers() {
         readyLayers().then(() => { layersLoaded = true; render(); tryDefault(); }).catch(error);
@@ -153,6 +170,8 @@ export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
         disposed = true; ++refreshing; ++choiceVersion; initialChoice = false;
         session.dispose(); dialog?.close();
         root.removeEventListener('click', onClick);
+        cy.off('viewport', updateChangedBadge);
+        changedBadge = null;
         window.removeEventListener('elements:loaded', onLoaded);
         window.socket?.off('views_updated', onRefresh); window.socket?.off('connect', reconnect);
     };

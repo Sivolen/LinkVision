@@ -4851,6 +4851,7 @@ polyline.quality-chart-line,
 .map-views-panel { width: min(340px, calc(100vw - 24px)); padding: 8px; border: 1px solid var(--border-color); border-radius: 12px; color: var(--text-primary); background: var(--bg-secondary); box-shadow: var(--card-shadow); font-size: 12px; }
 .map-views-current { padding: 4px 6px 10px; border-bottom: 1px solid var(--border-color); overflow-wrap: anywhere; }
 .map-views-current strong { color: var(--accent-color); }
+.map-view-changed { margin-inline-start: 6px; padding: 2px 6px; border-radius: 6px; color: var(--text-secondary); background: var(--bg-primary); white-space: nowrap; }
 .map-views-list { max-height: min(380px, 45vh); overflow: auto; }
 .map-views-section { padding: 10px 6px 4px; color: var(--text-secondary); font-size: 11px; }
 .map-view-row { display: flex; align-items: flex-start; gap: 2px; margin: 3px 0; border-radius: 8px; background: var(--bg-primary); }
