@@ -1974,3 +1974,15 @@ msgstr "Label on the map"
 
 msgid "Форма значка"
 msgstr "Marker shape"
+
+msgid "Некорректный запрос"
+msgstr "Bad request"
+
+msgid "Не удалось обработать запрос. Откройте страницу заново и повторите действие."
+msgstr "We could not process the request. Reopen the page and try again."
+
+msgid "Страница не найдена"
+msgstr "Page not found"
+
+msgid "Возможно, адрес изменился или страницу удалили. Проверьте ссылку или вернитесь на главную."
+msgstr "The page may have moved or been deleted. Check the link or return to the home page."

@@ -274,6 +274,12 @@ def create_app(*, start_background_services=True, allow_unconfigured_admin=False
             "js_i18n": js_i18n_payload(locale),
         }
 
+    @app.errorhandler(400)
+    def bad_request(e):
+        if request.path.startswith("/api/"):
+            return e
+        return render_template("400.html", hide_sidebar=True), 400
+
     @app.errorhandler(404)
     def page_not_found(e):
         return render_template("404.html", hide_sidebar=True), 404

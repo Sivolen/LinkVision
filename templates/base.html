@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <!-- CSRF токен для AJAX запросов -->
     <meta name="csrf-token" content="">
-    <title>Link Vision</title>
+    <title>{% block title %}Link Vision{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap.min.css', v=asset_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/all.min.css', v=asset_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v=asset_version) }}">
