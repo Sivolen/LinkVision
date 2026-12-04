@@ -1020,6 +1020,15 @@ let wasDisconnected = false;
 
     // Инициализация при загрузке DOM
     document.addEventListener('DOMContentLoaded', function() {
+        const monitoringMenu = document.getElementById('monitoringAdminMenu');
+        monitoringMenu?.querySelector('summary')?.addEventListener('click', event => {
+            const sidebar = document.getElementById('sidebar');
+            if (!sidebar?.classList.contains('collapsed') || !window.matchMedia('(min-width: 769px)').matches) return;
+            event.preventDefault();
+            window.toggleSidebar();
+            monitoringMenu.open = true;
+        });
+
         // Глобальный обработчик для data-confirm-delete (замена confirm())
         document.addEventListener('submit', async function(e) {
             const form = e.target;

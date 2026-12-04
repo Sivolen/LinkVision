@@ -445,6 +445,7 @@ body.resizing-sidebar .main-content { transition: none; }
   scrollbar-color: var(--sidebar-border) transparent;
   scrollbar-width: thin;
 }
+.sidebar:not(.collapsed) .sidebar-maps { scrollbar-gutter: stable; }
 .sidebar-maps::-webkit-scrollbar { width: 5px; }
 .sidebar-maps::-webkit-scrollbar-thumb {
   background: var(--sidebar-border);
@@ -4364,9 +4365,11 @@ polyline.quality-chart-line,
 
 /* Monitoring navigation and compact admin pages */
 .admin-menu-group { min-width: 0; }
-.admin-menu-toggle { width: 100%; text-align: left; cursor: pointer; }
-.admin-menu-chevron { margin-left: auto !important; margin-right: 2px !important; font-size: .68rem !important; transition: transform .16s ease; }
-.admin-menu-toggle[aria-expanded="true"] .admin-menu-chevron { transform: rotate(180deg); }
+.admin-menu-toggle { width: 100%; text-align: left; cursor: pointer; list-style: none; }
+.admin-menu-toggle::-webkit-details-marker { display: none; }
+.admin-menu-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-menu-item .admin-menu-chevron { flex: 0 0 14px; width: 14px; margin: 0 2px 0 auto; font-size: .68rem; transition: transform .16s ease; }
+.admin-menu-group[open] .admin-menu-chevron { transform: rotate(180deg); }
 .admin-menu-subitem { padding-left: 27px; min-height: 33px; font-size: .79rem; }
 .admin-page-header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin: 0 0 14px; }
 .admin-page-header .page-title { margin:0; }
@@ -4377,10 +4380,12 @@ polyline.quality-chart-line,
  .admin-page-header { align-items:flex-start; flex-direction:column; }
  .quality-profiles-table { min-width:720px; }
 }
-.sidebar.collapsed .admin-menu-toggle { justify-content:center; padding-left:0; padding-right:0; }
-.sidebar.collapsed .admin-menu-chevron,
-.sidebar.collapsed #monitoringAdminMenu { display:none !important; }
-.sidebar.collapsed .admin-menu-toggle i:first-child { margin:0; }
+@media (min-width: 769px) {
+  .sidebar.collapsed .admin-menu-toggle { justify-content: center; padding-inline: 0; }
+  .sidebar.collapsed .admin-menu-item .admin-menu-chevron,
+  .sidebar.collapsed .admin-menu-children { display: none; }
+  .sidebar.collapsed .admin-menu-toggle i:first-child { margin: 0; }
+}
 
 /* Small, unobtrusive marker for the default quality profile. */
 .quality-default-star {
