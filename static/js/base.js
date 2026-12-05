@@ -1288,6 +1288,7 @@ let wasDisconnected = false;
                     // ~2 с подряд без активности — можно безопасно обновляться.
                     if (idleTicks >= 2) {
                         window.clearInterval(timer);
+                        window.dispatchEvent(new Event('linkvision:before-auto-reload'));
                         window.location.reload();
                     }
                 }, 1000);

@@ -117,7 +117,7 @@
         <button type="button" class="toolbar-btn" id="exportFullMap"><i class="fas fa-file-image" aria-hidden="true"></i></button>
     </div>
     <div class="toolbar-group toolbar-section toolbar-section-view" data-label="{{ _('Вид') }}">
-        <button class="toolbar-btn" id="fullscreenBtn" data-map-action="fullscreen" onclick="toggleFullscreen()" title="{{ _('Полноэкранный режим') }}" aria-label="{{ _('Переключить полноэкранный режим') }}">
+        <button type="button" class="toolbar-btn" id="fullscreenBtn" data-map-action="fullscreen" onclick="toggleFullscreen()" title="{{ _('Полноэкранный режим') }} (F)" aria-label="{{ _('Переключить полноэкранный режим') }}" aria-keyshortcuts="F">
             <i class="fas fa-expand" aria-hidden="true"></i>
         </button>
     </div>
@@ -140,7 +140,7 @@
         <button type="button" class="toolbar-btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="{{ _('Дополнительно') }}" aria-label="{{ _('Дополнительно') }}"><i class="fas fa-ellipsis-v" aria-hidden="true"></i></button>
         <ul class="dropdown-menu dropdown-menu-end">
             <li><button type="button" class="dropdown-item" id="minimapToggle" onclick="toggleMinimap()"><i class="fas fa-map fa-fw me-2" aria-hidden="true"></i>{{ _('Мини-карта (обзор)') }}</button></li>
-            <li class="map-more-compact-only"><button type="button" class="dropdown-item" data-map-action="fullscreen" onclick="toggleFullscreen()"><i class="fas fa-expand fa-fw me-2" aria-hidden="true"></i>{{ _('Полноэкранный режим') }}</button></li>
+            <li class="map-more-compact-only"><button type="button" class="dropdown-item" data-map-action="fullscreen" onclick="toggleFullscreen()" aria-keyshortcuts="F"><i class="fas fa-expand fa-fw me-2" aria-hidden="true"></i>{{ _('Полноэкранный режим') }} (F)</button></li>
             {% if can_toggle_lock or can_edit %}
             <li class="map-more-compact-only"><button type="button" class="dropdown-item" data-map-action="undo" onclick="undo()" disabled><i class="fas fa-undo-alt fa-fw me-2" aria-hidden="true"></i>{{ _('Отменить') }}</button></li>
             <li class="map-more-compact-only"><button type="button" class="dropdown-item" data-map-action="redo" onclick="redo()" disabled><i class="fas fa-redo-alt fa-fw me-2" aria-hidden="true"></i>{{ _('Повторить') }}</button></li>

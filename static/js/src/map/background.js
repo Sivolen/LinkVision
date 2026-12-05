@@ -158,22 +158,23 @@ export function enforcePanBounds() {
     }
 }
 
-export function fitImageToView() {
+export function fitImageToView(elements = null) {
     const cy = getCy();
     if (!cy) return;
     
     // Если есть фоновое изображение - используем его размеры
     if (bgImageWidth && bgImageHeight) {
-        const container = document.getElementById('cy').getBoundingClientRect();
-        const zoom = Math.min(container.width / bgImageWidth, container.height / bgImageHeight) * 0.95;
-        const panX = (container.width / zoom - bgImageWidth) / 2;
-        const panY = (container.height / zoom - bgImageHeight) / 2;
+        const width = cy.width(), height = cy.height();
+        const fitZoom = Math.min(width / bgImageWidth, height / bgImageHeight) * 0.95;
+        const zoom = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), fitZoom));
+        const panX = (width - bgImageWidth * zoom) / 2;
+        const panY = (height - bgImageHeight * zoom) / 2;
         cy.viewport({ pan: { x: panX, y: panY }, zoom });
         updateBackgroundTransform();
         enforcePanBounds();
     } else {
         // Если фона нет - просто фитим контент
-        cy.fit(null, 50);
+        cy.fit(elements, 50);
     }
 }
 

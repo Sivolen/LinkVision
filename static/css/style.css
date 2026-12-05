@@ -2659,6 +2659,9 @@ TOAST УВЕДОМЛЕНИЯ — в стиле приложения
   display: none !important;
 }
 
+html.map-presentation,
+html.map-presentation body { overflow: hidden; }
+
 .exit-fullscreen-btn {
   position: fixed;
   top: 20px;
@@ -2681,16 +2684,22 @@ TOAST УВЕДОМЛЕНИЯ — в стиле приложения
   background: rgba(0,0,0,0.9);
 }
 
-.fullscreen-map {
-  position: fixed !important;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  z-index: 9999 !important;
-  border-radius: 0 !important;
+.map-view-layout > .map-container.fullscreen-map {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  z-index: 9999;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.fullscreen-map > #cy {
+  position: absolute;
+  inset: 0;
 }
 
 .color-btn i {
