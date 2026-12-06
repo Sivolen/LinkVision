@@ -201,7 +201,7 @@ export function initSnmpSettings(root = document) {
                     if(key==='allowed_networks'){
                         input.placeholder=text('Сети не заданы','No networks configured');
                         const help=document.createElement('small');help.className='d-block text-muted mt-1';
-                        help.textContent=text('Укажите подсети управления в формате CIDR. При пустом списке запросы SNMP запрещены. Адрес устройства должен входить хотя бы в одну подсеть.','Enter management networks in CIDR notation. An empty list blocks SNMP requests. Each device address must belong to an allowed network.');
+                        help.textContent=text('Укажите подсети управления в формате CIDR, например 10.0.0.0/8. При пустом списке запросы SNMP запрещены. Адрес устройства должен входить хотя бы в одну подсеть.','Enter management networks in CIDR notation, for example 10.0.0.0/8. An empty list blocks SNMP requests. Each device address must belong to an allowed network.');
                         const saved=document.createElement('small');saved.className='d-block mt-1';
                         const networks=body.options.allowed_networks || [];
                         saved.textContent=networks.length
