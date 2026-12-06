@@ -14,6 +14,18 @@ snmp_bp = Blueprint("snmp", __name__)
 _connection_slots = BoundedSemaphore(4)
 
 
+@snmp_bp.after_request
+def translate_snmp_errors(response):
+    from services.snmp_messages import localize_errors
+
+    if response.is_json:
+        payload = response.get_json()
+        translated = localize_errors(payload)
+        if translated != payload:
+            response.set_data(jsonify(translated).get_data())
+    return response
+
+
 def can_edit_snmp_map(map_id):
     from models import Map
 

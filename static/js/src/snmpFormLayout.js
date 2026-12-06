@@ -43,6 +43,6 @@ export function updateAccessVisibility(container,individual=true){
     for(const field of container.querySelectorAll('[data-snmp-field]')){
         const key=field.dataset.snmpField;
         field.hidden=accessFields.includes(key) && !visible.has(key);
-        for(const input of field.querySelectorAll('input,select'))input.disabled=!individual || field.hidden;
+        for(const input of field.querySelectorAll('input,select'))input.disabled=(!individual && key!=='management_ip') || field.hidden;
     }
 }

@@ -17,3 +17,8 @@ assert.equal(fields[0].inputs[0].disabled,true);assert.equal(fields[2].inputs[0]
 updateAccessVisibility(root,false);
 assert.ok(fields.every(field=>field.inputs[0].disabled),'Inherited/disabled device profiles cannot submit local overrides');
 console.log('SNMP settings layout: protocol-specific fields, hidden credentials and inheritance');
+
+const management={dataset:{snmpField:'management_ip'},hidden:false,inputs:[{disabled:true}],querySelectorAll(){return this.inputs;}};
+fields.push(management);
+updateAccessVisibility(root,false);
+assert.equal(management.inputs[0].disabled,false,'Management address remains editable with inherited credentials');

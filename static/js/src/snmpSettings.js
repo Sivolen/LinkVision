@@ -198,7 +198,13 @@ export function initSnmpSettings(root = document) {
                     if (section.dataset.snmpScope !== 'global') input.dataset.inherited = !(key in body.options);
                     input.addEventListener('change', () => { input.dataset.inherited = 'false'; });
                     if(input.type==='checkbox')label.classList.add('snmp-field-switch');
-                    label.append(input); layout.append(key,label);
+                    if(key==='allowed_networks'){
+                        input.placeholder='10.0.0.0/8, 192.168.0.0/16';
+                        const help=document.createElement('small');help.className='d-block text-muted mt-1';
+                        help.textContent=text('Укажите подсети управления в формате CIDR. При пустом списке запросы SNMP запрещены. Адрес устройства должен входить хотя бы в одну подсеть.','Enter management networks in CIDR notation. An empty list blocks SNMP requests. Each device address must belong to an allowed network.');
+                        label.append(input,help);
+                    } else label.append(input);
+                    layout.append(key,label);
                 }
                 for (const key of ['community','auth_password','priv_password']) {
                     const label=document.createElement('div');label.className='form-label d-block mt-2';

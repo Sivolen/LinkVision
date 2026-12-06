@@ -281,8 +281,17 @@ def resolve(device, *, global_row=_UNLOADED, individual_row=_UNLOADED):
         config["source"] = "individual"
     if not config["enabled"]:
         raise SnmpDisabled("SNMP is disabled")
+    if row:
+        config["management_ip"] = row.options.get("management_ip", "")
     address = config["management_ip"] or next((ip.ip_address for ip in device.ips), "")
-    target = ipaddress.ip_address(address)
+    if not address:
+        raise ValueError("Device has no management address")
+    try:
+        target = ipaddress.ip_address(address)
+    except ValueError:
+        raise ValueError("Invalid management address") from None
+    if not config["allowed_networks"]:
+        raise ValueError("Allowed SNMP networks are not configured")
     if not any(
         target in ipaddress.ip_network(n, strict=False)
         for n in config["allowed_networks"]

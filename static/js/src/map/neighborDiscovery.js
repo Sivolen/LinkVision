@@ -34,7 +34,10 @@ export function initNeighborDiscovery(mapId) {
             headers: {'Content-Type':'application/json', 'X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content || ''},
         });
         const body = await response.json();
-        if (!response.ok) throw new Error(body.error || t('Ошибка запроса','Request failed'));
+        if (!response.ok) {
+            status.classList.add('text-danger');
+            throw new Error(body.error || t('Ошибка запроса','Request failed'));
+        }
         return body;
     };
     const selections = () => [...results.querySelectorAll('input[data-discovery-result-choice]:checked')].map(input => {
@@ -54,6 +57,7 @@ export function initNeighborDiscovery(mapId) {
         const states = {queued:t('В очереди','Queued'),running:t('Поиск соседей…','Discovering neighbors…'),
             complete:t('Поиск завершён','Discovery complete'),cancelled:t('Поиск отменён','Discovery cancelled'),
             failed:t('Ошибка обнаружения','Discovery failed'),idle:''};
+        status.classList.toggle('text-danger',Boolean(body.error));
         status.textContent = body.error || states[body.status] || '';
         if(body.status==='complete' && body.scheduled){
             status.textContent+=t(' · по расписанию',' · scheduled');

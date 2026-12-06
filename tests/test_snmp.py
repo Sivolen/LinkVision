@@ -36,7 +36,7 @@ def test_encryption_resolution_and_deletion(snmp_app, map_ids):
         save_profile({"mode": "individual", "secrets": {"community": None}}, device.id)
         assert resolve(device)["community"] == "global-secret"
         save_profile({"options": {"allowed_networks": []}})
-        with pytest.raises(ValueError, match="outside"):
+        with pytest.raises(ValueError, match="not configured"):
             resolve(device)
 
 
@@ -225,3 +225,32 @@ def test_snmp_requirement_matches_supported_python(version, expected):
             if requirement.marker.evaluate(environment):
                 selected.append(str(requirement.specifier))
     assert selected == ["==" + expected]
+
+
+def test_management_address_can_override_global_credentials(snmp_app, map_ids):
+    with snmp_app.app_context():
+        device = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        save_profile(dict(options=dict(enabled=True, allowed_networks=["192.0.2.0/24"]),
+                          secrets=dict(community="global-fixture")))
+        save_profile(dict(mode="inherit", options=dict(management_ip="192.0.2.22")), device.id)
+        resolved = resolve(device)
+        assert resolved["target"] == "192.0.2.22"
+        assert resolved["source"] == "global"
+        assert resolved["community"] == "global-fixture"
+        save_profile(dict(mode="inherit", options=dict(management_ip="198.51.100.1")), device.id)
+        with pytest.raises(ValueError, match="outside"):
+            resolve(device)
+
+
+def test_public_snmp_errors_follow_locale(client, login, monkeypatch):
+    login("testuser")
+    from services.snmp_messages import MESSAGES
+    with client.session_transaction() as session:
+        session["locale"] = "ru"
+    response = client.get("/api/snmp/settings")
+    assert response.status_code == 403
+    assert response.json["error"] == MESSAGES["Access denied"]
+    with client.session_transaction() as session:
+        session["locale"] = "en"
+    monkeypatch.setattr("services.snmp_messages.get_locale", lambda: "en")
+    assert client.get("/api/snmp/settings").json["error"] == "Access denied"

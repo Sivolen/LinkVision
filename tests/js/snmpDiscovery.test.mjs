@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 class Element extends EventTarget {
-    constructor(tag='div') {super();this.tag=tag;this.children=[];this.dataset={};this.hidden=false;this.value='';}
+    constructor(tag='div') {super();this.tag=tag;this.children=[];this.dataset={};this.hidden=false;this.value='';this.classList={add(){},toggle(){}};}
     append(...items) {this.children.push(...items);}
     add(item) {this.children.push(item);}
     replaceChildren(...items) {this.children=[...items];}
