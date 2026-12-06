@@ -43,5 +43,8 @@
         </form>
     </div>
 </section>
+{% set snmp_scope = 'global' %}{% include 'snmp_settings.html' %}
 </div>
 {% endblock %}
+
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/dist/snmp.min.js', v=asset_version) }}"></script>{% endblock %}

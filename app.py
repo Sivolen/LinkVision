@@ -244,6 +244,9 @@ def create_app(*, start_background_services=True, allow_unconfigured_admin=False
     if start_background_services:
         start_monitor()
         atexit.register(stop_monitor)
+        from services import snmp_scheduler
+        snmp_scheduler.start(app)
+        atexit.register(snmp_scheduler.stop, app)
 
     @app.route("/static/uploads/maps/<path:filename>")
     @login_required

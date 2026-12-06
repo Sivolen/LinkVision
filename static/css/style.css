@@ -6,6 +6,10 @@ LinkVision - Современный дизайн (финальная верси�
 .cy-canvas:has(.link-route-editor) { z-index: 7; }
 .link-route-panel { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px; border: 1px solid var(--border-color); border-radius: 12px; box-shadow: var(--card-shadow); color: var(--text-primary); background: var(--bg-secondary); cursor: default; }
 .link-route-count { order: -1; padding: 0 6px; color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#snmpBatchModal .snmp-batch-muted { color: var(--text-secondary); }
+#snmpBatchModal [data-batch-items] button { background: var(--bg-primary); color: var(--text-primary); border-color: var(--border-color); overflow-wrap: anywhere; }
+#snmpBatchModal [data-batch-items] button:disabled { color: var(--text-secondary); opacity: .8; }
+#snmpBatchModal [data-batch-items] button:not(:disabled):hover { background: var(--bg-secondary); }
 .link-route-panel .link-route-mode { width: 112px; min-width: 0; height: 30px; padding: 3px 28px 3px 8px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background-color: var(--bg-primary); font-size: 12px; }
 .link-route-panel .link-route-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); background: var(--bg-primary); white-space: nowrap; font-size: 12px; font-weight: 500; cursor: pointer; }
 .link-route-panel .link-route-icon { width: 30px; padding: 0; }
@@ -4932,3 +4936,18 @@ polyline.quality-chart-line,
 .http-error-card .btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 8px; font-size: 14px; }
 .http-error-card .btn-primary { background: var(--accent-color); border-color: var(--accent-color); }
 .http-error-card .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.discovery-result { display: grid; gap: .35rem; padding: .65rem 0; border-bottom: 1px solid var(--border-color, #8b949e33); overflow-wrap: anywhere; font-size: .8rem; }
+.discovery-result > span { color: var(--text-muted); }
+.quality-chart-series-2 { color: #d97706; stroke: #d97706; }
+.quality-chart-series-3 { color: #7c3aed; stroke: #7c3aed; }
+
+.quality-chart-svg path.quality-chart-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-theme="dark"] .quality-chart-series-2 { color: #fbbf24; stroke: #fbbf24; }
+[data-theme="dark"] .quality-chart-series-3 { color: #f472b6; stroke: #f472b6; }
+
+.map-inspector-neighbors > .snmp-neighbor-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.snmp-neighbor-open { display: grid; min-width: 0; gap: 3px; border: 0; padding: 0; background: transparent; color: var(--text-secondary); text-align: left; overflow-wrap: anywhere; }
+
+#linkUtilizationLabels { width: 116px; max-width: 116px; }
+.toolbar-section-utilization { order: 7; }
+.snmp-map-tooltip { position: absolute; z-index: 100; max-width: 280px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-primary); color: var(--text-primary); box-shadow: 0 5px 20px #0002; white-space: pre-line; font-size: .75rem; pointer-events: none; overflow-wrap: anywhere; }

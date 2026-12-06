@@ -23,6 +23,7 @@ from . import (
     folders,
     layers,
     views,
+    snmp,
 )  # noqa: E402
 
 # Регистрация подблюпринтов
@@ -36,3 +37,5 @@ api_bp.register_blueprint(audit.audit_bp)
 api_bp.register_blueprint(folders.folders_bp)
 api_bp.register_blueprint(layers.layers_bp)
 api_bp.register_blueprint(views.views_bp)
+
+api_bp.register_blueprint(snmp.snmp_bp)

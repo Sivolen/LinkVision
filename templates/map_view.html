@@ -136,9 +136,17 @@
             <div class="dropdown-menu dropdown-menu-end map-views-panel" id="savedViewsPanel"></div>
         </div>
     </div>
+    <div class="toolbar-group toolbar-section toolbar-section-utilization">
+        <button type="button" class="toolbar-btn" id="linkUtilizationToggle" aria-pressed="false" title="{{ _('Загрузка соединений') }}" aria-label="{{ _('Загрузка соединений') }}"><i class="fas fa-chart-line" aria-hidden="true"></i></button>
+        <span id="linkUtilizationStatus" class="small text-danger" role="status"></span>
+        <select id="linkUtilizationLabels" class="form-select form-select-sm" aria-label="{{ _('Подписи загрузки') }}" hidden>
+            <option value="percent">%</option><option value="traffic">RX/TX</option><option value="state">{{ _('Состояние') }}</option><option value="none">{{ _('Без дополнительных подписей') }}</option>
+        </select>
+    </div>
     <div class="dropdown map-more-menu">
         <button type="button" class="toolbar-btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="{{ _('Дополнительно') }}" aria-label="{{ _('Дополнительно') }}"><i class="fas fa-ellipsis-v" aria-hidden="true"></i></button>
         <ul class="dropdown-menu dropdown-menu-end">
+            <li><button type="button" class="dropdown-item" id="snmpBatchOpen"><i class="fas fa-network-wired fa-fw me-2" aria-hidden="true"></i><span data-snmp-batch-menu></span></button></li>
             <li><button type="button" class="dropdown-item" id="minimapToggle" onclick="toggleMinimap()"><i class="fas fa-map fa-fw me-2" aria-hidden="true"></i>{{ _('Мини-карта (обзор)') }}</button></li>
             <li class="map-more-compact-only"><button type="button" class="dropdown-item" data-map-action="fullscreen" onclick="toggleFullscreen()" aria-keyshortcuts="F"><i class="fas fa-expand fa-fw me-2" aria-hidden="true"></i>{{ _('Полноэкранный режим') }} (F)</button></li>
             {% if can_toggle_lock or can_edit %}
@@ -245,9 +253,21 @@
         <section class="map-inspector-section">
             <h3>{{ _('Связи') }} <span id="inspectorNeighborCount"></span></h3>
             <div id="inspectorNeighbors" class="map-inspector-neighbors"></div>
+            <div id="inspectorDiscovery" class="mt-2">
+                {% if can_edit %}
+                <div class="d-flex gap-2 flex-wrap">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-discovery-start>{{ _('Найти соседей') }}</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-discovery-cancel hidden>{{ _('Отмена') }}</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-discovery-create hidden>{{ _('Создать выбранные связи') }}</button>
+                </div>
+                {% endif %}
+                <div role="status" class="small mt-2"></div>
+                <div data-discovery-results></div>
+            </div>
         </section>
         {% if can_edit %}
         <section class="map-inspector-settings-section">
+            {% set snmp_scope = 'device' %}{% include 'snmp_settings.html' %}
             <form id="inspectorSettingsForm">
                 <label>{{ _('Имя') }} *<input type="text" id="inspectorEditName" required></label>
                 <div class="map-inspector-ip-fields"><span>{{ _('IP-адреса') }}</span><div id="inspectorEditIps"></div><button type="button" id="inspectorAddIp" class="map-inspector-add-ip"><i class="fas fa-plus" aria-hidden="true"></i> {{ _('Добавить IP') }}</button></div>
@@ -307,6 +327,11 @@
                     <!-- Вкладка "Информация" (редактирование) -->
                     <div class="tab-pane active" id="device-info">
                         <input type="hidden" id="dev_id">
+                        <div id="deviceDiscoveryOptions" class="mb-3 p-3 border rounded" hidden>
+                            <label class="form-check-label d-block mb-2"><input id="dev_discovery_link" type="checkbox" class="form-check-input me-2"><span data-discovery-link-label></span></label>
+                            <label class="form-label d-block"><span data-discovery-layers-label></span><select id="dev_discovery_layers" class="form-select form-select-sm" multiple size="3"></select></label>
+                            <small class="text-muted d-block" data-discovery-note></small>
+                        </div>
                         <div class="mb-3">
                             <label class="form-label">{{ _('Имя') }} *</label>
                             <input type="text" id="dev_name" class="form-control" required>
@@ -450,6 +475,27 @@
                 <div class="alert alert-info mb-3 py-2 small">
                     🔗 <span id="link_preview">eth0 ↔ eth0</span>
                 </div>
+
+                <details id="linkSnmpSection" class="settings-section mb-3">
+                    <summary class="settings-section-header">SNMP</summary>
+                    <div class="settings-section-body">
+                        <div data-snmp-endpoints></div>
+                        <button type="button" class="btn btn-primary btn-sm mt-2" data-snmp-save>{{ _('Сохранить мониторинг') }}</button>
+                        <div role="status" data-snmp-status class="small mt-2"></div>
+                        <select class="form-select form-select-sm mt-2" data-snmp-period aria-label="{{ _('Период') }}">
+                            <option value="1">1 h</option><option value="24" selected>24 h</option><option value="168">7 d</option><option value="720">30 d</option><option value="custom">{{ _('Произвольный период') }}</option>
+                        </select>
+                        <div class="mt-2" data-snmp-custom-period hidden>
+                            <label class="form-label">{{ _('Начало') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-start></label>
+                            <label class="form-label">{{ _('Конец') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-end></label>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-snmp-apply-period>{{ _('Применить') }}</button>
+                        </div>
+                        <select class="form-select form-select-sm mt-2" data-snmp-chart-type aria-label="{{ _('Показатель') }}">
+                            <option value="traffic">RX / TX</option><option value="utilization">%</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option>
+                        </select>
+                        <div data-snmp-charts></div>
+                    </div>
+                </details>
 
                 <!-- Тип линии (предустановки) -->
                 <div class="mb-3">
@@ -693,6 +739,22 @@
     </div>
 </div>
 <!-- Модальное окно массового редактирования -->
+<div class="modal fade" id="snmpBatchModal" tabindex="-1" aria-labelledby="snmpBatchTitle">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="snmpBatchTitle"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
+        <div class="modal-body">
+            <label class="form-label d-block"><span data-batch-scope-label></span><select class="form-select form-select-sm" data-batch-scope><option value="selected"></option><option value="all"></option></select></label>
+            <p class="small snmp-batch-muted" data-batch-preview></p>
+            <p class="small snmp-batch-muted" data-batch-note></p>
+            <div class="small mb-2" role="status" data-batch-status></div>
+            <progress class="w-100" data-batch-progress max="1" value="0" hidden></progress>
+            <p class="small" data-batch-summary></p>
+            <div class="list-group" data-batch-items></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-batch-cancel hidden></button><button type="button" class="btn btn-primary" data-batch-start></button></div>
+    </div></div>
+</div>
+
 <div class="modal fade" id="bulkEditModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -926,6 +988,11 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/dist/common.min.js', v=asset_version) }}"></script>
+<div class="modal fade" id="discoveryConfirmModal" tabindex="-1" aria-hidden="true">
+<div class="modal-dialog modal-dialog-centered modal-sm"><div class="modal-content">
+<div class="modal-header"><h5 class="modal-title">{{ _('Создание связей') }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
+<div class="modal-body" data-discovery-summary></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _('Отмена') }}</button><button type="button" class="btn btn-primary" data-discovery-confirm>{{ _('Создать') }}</button></div>
+</div></div></div>
 <script src="{{ url_for('static', filename='js/dist/map.min.js', v=asset_version) }}"></script>
 <script src="{{ url_for('static', filename='js/dist/modal.min.js', v=asset_version) }}"></script>
 <script>

@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import cytoscape from '../../static/js/cytoscape.min.js';
+import { utilizationView } from '../../static/js/src/map/linkUtilization.js';
+
+let theme = 'light';
+globalThis.document = {documentElement:{getAttribute:()=>theme}};
+const { CY_STYLE } = await import('../../static/js/src/map/styles.js');
+const thresholds = {warning_percent:60,critical_percent:85,stale_seconds:180};
+const endpoint = {source:{interface_id:1,enabled:true,name:'Ethernet1'},target:{interface_id:2,enabled:true,name:'Ethernet49'}};
+const metrics = new Map([
+    [1,{state:'up',utilization:65,rx_bps:100,tx_bps:200,observed_at:1000}],
+    [2,{state:'up',utilization:90,rx_bps:200,tx_bps:100,observed_at:1000}],
+]);
+let view = utilizationView(endpoint,metrics,thresholds,1001);
+assert.equal(view.level,'critical');
+assert.equal(view.utilization,90,'Both endpoints must not be added together');
+assert.equal(view.rx_bps,100,'Target TX corresponds to source RX');
+assert.equal(view.tx_bps,200);
+const stale = utilizationView(endpoint,metrics,thresholds,1300);
+assert.equal(stale.level,'unknown','Stale data must lose its load classification');
+assert.ok(stale.sides.every(side=>side.rx_bps===null && side.tx_bps===null),'Tooltip data must not expose stale rates as current');
+metrics.set(2,{state:'administratively_down',observed_at:1000});
+assert.equal(utilizationView(endpoint,metrics,thresholds,1001).level,'down');
+assert.equal(utilizationView({},metrics,thresholds,1001),null);
+metrics.set(1,{state:'degraded',utilization:10,observed_at:1000});
+metrics.set(2,{state:'up',utilization:20,observed_at:1000});
+assert.equal(utilizationView(endpoint,metrics,thresholds,1001).level,'warning','LAG degradation must remain visible below the traffic threshold');
+metrics.set(2,{state:'up',utilization:95,observed_at:1000});
+assert.equal(utilizationView(endpoint,metrics,thresholds,1001).level,'critical','Critical traffic takes priority over degradation');
+assert.equal(utilizationView(endpoint,metrics,thresholds,1300).level,'unknown','Stale LAG degradation must not be shown as current');
+
+const cy = cytoscape({headless:true,styleEnabled:true,style:CY_STYLE,elements:[
+    {data:{id:'a'}},{data:{id:'b'}},
+    {data:{id:'link_1',source:'a',target:'b',color:'#123456',width:3,style:'dotted',label:'eth0 ↔ eth1',font_size:9,
+        enabled:true,manual_route:{mode:'segments',points:[{weight:.5,distance:70}]}}},
+]});
+const edge = cy.getElementById('link_1');
+edge.style('transition-duration','0s');
+const before = structuredClone(edge.data());
+const pan = cy.pan();
+const zoom = cy.zoom();
+let changes = 0;
+cy.on('data','edge',()=>changes++);
+edge.scratch('_snmpUtilization',{color:{light:'#dc2626',dark:'#fb7185'},label:'90 %'});
+edge.updateStyle();
+assert.equal(edge.style('label'),'90 %');
+assert.equal(edge.style('line-color'),'rgb(220,38,38)');
+assert.deepEqual(edge.data(),before,'Display mode must leave saved edge data intact');
+assert.ok(!JSON.stringify(cy.json()).includes('_snmpUtilization'),'Serialized topology must exclude the visual overlay');
+assert.equal(edge.style('line-style'),'dotted');
+assert.equal(edge.style('curve-style'),'segments');
+theme = 'dark';
+edge.updateStyle();
+assert.equal(edge.style('line-color'),'rgb(251,113,133)');
+edge.removeScratch('_snmpUtilization');
+theme='light';
+edge.updateStyle();
+assert.equal(edge.style('label'),before.label);
+assert.equal(edge.style('line-color'),'rgb(18,52,86)');
+assert.equal(changes,0,'Statistics must not emit topology data changes');
+assert.deepEqual(cy.pan(),pan);
+assert.equal(cy.zoom(),zoom);
+cy.destroy();
+console.log('SNMP utilization thresholds, stale data, reverse direction, themes and appearance restoration passed');

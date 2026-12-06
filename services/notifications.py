@@ -1,8 +1,29 @@
+import threading
+import time
+from collections import OrderedDict
 from extensions import socketio
-from services.map_service import invalidate_all_sidebar_caches, invalidate_map_elements_cache
+
+try:
+    from eventlet import patcher
+
+    _native_threading = (
+        patcher.original("threading")
+        if patcher.is_monkey_patched("thread")
+        else threading
+    )
+except ImportError:
+    _native_threading = threading
+_batch_signal_lock = _native_threading.Lock()
+_batch_signals = OrderedDict()
+from services.map_service import (
+    invalidate_all_sidebar_caches,
+    invalidate_map_elements_cache,
+)
 
 
-def notify_map_updated(map_id, skip_sid=None, *, bulk_device_edit=False, operation_id=None):
+def notify_map_updated(
+    map_id, skip_sid=None, *, bulk_device_edit=False, operation_id=None
+):
     """Отправить всем в комнату карты (кроме skip_sid) сигнал об обновлении и инвалидировать кэш."""
     invalidate_map_elements_cache(map_id)
 
@@ -56,9 +77,14 @@ def notify_device_updated(map_id, device_data, skip_sid=None):
 def notify_device_acknowledged(map_id, device_id, acknowledged):
     invalidate_map_elements_cache(map_id)
     invalidate_all_sidebar_caches()
-    _notify(map_id, "device_acknowledged", {
-        "id": device_id, "acknowledged": acknowledged,
-    })
+    _notify(
+        map_id,
+        "device_acknowledged",
+        {
+            "id": device_id,
+            "acknowledged": acknowledged,
+        },
+    )
 
 
 def notify_device_deleted(map_id, device_id, skip_sid=None):
@@ -82,7 +108,10 @@ def notify_bulk_position_updated(map_id, positions, skip_sid=None, operation_id=
         isinstance(position, dict) and {"id", "x", "y"}.issubset(position)
         for position in positions
     )
-    device_ids = [position["id"] if isinstance(position, dict) else position for position in positions]
+    device_ids = [
+        position["id"] if isinstance(position, dict) else position
+        for position in positions
+    ]
     payload = {"device_ids": device_ids}
     if has_coordinates:
         payload["positions"] = positions
@@ -144,3 +173,31 @@ def notify_layers_updated(map_id, action="updated", skip_sid=None):
 def notify_views_updated(map_id, view_id):
     """Refresh bookmark metadata only; never broadcast camera or private state."""
     _notify(map_id, "views_updated", {"view_id": view_id})
+
+
+def notify_snmp_bindings_updated(map_id):
+    """Refresh only monitoring subscriptions; keep topology and viewport intact."""
+    _notify(map_id, "snmp_bindings_updated", {})
+
+
+def notify_snmp_discovery_updated(map_id, device_id):
+    """Signal result changes without sending observations or changing the graph."""
+    _notify(map_id, "snmp_discovery_updated", {"device_id": device_id})
+
+
+def notify_snmp_discovery_batch_updated(map_id, batch_id, force=False):
+    with _batch_signal_lock:
+        previous = _batch_signals.get(map_id)
+        now = time.monotonic()
+        if (
+            not force
+            and previous
+            and previous[0] == batch_id
+            and now - previous[1] < 0.25
+        ):
+            return
+        _batch_signals[map_id] = (batch_id, now)
+        _batch_signals.move_to_end(map_id)
+        if len(_batch_signals) > 1024:
+            _batch_signals.popitem(last=False)
+    _notify(map_id, "snmp_discovery_batch_updated", {"batch_id": batch_id})

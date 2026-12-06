@@ -1,3 +1,7 @@
+import { initLinkUtilization } from './linkUtilization.js';
+import { initNeighborDiscovery } from './neighborDiscovery.js';
+import { initSnmpBatch } from './snmpBatch.js';
+import { initSnmpSettings } from '../snmpSettings.js';
 import { initCy } from './core.js';
 import { loadBackground, setElementsLoaded, setBackgroundLoaded, markUserInteracted, resetUserInteracted, fitImageToView, updateMapBackground } from './background.js';
 import { loadElements } from './elements.js';
@@ -206,6 +210,9 @@ export function initMap(id) {
     registerMapCleanup(initMapSummary(cy));
     registerMapCleanup(initPortalStatuses(cy, mapId, window.socket));
     registerMapCleanup(initDeviceInspector(cy));
+    registerMapCleanup(initLinkUtilization(cy, mapId));
+    registerMapCleanup(initNeighborDiscovery(mapId));
+    registerMapCleanup(initSnmpBatch(cy,mapId));
 
     const bgEl = document.getElementById('cy-background');
     if (bgEl && bgEl.dataset.background) loadBackground(bgEl.dataset.background);
@@ -618,3 +625,5 @@ window.isMapBusy = isMapBusy; // base.js: не перезагружать стр
 window.collapseGroup = collapseGroup;
 window.expandGroup = expandGroup;
 window.restoreCollapseState = restoreCollapseState;
+
+document.addEventListener('DOMContentLoaded', () => { initSnmpSettings(); });

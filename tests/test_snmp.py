@@ -1,0 +1,193 @@
+import pytest
+from cryptography.fernet import Fernet
+from models import Device, DeviceIP, SnmpConfiguration, db
+from services.snmp_configuration import save_profile, resolve, public_profile
+from services.snmp_client import authentication
+
+
+@pytest.fixture
+def snmp_app(app):
+    app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+    return app
+
+
+def test_encryption_resolution_and_deletion(snmp_app, map_ids):
+    with snmp_app.app_context():
+        device = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        db.session.add(DeviceIP(device_id=device.id, ip_address="192.0.2.1"))
+        db.session.commit()
+        row = save_profile(
+            {
+                "options": {"enabled": True, "allowed_networks": ["192.0.2.0/24"]},
+                "secrets": {"community": "global-secret"},
+            }
+        )
+        assert "global-secret" not in row.encrypted_secrets
+        assert "global-secret" not in str(public_profile(row))
+        assert resolve(device)["community"] == "global-secret"
+        save_profile(
+            {"mode": "individual", "secrets": {"community": "private-secret"}},
+            device.id,
+        )
+        assert resolve(device)["community"] == "private-secret"
+        save_profile({"mode": "disabled"}, device.id)
+        with pytest.raises(ValueError, match="disabled"):
+            resolve(device)
+        save_profile({"mode": "individual", "secrets": {"community": None}}, device.id)
+        assert resolve(device)["community"] == "global-secret"
+        save_profile({"options": {"allowed_networks": []}})
+        with pytest.raises(ValueError, match="outside"):
+            resolve(device)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        dict(options={"port": True}),
+        dict(options={"timeout": float("nan")}),
+        dict(options={"version": "1"}),
+        dict(options={"allowed_networks": ["bad"]}),
+        dict(secrets={"community": ""}),
+        dict(options={"critical_percent": 20}),
+    ],
+)
+def test_validation(snmp_app, data):
+    with snmp_app.app_context(), pytest.raises((ValueError, TypeError)):
+        save_profile(data)
+
+
+def test_api_permissions_and_redaction(snmp_app, client, login, map_ids):
+    login("testuser")
+    assert client.get("/api/snmp/settings").status_code == 403
+    with snmp_app.app_context():
+        own = Device.query.filter_by(map_id=map_ids["Own Map"]).first().id
+        foreign = Device.query.filter_by(map_id=map_ids["Foreign Map"]).first().id
+    assert (
+        client.put(
+            f"/api/devices/{foreign}/snmp", json={"mode": "disabled"}
+        ).status_code
+        == 403
+    )
+    response = client.put(
+        f"/api/devices/{own}/snmp",
+        json={"mode": "individual", "secrets": {"community": "sensitive"}},
+    )
+    assert response.status_code == 200
+    assert b"sensitive" not in response.data
+    assert response.json["configured_secrets"] == ["community"]
+
+
+def test_wrong_key_fails_closed(snmp_app):
+    with snmp_app.app_context():
+        save_profile({"secrets": {"community": "secret"}})
+        snmp_app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+        with pytest.raises(ValueError, match="decrypt"):
+            public_profile(db.session.get(SnmpConfiguration, "global"))
+
+
+@pytest.mark.parametrize("level", ["noAuthNoPriv", "authNoPriv", "authPriv"])
+def test_v3_credentials(level):
+    auth = authentication(
+        dict(
+            version="3",
+            username="operator",
+            security_level=level,
+            auth_protocol="SHA256",
+            priv_protocol="AES128",
+            auth_password="testpass1",
+            priv_password="testpass2",
+        )
+    )
+    assert auth.userName == "operator"
+
+
+def test_read_only_and_timeout():
+    import asyncio
+    from services.snmp_client import request
+
+    with pytest.raises(ValueError, match="Unsupported"):
+        asyncio.run(request({}, ["1.3.6.1"], "set"))
+    config = dict(
+        version="2c",
+        community="local-test-only",
+        target="127.0.0.1",
+        port=59671,
+        timeout=0.1,
+        retries=0,
+        context_name="",
+    )
+    with pytest.raises(ValueError, match="SNMP request failed"):
+        asyncio.run(request(config, ["1.3.6.1.2.1.1.5.0"]))
+
+
+def test_probe_uses_one_effective_profile(
+    snmp_app, client, login, map_ids, monkeypatch
+):
+    from blueprints.api import snmp
+
+    calls = []
+
+    async def probe(config):
+        calls.append(config)
+        return dict(
+            success=True,
+            source=config["source"],
+            version=config["version"],
+            sysName="fixture-agent",
+        )
+
+    monkeypatch.setattr(snmp, "test_connection", probe)
+    login("testuser")
+    with snmp_app.app_context():
+        device = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        did = device.id
+        db.session.add(DeviceIP(device_id=did, ip_address="192.0.2.1"))
+        db.session.commit()
+        save_profile(
+            {
+                "options": {"enabled": True, "allowed_networks": ["192.0.2.0/24"]},
+                "secrets": {"community": "global"},
+            }
+        )
+        save_profile({"mode": "individual", "secrets": {"community": "local"}}, did)
+    response = client.post(f"/api/devices/{did}/snmp/test")
+    assert response.status_code == 200
+    assert len(calls) == 1 and calls[0]["community"] == "local"
+    assert response.json["source"] == "individual"
+    assert "community" not in response.json
+    with snmp_app.app_context():
+        assert db.session.get(SnmpConfiguration, f"device:{did}").last_success
+
+
+def test_interface_identity_survives_index_change(snmp_app, map_ids):
+    from services.snmp_interfaces import reconcile_inventory
+
+    with snmp_app.app_context():
+        device = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        original = reconcile_inventory(
+            device.id, [dict(if_index=1, name="eth0", description="port", mac="aabb")]
+        )[0].id
+        current = reconcile_inventory(
+            device.id, [dict(if_index=22, name="eth0", description="port", mac="aabb")]
+        )[0]
+        assert current.id == original and current.if_index == 22
+        with pytest.raises(ValueError, match="Ambiguous"):
+            reconcile_inventory(
+                device.id,
+                [dict(if_index=22, name="eth0"), dict(if_index=23, name="eth0")],
+            )
+        db.session.rollback()
+
+
+def test_if_mib_parser():
+    from services.snmp_interfaces import parse_inventory, COLUMNS
+
+    result = parse_inventory(
+        {
+            COLUMNS["if_index"] + ".4": "4",
+            COLUMNS["name"] + ".4": "Ethernet4",
+            COLUMNS["high_speed"] + ".4": "800000",
+        }
+    )
+    assert result[0]["speed_bps"] == 800000000000
+    assert "admin_status" not in result[0]

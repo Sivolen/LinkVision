@@ -185,6 +185,11 @@ export function initDeviceInspector(cy) {
     };
     const populateSettings = async (details, node, id) => {
         if (!settingsForm) return;
+        const snmp = document.querySelector('.snmp-settings');
+        if (snmp && snmp.dataset.deviceId !== node.id()) {
+            snmp.dataset.deviceId = node.id();
+            snmp.dispatchEvent(new Event('snmp-device-changed'));
+        }
         field('inspectorEditName').value = details.name || currentNode?.data('name') || '';
         ipFields?.replaceChildren();
         const ips = Array.isArray(details.ips) && details.ips.length ? details.ips : [''];
@@ -254,6 +259,7 @@ export function initDeviceInspector(cy) {
             qualityThresholds = details.quality_history?.thresholds;
             renderQualityMetrics(key => details[key], details.quality_metric_status || {}, details.quality_status);
             renderQualityPreview(chart, details.quality_history, details);
+            document.dispatchEvent(new CustomEvent('linkvision:inspector-device', {detail:{id:node.id()}}));
             populateSettings(details, node, id);
             const events = field('inspectorEvents');
             events.replaceChildren();
@@ -287,7 +293,25 @@ export function initDeviceInspector(cy) {
                     const neighbor = cy.getElementById(String(link.device_id));
                     if (neighbor.nonempty()) show({ target: neighbor }, 'links');
                 });
-                neighbors.appendChild(row);
+                const card = document.createElement('div');
+                card.className = 'snmp-neighbor-row';
+                row.className = 'snmp-neighbor-open';
+                card.appendChild(row);
+                neighbors.appendChild(card);
+                if (link.link_id) {
+                    const snmpButton = document.createElement('button');
+                    snmpButton.type = 'button';
+                    snmpButton.textContent = 'SNMP';
+                    snmpButton.className = 'btn btn-outline-secondary btn-sm';
+                    snmpButton.addEventListener('click', () => {
+                        const edge = cy.getElementById(`link_${link.link_id}`);
+                        if (edge.nonempty()) {
+                            if (window.canEditMap === true && !window.dragLocked) window.openLinkModalForEdit?.(edge);
+                            else window.openLinkSnmpStatistics?.(edge);
+                        }
+                    });
+                    card.appendChild(snmpButton);
+                }
             });
         } catch (error) {
             if (error.name === 'AbortError' || id !== requestId) return;

@@ -1,3 +1,4 @@
+import { initLinkSnmp } from './snmpLink.js';
 /**
  * Link Management Module
  * Управление связями между устройствами
@@ -35,6 +36,7 @@ export function openLinkModal(sourceId, targetId) {
         else return;
     }
     
+    document.getElementById('linkModal').dataset.viewOnly = 'false';
     document.getElementById('link_id').value = '';
     document.getElementById('link_enabled').checked = true;
     document.getElementById('linkEnabledLabel').textContent = t('linkEditing.enabled');
@@ -58,8 +60,11 @@ export function openLinkModal(sourceId, targetId) {
 /**
  * Открыть модальное окно для редактирования связи
  */
-export function openLinkModalForEdit(edge) {
-    if (window.canEditMap !== true || window.dragLocked === true || edge.data('isCollapseProxy')) return;
+export function openLinkModalForEdit(edge, viewOnly = false) {
+    if ((!viewOnly && (window.canEditMap !== true || window.dragLocked === true)) || edge.data('isCollapseProxy')) return;
+    document.getElementById('linkModal').dataset.viewOnly = String(viewOnly);
+    const snmpSection = document.getElementById('linkSnmpSection');
+    if (snmpSection) snmpSection.open = viewOnly;
     if (!linkModal) {
         const el = document.getElementById('linkModal');
         if (el) linkModal = new bootstrap.Modal(el);
@@ -85,7 +90,7 @@ export function openLinkModalForEdit(edge) {
     setLinkColor?.(data.color || '#6c757d');
     document.getElementById('link_line_width').value = data.width || 2;
     document.getElementById('link_line_style').value = data.style || 'solid';
-    document.getElementById('linkModalTitle').textContent = t('modal.link.editTitle');
+    document.getElementById('linkModalTitle').textContent = viewOnly ? (document.documentElement.lang.startsWith('en') ? 'Link statistics' : 'Статистика связи') : t('modal.link.editTitle');
     document.getElementById('linkDeleteBtn').style.display = 'inline-block';
     document.getElementById('linkDeleteBtn').onclick = () => deleteLink(data.id);
     document.getElementById('link_font_size').value = data.font_size || 8;
@@ -106,11 +111,11 @@ export function openLinkModalForEdit(edge) {
  * по-прежнему зависит от того, новая это связь или существующая (см. выше).
  */
 function applyLinkModalEditPermission() {
-    const canEdit = window.canEditMap === true && window.dragLocked !== true;
+    const canEdit = window.canEditMap === true && window.dragLocked !== true && document.getElementById('linkModal')?.dataset.viewOnly !== 'true';
     document.querySelectorAll('#linkModal input, #linkModal select, #linkModal .color-btn, #linkModal .color-swatch').forEach(el => {
         el.disabled = !canEdit;
     });
-    const saveBtn = document.querySelector('#linkModal .btn-primary');
+    const saveBtn = document.getElementById('saveLinkBtn');
     if (saveBtn) {
         saveBtn.disabled = !canEdit;
         saveBtn.title = canEdit ? '' : t('common.accessDenied');
@@ -390,6 +395,7 @@ export function applyLinkTypePreset(type) {
  * Инициализация модального окна связей
  */
 export function initLinkModal() {
+    initLinkSnmp();
     setLinkColor = initSharedColorPicker({
         buttonId: 'linkColorPickerBtn',
         panelId: 'linkColorPanel',
@@ -410,3 +416,5 @@ window.updateLink = updateLink;
 window.deleteLink = deleteLink;
 window.setLinkSaving = setLinkSaving;
 window.applyLinkTypePreset = applyLinkTypePreset;
+
+window.openLinkSnmpStatistics = edge => openLinkModalForEdit(edge, true);

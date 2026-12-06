@@ -1986,3 +1986,57 @@ msgstr "Page not found"
 
 msgid "Возможно, адрес изменился или страницу удалили. Проверьте ссылку или вернитесь на главную."
 msgstr "The page may have moved or been deleted. Check the link or return to the home page."
+
+msgid "Наследовать"
+msgstr "Inherit global settings"
+
+msgid "Индивидуальные настройки"
+msgstr "Individual settings"
+
+msgid "Проверить SNMP"
+msgstr "Test SNMP"
+
+msgid "Обновить интерфейсы"
+msgstr "Refresh interfaces"
+
+msgid "Найти соседей"
+msgstr "Discover neighbors"
+
+msgid "Создать выбранные связи"
+msgstr "Create selected links"
+
+msgid "Создание связей"
+msgstr "Create links"
+
+msgid "Сохранить мониторинг"
+msgstr "Save monitoring"
+
+msgid "Период"
+msgstr "Period"
+
+msgid "Показатель"
+msgstr "Metric"
+
+msgid "Ошибки"
+msgstr "Errors"
+
+msgid "Отброшенные пакеты"
+msgstr "Discarded packets"
+
+msgid "Произвольный период"
+msgstr "Custom period"
+
+msgid "Начало"
+msgstr "Start"
+
+msgid "Конец"
+msgstr "End"
+
+msgid "Загрузка соединений"
+msgstr "Link utilization"
+
+msgid "Подписи загрузки"
+msgstr "Utilization labels"
+
+msgid "Без дополнительных подписей"
+msgstr "No additional labels"

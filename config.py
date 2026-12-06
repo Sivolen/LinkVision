@@ -14,6 +14,7 @@ _BUILD_ID_FILES = (
     "static/js/dist/base.min.js",
     "static/js/dist/map.min.js",
     "static/js/dist/modal.min.js",
+    "static/js/dist/snmp.min.js",
     "static/css/bootstrap.min.css",
     "static/css/all.min.css",
     "static/css/style.css",
@@ -77,7 +78,8 @@ class Config:
     BABEL_DEFAULT_LOCALE = "ru"
     BABEL_TRANSLATION_DIRECTORIES = "translations"
 
-    VERSION = "2.9.0"
+    VERSION = "2.10.0-dev"
+    SNMP_ENCRYPTION_KEY = os.getenv("SNMP_ENCRYPTION_KEY")
     # Хеш собранных фронтенд-файлов. Позволяет клиентам заметить обновление
     # (и обойти кэш браузера), даже если VERSION забыли поднять. Считается один
     # раз при старте процесса — после `npm run build` нужен рестарт сервиса.
@@ -90,7 +92,7 @@ class Config:
     # Версия схемы меняется только при миграции БД. Она отделена от VERSION,
     # чтобы выпуск исправления без изменения таблиц не блокировал запуск уже
     # существующей SQLite-базы.
-    DB_SCHEMA_VERSION = "2.2.11"
+    DB_SCHEMA_VERSION = "2.10.0"
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
     LOG_FOLDER = os.path.join(BASE_DIR, "logs")
     LOG_MAX_BYTES = 10 * 1024 * 1024

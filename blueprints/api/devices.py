@@ -122,7 +122,9 @@ def list_quality_profiles():
 @login_required
 def create_device():
     """Создать новое устройство."""
-    data = request.json
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a JSON object"), 400
 
     font_size = data.get("font_size")
     if font_size is not None and (
@@ -133,10 +135,29 @@ def create_device():
     # Валидация обязательных полей
     if not all(k in data for k in ["map_id", "type_id", "name"]):
         return jsonify({"error": "map_id, type_id, name required"}), 400
+    if "discovery" in data:
+        invalid_ids = any(
+            type(data[key]) is not int for key in ("map_id", "type_id")
+        ) or any(
+            data.get(key) is not None and type(data[key]) is not int
+            for key in ("group_id", "quality_profile_id")
+        )
+        ips_value = data.get("ips", [])
+        if (
+            invalid_ids
+            or not isinstance(ips_value, list)
+            or any(not isinstance(ip, str) for ip in ips_value)
+            or type(data.get("monitoring_enabled", True)) is not bool
+        ):
+            return jsonify(error="Invalid discovered device settings"), 400
 
     # Проверка права редактирования карты
     if not can_edit_map(data["map_id"]):
         return jsonify({"error": "Доступ запрещён"}), 403
+    if "discovery" in data:
+        map_obj = db.session.get(Map, data["map_id"])
+        if not map_obj or map_obj.is_locked:
+            return jsonify(error="Map is locked"), 403
 
     # Валидация названия
     is_valid, error = validate_name(data["name"])
@@ -156,6 +177,16 @@ def create_device():
         if data.get("group_id"):
             device_service.validate_group_for_map(data["group_id"], data["map_id"])
 
+        discovery_state = None
+        if "discovery" in data:
+            from services import snmp_discovery
+
+            discovery_state = snmp_discovery.prepare_device_creation(
+                data["map_id"], data["discovery"], ips
+            )
+            data["x"] = (discovery_state["source"].pos_x or 0) + 100
+            data["y"] = (discovery_state["source"].pos_y or 0) + 100
+
         api_logger.info(
             f"Creating device: map_id={data['map_id']}, type_id={data['type_id']}, name={data['name']}"
         )
@@ -171,7 +202,16 @@ def create_device():
             group_id=data.get("group_id"),
             monitoring_enabled=data.get("monitoring_enabled", True),
             quality_profile_id=data.get("quality_profile_id") or None,
+            commit=discovery_state is None,
         )
+
+        discovered_link = None
+        if discovery_state:
+            discovered_link = snmp_discovery.complete_device_creation(
+                discovery_state, dev
+            )
+            db.session.commit()
+            map_service.invalidate_map_elements_cache(data["map_id"])
 
         dtype = dev.type
         icon_url = None
@@ -202,17 +242,59 @@ def create_device():
         }
         notify_device_created(data["map_id"], device_data)
 
+        links = []
+        if discovered_link:
+            from services.notifications import notify_link_created
+
+            payload = {
+                key: getattr(discovered_link, key)
+                for key in (
+                    "id",
+                    "source_device_id",
+                    "target_device_id",
+                    "source_interface",
+                    "target_interface",
+                    "link_type",
+                    "line_color",
+                    "line_width",
+                    "line_style",
+                    "font_size",
+                    "enabled",
+                    "manual_route",
+                )
+            }
+            links.append(payload)
+            notify_link_created(data["map_id"], payload)
+        if discovery_state and discovery_state["layers"]:
+            from services.notifications import notify_layers_updated
+
+            notify_layers_updated(data["map_id"], "assignments")
+        if discovery_state:
+            from services.notifications import notify_snmp_discovery_updated
+
+            notify_snmp_discovery_updated(data["map_id"], discovery_state["source"].id)
+
         return (
             jsonify(
-                {"id": dev.id, "iconUrl": icon_url, "width": width, "height": height}
+                {
+                    "id": dev.id,
+                    "iconUrl": icon_url,
+                    "width": width,
+                    "height": height,
+                    "pos_x": dev.pos_x,
+                    "pos_y": dev.pos_y,
+                    "links": links,
+                }
             ),
             201,
         )
 
     except ValueError as e:
+        db.session.rollback()
         api_logger.warning(f"Validation error creating device: {e}")
         return jsonify({"error": str(e)}), 400
     except Exception:
+        db.session.rollback()
         api_logger.exception("Error creating device")
         return jsonify({"error": "Internal server error"}), 500
 
@@ -250,7 +332,10 @@ def update_device(device_id):
         if font_size is not None and (
             type(font_size) is not int or not 8 <= font_size <= 48
         ):
-            return jsonify({"error": "font_size должен быть целым числом от 8 до 48"}), 400
+            return (
+                jsonify({"error": "font_size должен быть целым числом от 8 до 48"}),
+                400,
+            )
         update_data["font_size"] = font_size
 
     try:
@@ -354,7 +439,9 @@ def set_device_acknowledgment(device_id):
     acknowledged = data["acknowledged"]
     query = Device.query.filter_by(id=device_id)
     if acknowledged:
-        query = query.filter(Device.monitoring_enabled.is_(True), Device.status.in_(("down", "partial")))
+        query = query.filter(
+            Device.monitoring_enabled.is_(True), Device.status.in_(("down", "partial"))
+        )
     if not query.update({Device.acknowledged: acknowledged}, synchronize_session=False):
         return jsonify({"error": "Device has no active availability incident"}), 409
     db.session.commit()
@@ -430,13 +517,18 @@ def bulk_edit_devices(map_id):
     center = payload.get("center")
     operation_id = payload.get("operation_id")
     if (
-        not isinstance(ids, list) or not 1 <= len(ids) <= 5000
+        not isinstance(ids, list)
+        or not 1 <= len(ids) <= 5000
         or any(type(value) is not int or not 0 < value < 2**63 for value in ids)
         or len(set(ids)) != len(ids)
         or not isinstance(fields, dict)
-        or not fields.keys() <= {"type_id", "group_id", "monitoring_enabled", "quality_profile_id"}
+        or not fields.keys()
+        <= {"type_id", "group_id", "monitoring_enabled", "quality_profile_id"}
         or (not fields and center is None)
-        or (operation_id is not None and (not isinstance(operation_id, str) or len(operation_id) > 64))
+        or (
+            operation_id is not None
+            and (not isinstance(operation_id, str) or len(operation_id) > 64)
+        )
     ):
         return jsonify({"error": "Invalid device selection or fields"}), 400
     for key in fields.keys() & {"type_id", "group_id", "quality_profile_id"}:
@@ -445,12 +537,19 @@ def bulk_edit_devices(map_id):
             continue
         if type(value) is not int or not 0 < value < 2**63:
             return jsonify({"error": f"Invalid {key}"}), 400
-    if "monitoring_enabled" in fields and type(fields["monitoring_enabled"]) is not bool:
+    if (
+        "monitoring_enabled" in fields
+        and type(fields["monitoring_enabled"]) is not bool
+    ):
         return jsonify({"error": "Invalid monitoring setting"}), 400
     if center is not None:
         if (
-            not isinstance(center, list) or len(center) != 2
-            or any(type(value) not in (int, float) or not -1e9 <= value <= 1e9 for value in center)
+            not isinstance(center, list)
+            or len(center) != 2
+            or any(
+                type(value) not in (int, float) or not -1e9 <= value <= 1e9
+                for value in center
+            )
         ):
             return jsonify({"error": "Invalid center"}), 400
         if map_obj.is_locked:
@@ -458,8 +557,11 @@ def bulk_edit_devices(map_id):
 
     devices = []
     for start in range(0, len(ids), 500):
-        devices.extend(Device.query.filter_by(map_id=map_id)
-                       .filter(Device.id.in_(ids[start:start + 500])).all())
+        devices.extend(
+            Device.query.filter_by(map_id=map_id)
+            .filter(Device.id.in_(ids[start : start + 500]))
+            .all()
+        )
     if len(devices) != len(ids):
         return jsonify({"error": "One or more devices do not belong to this map"}), 404
 
@@ -471,7 +573,9 @@ def bulk_edit_devices(map_id):
             device_service.validate_group_for_map(fields["group_id"], map_id)
         if "quality_profile_id" in fields:
             device_service.validate_quality_profile(fields["quality_profile_id"])
-        device_service.bulk_update_devices(devices, fields, tuple(center) if center is not None else None)
+        device_service.bulk_update_devices(
+            devices, fields, tuple(center) if center is not None else None
+        )
     except ValueError as error:
         db.session.rollback()
         return jsonify({"error": str(error)}), 400
@@ -482,9 +586,16 @@ def bulk_edit_devices(map_id):
 
     map_service.invalidate_all_sidebar_caches()
     notify_map_updated(map_id, bulk_device_edit=True, operation_id=operation_id)
-    log_map_action("bulk_update_devices", map_id, map_name, new_values={
-        "device_ids": ids, "fields": fields, "center": center,
-    })
+    log_map_action(
+        "bulk_update_devices",
+        map_id,
+        map_name,
+        new_values={
+            "device_ids": ids,
+            "fields": fields,
+            "center": center,
+        },
+    )
     return jsonify({"status": "ok", "updated": len(devices)})
 
 
@@ -517,8 +628,16 @@ def update_devices_positions():
             x = float(item["x"])
             y = float(item["y"])
         except (KeyError, TypeError, ValueError, OverflowError):
-            return jsonify({"error": "Each update must contain numeric id, x and y"}), 400
-        if device_id <= 0 or device_id in seen_ids or not math.isfinite(x) or not math.isfinite(y):
+            return (
+                jsonify({"error": "Each update must contain numeric id, x and y"}),
+                400,
+            )
+        if (
+            device_id <= 0
+            or device_id in seen_ids
+            or not math.isfinite(x)
+            or not math.isfinite(y)
+        ):
             return jsonify({"error": "Invalid or duplicate device position"}), 400
         seen_ids.add(device_id)
         valid_updates.append({"id": device_id, "x": x, "y": y})

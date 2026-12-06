@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+
+class Element extends EventTarget {
+    constructor(tag='div') {super();this.tag=tag;this.children=[];this.dataset={};this.hidden=false;this.value='';}
+    append(...items) {this.children.push(...items);}
+    replaceChildren(...items) {this.children=[...items];}
+    setAttribute() {}
+    querySelector(selector) {return this.controls?.[selector] || null;}
+    querySelectorAll() {return [];}
+}
+const controls=Object.fromEntries(['[data-discovery-results]','[role="status"]','[data-discovery-start]','[data-discovery-cancel]','[data-discovery-create]'].map(key=>[key,new Element()]));
+const root=Object.assign(new Element(),{controls});
+const modal=Object.assign(new Element(),{controls:{'[data-discovery-confirm]':new Element(),'[data-discovery-summary]':new Element()}});
+globalThis.document=Object.assign(new EventTarget(),{
+    documentElement:{lang:'en'},
+    getElementById:id=>id==='inspectorDiscovery'?root:id==='discoveryConfirmModal'?modal:null,
+    querySelector:()=>null,
+    querySelectorAll:()=>[],
+    createElement:tag=>new Element(tag),
+});
+const listeners=new Map();
+const socket={on:(name,fn)=>{listeners.set(name,fn);},off:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}};
+globalThis.window=Object.assign(new EventTarget(),{canEditMap:true,socket});
+globalThis.localStorage={getItem:()=>null};
+globalThis.Option=class {};
+globalThis.CustomEvent ??= class extends Event {constructor(type,options){super(type);this.detail=options.detail;}};
+const requests=[];
+globalThis.fetch=(url,options)=>new Promise(resolve=>requests.push({url,options,resolve}));
+const reply=async(request,body)=>{
+    request.resolve({ok:true,json:async()=>body});
+    for(let i=0;i<6;i++)await Promise.resolve();
+};
+const all=element=>[element,...element.children.flatMap(child=>child instanceof Element?all(child):[])];
+const row={system_name:'Leaf',chassis_id:'001122334455',management_ips:['192.0.2.2'],local_port:'p1',remote_port:'p2',protocols:['LLDP'],status:'new_link',link_ids:[],related_link_ids:[],target_device_id:2};
+const body=ignored=>({status:'complete',token:'fixture',neighbors:[{...row,ignored}],unconfirmed_links:[{id:7,local_port:'old1',remote_port:'old2'}]});
+const {initNeighborDiscovery}=await import('../../static/js/src/map/neighborDiscovery.js');
+const cleanup=initNeighborDiscovery(1);
+document.dispatchEvent(new CustomEvent('linkvision:inspector-device',{detail:{id:1}}));
+assert.equal(requests.length,1);
+listeners.get('snmp_discovery_updated')({map_id:2,device_id:1});
+assert.equal(requests.length,1,'Another map must not trigger a request');
+listeners.get('snmp_discovery_updated')({map_id:1,device_id:1});
+await reply(requests[1],body(true));
+await reply(requests[0],body(false));
+assert.equal(controls['[data-discovery-create]'].hidden,true,'Old responses must not restore ignored results');
+const restore=all(controls['[data-discovery-results]']).find(el=>el.textContent==='Restore result');
+assert.ok(restore,'Ignored results remain recoverable');
+assert.ok(all(controls['[data-discovery-results]']).some(el=>el.textContent?.includes('does not prove a link is absent')));
+restore.dispatchEvent(new Event('click'));
+assert.equal(requests[2].options.method,'PUT');
+assert.equal(JSON.parse(requests[2].options.body).ignored,false);
+await reply(requests[2],{ignored:false});
+await reply(requests[3],body(false));
+assert.equal(controls['[data-discovery-create]'].hidden,false);
+listeners.get('connect')();
+const count=controls['[data-discovery-results]'].children.length;
+cleanup();
+await reply(requests[4],body(true));
+assert.equal(controls['[data-discovery-results]'].children.length,count,'Disposed requests must not modify the panel');
+assert.equal(listeners.size,0,'Map cleanup must remove Socket.IO listeners');
+document.dispatchEvent(new CustomEvent('linkvision:inspector-device',{detail:{id:2}}));
+assert.equal(requests.length,5,'Cleanup must remove the inspector event handler');
+let prefill;
+window.openDeviceModal=(node,options)=>{assert.equal(node,null);prefill=options;};
+const cleanupCreation=initNeighborDiscovery(1);
+document.dispatchEvent(new CustomEvent('linkvision:inspector-device',{detail:{id:9}}));
+await reply(requests[5],{...body(false),neighbors:[{...row,target_device_id:null,candidates:[],ignored:false}]});
+const addDevice=all(controls['[data-discovery-results]']).find(el=>el.textContent==='Create device…');
+assert.ok(addDevice);
+addDevice.dispatchEvent(new Event('click'));
+assert.deepEqual(prefill.discovery,{device_id:9,token:'fixture',index:0});
+assert.equal(prefill.initialData.name,'Leaf');
+assert.deepEqual(prefill.initialData.ips,['192.0.2.2']);
+assert.equal(prefill.initialData.monitoring_enabled,false,'Monitoring needs explicit confirmation');
+assert.equal(requests.length,6,'Opening the form must not create topology');
+cleanupCreation();
+console.log('SNMP discovery request races, map isolation, ignore/restore and listener cleanup passed');

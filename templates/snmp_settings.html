@@ -1,0 +1,13 @@
+<details class="settings-section snmp-settings" data-snmp-scope="{{ snmp_scope }}">
+<summary class="settings-section-header">SNMP</summary>
+<div class="settings-section-body">
+<form class="snmp-form" autocomplete="off">
+{% if snmp_scope != 'global' %}<label class="form-label">{{ _('Режим') }}</label><select name="mode" class="form-select"><option value="inherit">{{ _('Наследовать') }}</option><option value="individual">{{ _('Индивидуальные настройки') }}</option><option value="disabled">{{ _('Отключено') }}</option></select>{% endif %}
+<div class="snmp-fields"></div>
+<button type="submit" class="btn btn-primary mt-2">{{ _('Сохранить') }}</button>
+{% if snmp_scope != 'global' %}<button type="button" class="btn btn-outline-secondary mt-2 snmp-test">{{ _('Проверить SNMP') }}</button><button type="button" class="btn btn-outline-secondary mt-2 snmp-interfaces">{{ _('Обновить интерфейсы') }}</button>{% endif %}
+<div class="snmp-interface-list small"></div>
+<output class="d-block mt-2 snmp-result" aria-live="polite"></output>
+</form>
+</div>
+</details>

@@ -495,6 +495,7 @@ export function initDeviceLabels(cy) {
     cy.on('remove', 'node', onRemove);
     cy.on(nodeEvents, 'node', onNodeChange);
     cy.on('add remove data', 'edge', onEdgeChange);
+    cy.on('snmp:display-changed', scheduleLabelLayout);
     cy.on('destroy', onDestroy);
     container.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('pointerup', onPointerEnd, true);
@@ -526,6 +527,7 @@ export function initDeviceLabels(cy) {
             cy.off('remove', 'node', onRemove);
             cy.off(nodeEvents, 'node', onNodeChange);
             cy.off('add remove data', 'edge', onEdgeChange);
+            cy.off('snmp:display-changed', scheduleLabelLayout);
             cy.off('destroy', onDestroy);
         } catch (e) { /* граф уже уничтожен */ }
         // Нативные подписи возвращаем только живому графу: иначе узлы остались бы

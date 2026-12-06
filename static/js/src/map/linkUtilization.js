@@ -1,0 +1,222 @@
+// Temporary metrics stay in Cytoscape scratch, outside saved element data.
+const colors = {
+    normal: {light:'#15803d',dark:'#4ade80'},
+    warning: {light:'#a16207',dark:'#facc15'},
+    critical: {light:'#dc2626',dark:'#fb7185'},
+    down: {light:'#9f1239',dark:'#fda4af'},
+    unknown: {light:'#89919c',dark:'#8993a2'},
+};
+const downStates = new Set(['down','administratively_down','lower_layer_down','not_present']);
+const unavailable = new Set(['stale','snmp_unreachable','monitoring_disabled','unsupported','initializing','unknown']);
+
+export function utilizationView(endpoints, metrics, thresholds, now = Date.now()/1000) {
+    const sides = Object.entries(endpoints || {}).filter(([,side]) => side.enabled).map(([name,side]) => {
+        const value = {...(metrics.get(side.interface_id) || {state:'initializing'})};
+        if (!Number.isFinite(value.observed_at)) value.state = 'initializing';
+        else if (now-value.observed_at > thresholds.stale_seconds) value.state='stale';
+        if (unavailable.has(value.state)) {
+            value.rx_bps = null; value.tx_bps = null; value.utilization = null;
+        }
+        return {...value,side:name,interface_name:side.name};
+    });
+    if (!sides.length) return null;
+    const down = sides.find(side => downStates.has(side.state));
+    const live = sides.filter(side => !unavailable.has(side.state));
+    const ranked = live.slice().sort((a,b) => (b.utilization ?? -1)-(a.utilization ?? -1));
+    const chosen = down || ranked[0] || sides[0];
+    const degraded = live.some(side => side.state === 'degraded' || side.lag?.degraded === true);
+    const valid = !unavailable.has(chosen.state);
+    const utilization = valid && Number.isFinite(chosen.utilization) ? chosen.utilization : null;
+    const level = down ? 'down' : utilization !== null && utilization >= thresholds.critical_percent ? 'critical'
+        : degraded ? 'warning' : utilization === null ? 'unknown'
+        : utilization >= thresholds.warning_percent ? 'warning' : 'normal';
+    return {state:down ? chosen.state : degraded ? 'degraded' : chosen.state,level,color:colors[level],utilization,
+        rx_bps:valid ? (chosen.side==='target' ? chosen.tx_bps : chosen.rx_bps) : null,
+        tx_bps:valid ? (chosen.side==='target' ? chosen.rx_bps : chosen.tx_bps) : null,
+        sides};
+}
+
+export function initLinkUtilization(cy,mapId) {
+    const toggle = document.getElementById('linkUtilizationToggle');
+    const labels = document.getElementById('linkUtilizationLabels');
+    const status = document.getElementById('linkUtilizationStatus');
+    if (!toggle || !labels || !status) return () => {};
+    let enabled = false;
+    let disposed = false;
+    let requestId = 0;
+    let refreshTimer = null;
+    let drawFrame = null;
+    let staleTimer = null;
+    const metrics = new Map();
+    const links = new Map();
+    const byInterface = new Map();
+    const dirty = new Set();
+    let thresholds = {warning_percent:60,critical_percent:85,stale_seconds:180};
+    const en = document.documentElement.lang.startsWith('en');
+    const text = (ru,english) => en ? english : ru;
+    const number = value => new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(value);
+    const rate = value => {
+        if (!Number.isFinite(value)) return 'N/A';
+        const scale = value>=1e9 ? 1e9 : value>=1e6 ? 1e6 : value>=1e3 ? 1e3 : 1;
+        return `${number(value/scale)} ${scale===1e9?'Gbps':scale===1e6?'Mbps':scale===1e3?'Kbps':'bps'}`;
+    };
+    const stateLabel = state => ({up:'UP',down:'DOWN',degraded:text('LAG деградировал','LAG degraded'),administratively_down:text('Выключен','Admin down'),
+        lower_layer_down:text('Нижний уровень DOWN','Lower layer down'),stale:text('Устарело','Stale'),
+        initializing:text('Ожидание','Initializing'),snmp_unreachable:text('SNMP недоступен','SNMP unreachable'),
+        monitoring_disabled:text('Отключено','Disabled'),unsupported:'N/A',unknown:'N/A',dormant:'Dormant'})[state] || state;
+    const tooltip = document.createElement('div');
+    tooltip.className = 'snmp-map-tooltip';
+    tooltip.hidden = true;
+    tooltip.setAttribute('role','tooltip');
+    cy.container().append(tooltip);
+    const edgeView = edge => {
+        const ids = edge.data('isCollapseProxy') ? edge.data('originalEdgeIds') || [] : [edge.id()];
+        const views = ids.filter(id => cy.getElementById(id).data('enabled') !== false).map(id => utilizationView(links.get(String(id).replace(/^link_/,'')),metrics,thresholds)).filter(Boolean);
+        const severity = {normal:0,unknown:1,warning:2,critical:3,down:4};
+        return views.sort((a,b) => severity[b.level]-severity[a.level] || (b.utilization ?? -1)-(a.utilization ?? -1))[0] || null;
+    };
+    const draw = edge => {
+        const view = edge.data('enabled') === false ? null : edgeView(edge);
+        const previous = edge.scratch('_snmpUtilization');
+        const previousLabel = previous?.label ?? edge.data('label');
+        if (!enabled || !view) {
+            if (!previous) return;
+            edge.removeScratch('_snmpUtilization');
+        } else {
+            let label = edge.data('label') || '';
+            if (labels.value === 'percent') label = downStates.has(view.state) ? stateLabel(view.state) : view.utilization === null ? 'N/A' : `${number(view.utilization)} %`;
+            if (labels.value === 'traffic') label = downStates.has(view.state) ? stateLabel(view.state) : `RX ${rate(view.rx_bps)} · TX ${rate(view.tx_bps)}`;
+            if (labels.value === 'state') label = stateLabel(view.state);
+            if (previous?.color === view.color && previous.label === label) return;
+            edge.scratch('_snmpUtilization',{color:view.color,label});
+        }
+        edge.updateStyle();
+        return previousLabel !== (edge.scratch('_snmpUtilization')?.label ?? edge.data('label'));
+    };
+    const drawDirty = () => {
+        drawFrame = null;
+        if (!enabled || disposed || cy.destroyed()) return;
+        let labelsChanged = false;
+        cy.batch(() => {
+            for (const id of dirty) {
+                const edge = cy.getElementById(id);
+                if (edge.isEdge()) labelsChanged = draw(edge) || labelsChanged;
+            }
+            // Proxies represent multiple links; compute their worst current state.
+            cy.edges('[?isCollapseProxy]').forEach(edge => { labelsChanged = draw(edge) || labelsChanged; });
+        });
+        dirty.clear();
+        if (labelsChanged) cy.emit('snmp:display-changed');
+    };
+    const schedule = ids => {
+        for (const id of ids) dirty.add(id);
+        if (enabled && drawFrame === null) drawFrame = requestAnimationFrame(drawDirty);
+    };
+    const redrawAll = () => schedule(cy.edges().map(edge=>edge.id()));
+    const refresh = async () => {
+        if (!enabled || disposed) return;
+        const token = ++requestId;
+        try {
+            const response = await fetch(`/api/map/${mapId}/snmp`);
+            if (!response.ok) throw new Error();
+            const snapshot = await response.json();
+            if (disposed || !enabled || token!==requestId) return;
+            links.clear(); byInterface.clear();
+            for (const link of snapshot.links) {
+                links.set(String(link.id),link.endpoints);
+                for (const side of Object.values(link.endpoints)) {
+                    if (!byInterface.has(side.interface_id)) byInterface.set(side.interface_id,new Set());
+                    byInterface.get(side.interface_id).add(`link_${link.id}`);
+                }
+            }
+            for (const item of snapshot.interfaces) {
+                const old = metrics.get(item.interface_id);
+                if (!old || (item.metrics.observed_at || 0)>=(old.observed_at || 0)) metrics.set(item.interface_id,item.metrics);
+            }
+            for (const id of metrics.keys()) if (!byInterface.has(id)) metrics.delete(id);
+            thresholds = {warning_percent:snapshot.warning_percent,critical_percent:snapshot.critical_percent,stale_seconds:snapshot.stale_seconds};
+            status.textContent = '';
+            redrawAll();
+        } catch(error) {
+            if (!disposed && enabled && token===requestId) status.textContent=text('Не удалось получить SNMP-метрики','Could not load SNMP metrics');
+        }
+    };
+    const update = payload => {
+        if (!enabled || Number(payload.map_id)!==Number(mapId)) return;
+        const affected = new Set();
+        for (const item of payload.interfaces || []) {
+            const old = metrics.get(item.interface_id);
+            if (old && (old.observed_at || 0)>(item.metrics.observed_at || 0)) continue;
+            metrics.set(item.interface_id,item.metrics);
+            for (const id of byInterface.get(item.interface_id) || []) affected.add(id);
+        }
+        schedule(affected);
+    };
+    const queueRefresh = () => {
+        clearTimeout(refreshTimer);
+        if (enabled) refreshTimer=setTimeout(refresh,100);
+    };
+    const onBindings = payload => { if (Number(payload.map_id) === Number(mapId)) queueRefresh(); };
+    const onToggle = () => {
+        enabled = !enabled;
+        toggle.classList.toggle('active',enabled);
+        toggle.setAttribute('aria-pressed',String(enabled));
+        labels.hidden = !enabled;
+        status.textContent = '';
+        if (enabled) {
+            refresh();
+            staleTimer=setInterval(redrawAll,5000);
+        } else {
+            ++requestId;
+            clearInterval(staleTimer); clearTimeout(refreshTimer);
+            tooltip.hidden = true;
+            metrics.clear(); links.clear(); byInterface.clear(); dirty.clear();
+            cy.batch(()=>cy.edges().forEach(draw));
+            cy.emit('snmp:display-changed');
+        }
+    };
+    const onEdge = event => {
+        if (!enabled || !event.target.isEdge?.()) return;
+        schedule([event.target.id()]);
+    };
+    const onHover = event => {
+        if (!enabled) return;
+        const view = edgeView(event.target);
+        if (!view) return;
+        tooltip.textContent = view.sides.map(side => `${side.interface_name || side.side} · ${stateLabel(side.state)}\nRX ${rate(side.rx_bps)} · TX ${rate(side.tx_bps)} · ${Number.isFinite(side.utilization)?number(side.utilization)+' %':'N/A'}\n${side.last_success?new Date(side.last_success*1000).toLocaleString():text('Нет успешных опросов','No successful polls')}`).join('\n\n');
+        const rect=cy.container().getBoundingClientRect();
+        const x=event.originalEvent?.clientX-rect.left || event.renderedPosition?.x || 20;
+        const y=event.originalEvent?.clientY-rect.top || event.renderedPosition?.y || 20;
+        tooltip.style.left=`${Math.max(8,Math.min(x+12,rect.width-280))}px`;
+        tooltip.style.top=`${Math.max(8,Math.min(y+12,rect.height-160))}px`;
+        tooltip.hidden=false;
+    };
+    const hideTooltip = () => { tooltip.hidden=true; };
+    toggle.addEventListener('click',onToggle);
+    labels.addEventListener('change',redrawAll);
+    cy.on('add data','edge',onEdge);
+    cy.on('mouseover','edge',onHover);
+    cy.on('mouseout pan zoom',hideTooltip);
+    cy.on('remove','edge',queueRefresh);
+    const socket=window.socket;
+    socket?.on('snmp_metrics',update);
+    socket?.on('snmp_bindings_updated',onBindings);
+    socket?.on('connect',queueRefresh);
+    return () => {
+        if (enabled) onToggle();
+        disposed=true;
+        ++requestId;
+        clearTimeout(refreshTimer); clearInterval(staleTimer);
+        if (drawFrame!==null) cancelAnimationFrame(drawFrame);
+        toggle.removeEventListener('click',onToggle);
+        labels.removeEventListener('change',redrawAll);
+        cy.off('add data','edge',onEdge);
+        cy.off('mouseover','edge',onHover);
+        cy.off('mouseout pan zoom',hideTooltip);
+        cy.off('remove','edge',queueRefresh);
+        socket?.off('snmp_metrics',update);
+        socket?.off('snmp_bindings_updated',onBindings);
+        socket?.off('connect',queueRefresh);
+        tooltip.remove();
+    };
+}

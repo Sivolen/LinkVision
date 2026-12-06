@@ -21,6 +21,7 @@ let currentDeviceId = null;
 let historyPerPage = 10;
 // Keep the context-menu target until the server confirms device creation.
 let pendingCreatePosition = null;
+let pendingDiscovery = null;
 let deviceModalLoadId = 0;
 
 function isCurrentDeviceModalLoad(loadId) {
@@ -183,8 +184,25 @@ function syncNodeFromDetails(node, data) {
 }
 
 export function openDeviceModal(node, options = {}) {
+    pendingDiscovery = !node && options.discovery ? {...options.discovery} : null;
     const loadId = ++deviceModalLoadId;
     const isCurrentLoad = () => isCurrentDeviceModalLoad(loadId);
+    const discoveryOptions = document.getElementById('deviceDiscoveryOptions');
+    if (discoveryOptions) {
+        discoveryOptions.hidden = !pendingDiscovery;
+        if (pendingDiscovery) {
+            const english=document.documentElement.lang.startsWith('en');
+            discoveryOptions.querySelector('[data-discovery-link-label]').textContent=english?'Create connection to the source device':'Создать связь с исходным устройством';
+            discoveryOptions.querySelector('[data-discovery-layers-label]').textContent=english?'Layers for the device and connection':'Слои устройства и связи';
+            discoveryOptions.querySelector('[data-discovery-note]').textContent=english?'SNMP access inherits global settings. Interface monitoring remains disabled until you select a real port.':'SNMP-доступ наследуется из глобальных настроек. Мониторинг интерфейса отключён до выбора реального порта.';
+            document.getElementById('dev_discovery_link').checked=true;
+            const layers=document.getElementById('dev_discovery_layers');layers.replaceChildren();
+            http.get(`/api/map/${window.currentMapId}/layers`).then(body=>{
+                if (!isCurrentLoad()) return;
+                for (const layer of body.layers) layers.add(new Option(layer.name,String(layer.id)));
+            }).catch(error=>{if(isCurrentLoad()) showToast(t('toast.errorTitle'),error.message,'error');});
+        }
+    }
     const sourceDefaults = !node && options?.initialData && typeof options.initialData === 'object'
         ? options.initialData
         : null;
@@ -346,6 +364,7 @@ export function openDeviceModal(node, options = {}) {
  * Сохранить устройство
  */
 export async function saveDevice() {
+    const saveLoadId=deviceModalLoadId;
     const devId = document.getElementById('dev_id').value;
     const name = document.getElementById('dev_name').value.trim();
     const typeId = document.getElementById('dev_type').value;
@@ -378,6 +397,11 @@ export async function saveDevice() {
         monitoring_enabled: monitoring,
         quality_profile_id: qualityProfileId ? parseInt(qualityProfileId) : null
     };
+    const submittedDiscovery = !devId && pendingDiscovery ? {...pendingDiscovery,
+        create_link:document.getElementById('dev_discovery_link').checked,
+        layer_ids:[...document.getElementById('dev_discovery_layers').selectedOptions].map(option=>Number(option.value))
+    } : null;
+    if (submittedDiscovery) data.discovery=submittedDiscovery;
     if (fontSize !== '') data.font_size = parseInt(fontSize, 10);
     else data.font_size = null;
 
@@ -433,8 +457,8 @@ export async function saveDevice() {
                 type_id: data.type_id,
                 group_id: data.group_id,
                 monitoring_enabled: data.monitoring_enabled,
-                x: data.x,
-                y: data.y,
+                x: result.pos_x ?? data.x,
+                y: result.pos_y ?? data.y,
                 status: 'up',
                 iconUrl: result.iconUrl,
                 width: result.width,
@@ -462,7 +486,9 @@ export async function saveDevice() {
                     window.revealNewMapNode(result.id, revealSnapshot);
                 }
             }
-            pendingCreatePosition = null;
+            if (isCurrentDeviceModalLoad(saveLoadId)) pendingCreatePosition = null;
+            if (submittedDiscovery) window.dispatchEvent(new CustomEvent('linkvision:discovery-created',{detail:{map_id:data.map_id,device_id:result.id,source_device_id:submittedDiscovery.device_id,links:result.links || []}}));
+            if (isCurrentDeviceModalLoad(saveLoadId)) pendingDiscovery=null;
             showToast(t('toast.successTitle'), t('modal.device.created'), 'success');
         } else {
             if (typeof window.updateDevice === 'function') {
@@ -486,7 +512,7 @@ export async function saveDevice() {
             showToast(t('toast.successTitle'), t('modal.device.updated'), 'success');
         }
         
-        deviceModal.hide();
+        if (isCurrentDeviceModalLoad(saveLoadId)) deviceModal.hide();
     } catch (err) {
         Logger.error('Ошибка сохранения устройства:', err);
         showToast(t('toast.errorTitle'), err.message || t('modal.device.saveFail'), 'error');
@@ -535,6 +561,7 @@ export function initDeviceModal() {
         deviceModalLoadId += 1;
         // Closing without saving cancels the saved context-menu point.
         pendingCreatePosition = null;
+        pendingDiscovery = null;
         const historyBody = document.getElementById('device-history-body');
         if (historyBody) historyBody.innerHTML = '<tr><td colspan="3" class="text-center text-muted">' + t('modal.device.switchToHistory') + '</td></tr>';
         

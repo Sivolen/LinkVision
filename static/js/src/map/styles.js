@@ -85,6 +85,8 @@ function darkColor(original) {
 
 function edgeColor(edge) {
     if (edge.data('enabled') === false) return isDarkTheme() ? '#8993a2' : '#89919c';
+    const temporary = edge.scratch('_snmpUtilization');
+    if (temporary) return temporary.color[isDarkTheme() ? 'dark' : 'light'];
     const original = edge.data('color') || '#6c757d';
     return isDarkTheme() ? darkColor(original) : original;
 }
@@ -412,7 +414,7 @@ export const CY_STYLE = [
         style: {
             'line-style': 'dashed',
             'width': 2,
-            'label': 'data(label)',
+            'label': edge => edge.scratch('_snmpUtilization')?.label ?? edge.data('label'),
             'font-size': '9px',
             ...edgeLabelStyle
         }
@@ -433,7 +435,7 @@ export const CY_STYLE = [
             'line-style': function(edge) { return edge.data('style') || 'solid'; },
             'curve-style': 'bezier',
             'control-point-step-size': 40,
-            'label': 'data(label)',
+            'label': edge => edge.scratch('_snmpUtilization')?.label ?? edge.data('label'),
             'font-size': function(edge) {
                 let size = edge.data('font_size');
                 if (size === undefined || size === null) size = 9;
@@ -509,7 +511,7 @@ export const CY_STYLE = [
             'border-width': 2,
             'border-color': themed('shapeBorder'),
             'border-opacity': 0.5,
-            'label': 'data(label)',
+            'label': edge => edge.scratch('_snmpUtilization')?.label ?? edge.data('label'),
             'text-wrap': 'wrap',
             'text-max-width': function(node) {
                 let w = node.data('width');

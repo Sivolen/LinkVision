@@ -62,19 +62,30 @@ function normaliseItems(data) {
         .filter(x => Number.isFinite(x._time)).sort((a,b) => a._time - b._time);
 }
 
-function makeSeriesChart(items, series, title, aria, suffix, step) {
+function makeSeriesChart(items, series, title, aria, suffix, step, preserveGaps = false) {
     const width=760, height=250, left=58, right=18, top=28, bottom=42;
     const pw=width-left-right, ph=height-top-bottom;
-    const points = items.map(item => ({ time:item.timestamp, values:series.map(s => Number(item[s.key])) }))
-        .filter(p => p.values.some(Number.isFinite));
+    const points = items.map(item => ({ time:item.timestamp, values:series.map(s => item[s.key] == null ? NaN : Number(item[s.key])) }))
+        .filter(p => preserveGaps || p.values.some(Number.isFinite));
     if (!points.length) return '';
     const all=points.flatMap(p=>p.values.filter(Number.isFinite));
+    if (!all.length) return '';
     const max=Math.max(...all, 1);
     const yMax=Math.max(step, Math.ceil(max/step)*step);
-    const x=i=>left+(points.length===1?pw/2:i*pw/(points.length-1));
+    const x=i=>left+(points.length===1?pw/2:preserveGaps ? ((new Date(points[i].time)-new Date(points[0].time))/(new Date(points[points.length-1].time)-new Date(points[0].time) || 1))*pw : i*pw/(points.length-1));
     const y=v=>top+ph-(v/yMax)*ph;
     const grid=[0,.25,.5,.75,1].map(r=>`<line x1="${left}" y1="${y(yMax*r)}" x2="${width-right}" y2="${y(yMax*r)}" class="quality-chart-grid"/><text x="${left-8}" y="${y(yMax*r)+4}" text-anchor="end" class="quality-chart-axis">${(yMax*r).toFixed(0)}</text>`).join('');
     const lines=series.map((s,si)=>{
+        if (preserveGaps) {
+            let drawing = false;
+            const path = points.map((point,index) => {
+                if (!Number.isFinite(point.values[si])) { drawing = false; return ''; }
+                const command = drawing ? 'L' : 'M';
+                drawing = true;
+                return `${command}${x(index).toFixed(1)},${y(point.values[si]).toFixed(1)}`;
+            }).join(' ');
+            return `<path d="${path}" class="quality-chart-line quality-chart-series-${si}" fill="none"/>`;
+        }
         const pts=points.map((p,i)=>Number.isFinite(p.values[si])?`${x(i).toFixed(1)},${y(p.values[si]).toFixed(1)}`:null).filter(Boolean).join(' ');
         return pts ? `<polyline points="${pts}" class="quality-chart-line quality-chart-series-${si}" fill="none"/>` : '';
     }).join('');
@@ -187,4 +198,11 @@ export async function loadDeviceQuality(deviceId,hours=24,current=null,preloaded
             if(summary)summary.innerHTML=`<div class="text-danger">${esc(tr('common.loadError','Не удалось загрузить данные'))}</div>`;
         }
     }
+}
+
+
+export function renderMetricChart(container, items, series, title, suffix, step = 1) {
+    container.innerHTML = makeSeriesChart(items, series, title, title, suffix, step, true)
+        || `<div class="text-muted py-3">${esc(tr('modal.quality.noChartData','Нет данных для графика'))}</div>`;
+    enableChartTooltips(container);
 }

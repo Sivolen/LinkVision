@@ -8,6 +8,38 @@ from models import db
 from services.db.schema_service import validate_sqlite_database
 
 
+def test_existing_snmp_queue_gets_priority_without_losing_results(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "snmp-upgrade.db"
+    _create_legacy_database(path)
+    monkeypatch.setattr(
+        migrate_db.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{path}"
+    )
+    migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE snmp_discovery")
+        conn.execute(
+            "CREATE TABLE snmp_discovery(device_id INTEGER PRIMARY KEY REFERENCES device(id), token VARCHAR(36) NOT NULL, status VARCHAR(20) NOT NULL, results JSON NOT NULL, error VARCHAR(255), updated_at DATETIME NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO snmp_discovery VALUES(1,'old-token','complete','{\"neighbors\":[]}',NULL,CURRENT_TIMESTAMP)"
+        )
+    migrate_db.run_full_migration()
+    migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute(
+            "SELECT token,status,priority FROM snmp_discovery"
+        ).fetchall() == [("old-token", "complete", 0)]
+        assert "ix_snmp_discovery_queue" in {
+            row[1] for row in conn.execute("PRAGMA index_list(snmp_discovery)")
+        }
+    result = validate_sqlite_database(
+        str(path), db.metadata, expected_version=migrate_db.Config.DB_SCHEMA_VERSION
+    )
+    assert result.valid, result.message
+
+
 def test_failed_final_validation_does_not_update_schema_marker(tmp_path, monkeypatch):
     from services.db import schema_service
 
@@ -42,8 +74,12 @@ def test_full_migration_validates_marker_and_preserves_data_on_repeat(
     )
     migrate_db.run_full_migration()
     with sqlite3.connect(path) as conn:
-        conn.execute("INSERT INTO map_view (id,map_id,owner_id,name,zoom,pan_x,pan_y,visible_layer_ids,is_shared,created_at,updated_at) VALUES (1,1,1,'Saved',0.5,20,30,'[]',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
-        conn.execute("INSERT INTO user_map_view_default (user_id,map_id,view_id) VALUES (1,1,1)")
+        conn.execute(
+            "INSERT INTO map_view (id,map_id,owner_id,name,zoom,pan_x,pan_y,visible_layer_ids,is_shared,created_at,updated_at) VALUES (1,1,1,'Saved',0.5,20,30,'[]',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+        )
+        conn.execute(
+            "INSERT INTO user_map_view_default (user_id,map_id,view_id) VALUES (1,1,1)"
+        )
     migrate_db.run_full_migration()
     result = validate_sqlite_database(
         str(path), db.metadata, expected_version=migrate_db.Config.DB_SCHEMA_VERSION
@@ -52,9 +88,15 @@ def test_full_migration_validates_marker_and_preserves_data_on_repeat(
     assert len(list(tmp_path.glob("full.db.migration_backup_*"))) == 2
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM device").fetchone()[0] == 1
-        assert conn.execute("SELECT enabled, manual_route, line_color FROM link WHERE id=1").fetchone() == (1, None, '#123456')
-        assert conn.execute("SELECT name,zoom,pan_x,pan_y FROM map_view WHERE id=1").fetchone() == ('Saved', 0.5, 20, 30)
-        assert conn.execute("SELECT view_id FROM user_map_view_default WHERE user_id=1 AND map_id=1").fetchone() == (1,)
+        assert conn.execute(
+            "SELECT enabled, manual_route, line_color FROM link WHERE id=1"
+        ).fetchone() == (1, None, "#123456")
+        assert conn.execute(
+            "SELECT name,zoom,pan_x,pan_y FROM map_view WHERE id=1"
+        ).fetchone() == ("Saved", 0.5, 20, 30)
+        assert conn.execute(
+            "SELECT view_id FROM user_map_view_default WHERE user_id=1 AND map_id=1"
+        ).fetchone() == (1,)
 
 
 def _create_legacy_database(path):

@@ -507,3 +507,88 @@ class AuditLog(db.Model):
 
     # Отношения
     user = db.relationship("User", backref="audit_logs")
+
+
+class SnmpConfiguration(db.Model):
+    """One global profile or one override per device."""
+    scope = db.Column(db.String(64), primary_key=True)
+    device_id = db.Column(db.Integer, db.ForeignKey("device.id", ondelete="CASCADE"), unique=True)
+    mode = db.Column(db.String(16), nullable=False, default="inherit")
+    options = db.Column(db.JSON, nullable=False, default=dict)
+    encrypted_secrets = db.Column(db.Text, nullable=True)
+    last_success = db.Column(db.DateTime, nullable=True)
+    device = db.relationship("Device", backref=db.backref("snmp_configuration", uselist=False, cascade="all, delete-orphan"))
+
+class SnmpInterface(db.Model):
+    __table_args__ = (db.Index('ix_snmp_interface_device_active', 'device_id', 'active'),)
+    id = db.Column(db.Integer, primary_key=True)
+    device_id = db.Column(db.Integer, db.ForeignKey('device.id', ondelete='CASCADE'), nullable=False)
+    if_index = db.Column(db.Integer, nullable=False)
+    name = db.Column(db.String(255), nullable=False, default='')
+    description = db.Column(db.Text, nullable=False, default='')
+    mac = db.Column(db.String(128), nullable=False, default='')
+    details = db.Column(db.JSON, nullable=False, default=dict)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    last_discovered = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    device = db.relationship('Device', backref=db.backref('snmp_interfaces', cascade='all, delete-orphan'))
+
+class SnmpDiscoveryBatch(db.Model):
+    id = db.Column(db.String(36), primary_key=True)
+    map_id = db.Column(db.Integer, db.ForeignKey('map.id', ondelete='CASCADE'), nullable=False, index=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    status = db.Column(db.String(20), nullable=False, default='queued')
+    device_tokens = db.Column(db.JSON, nullable=False, default=dict)
+    outcomes = db.Column(db.JSON, nullable=False, default=dict)
+    skipped = db.Column(db.JSON, nullable=False, default=list)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now, index=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    map = db.relationship('Map', backref=db.backref('snmp_discovery_batches', cascade='all, delete-orphan'))
+
+
+class SnmpDiscoveryBatchItem(db.Model):
+    batch_id = db.Column(db.String(36), db.ForeignKey('snmp_discovery_batch.id', ondelete='CASCADE'), primary_key=True)
+    # Keep completed progress when a device is intentionally removed.
+    device_id = db.Column(db.Integer, primary_key=True)
+    token = db.Column(db.String(36), nullable=False)
+    result = db.Column(db.JSON(none_as_null=True), nullable=True)
+    batch = db.relationship('SnmpDiscoveryBatch', backref=db.backref('items', cascade='all, delete-orphan', lazy='select'))
+
+
+class SnmpDiscovery(db.Model):
+    __table_args__ = (db.Index('ix_snmp_discovery_queue','status','priority','updated_at'),)
+    device_id = db.Column(db.Integer, db.ForeignKey('device.id', ondelete='CASCADE'), primary_key=True)
+    token = db.Column(db.String(36), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default='queued')
+    priority = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    results = db.Column(db.JSON, nullable=False, default=dict)
+    error = db.Column(db.String(255), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    device = db.relationship('Device', backref=db.backref('snmp_discovery', uselist=False, cascade='all, delete-orphan'))
+
+class SnmpInterfaceMonitor(db.Model):
+    interface_id = db.Column(db.Integer, db.ForeignKey('snmp_interface.id', ondelete='CASCADE'), primary_key=True)
+    standalone = db.Column(db.Boolean, nullable=False, default=False)
+    speed_override = db.Column(db.BigInteger, nullable=True)
+    baseline = db.Column(db.JSON, nullable=True)
+    latest = db.Column(db.JSON, nullable=False, default=dict)
+    failures = db.Column(db.Integer, nullable=False, default=0)
+    next_poll = db.Column(db.Float, nullable=False, default=0, index=True)
+    interface = db.relationship('SnmpInterface', backref=db.backref('monitor', uselist=False, cascade='all, delete-orphan'))
+
+
+class SnmpLinkInterface(db.Model):
+    link_id = db.Column(db.Integer, db.ForeignKey('link.id', ondelete='CASCADE'), primary_key=True)
+    side = db.Column(db.String(6), primary_key=True)
+    interface_id = db.Column(db.Integer, db.ForeignKey('snmp_interface.id', ondelete='CASCADE'), nullable=False, index=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    link = db.relationship('Link', backref=db.backref('snmp_bindings', cascade='all, delete-orphan'))
+    interface = db.relationship('SnmpInterface', backref=db.backref('link_bindings', cascade='all, delete-orphan'))
+
+
+class SnmpInterfaceHistory(db.Model):
+    __table_args__ = (db.Index('ix_snmp_history_interface_time', 'interface_id', 'timestamp'),)
+    id = db.Column(db.Integer, primary_key=True)
+    interface_id = db.Column(db.Integer, db.ForeignKey('snmp_interface.id', ondelete='CASCADE'), nullable=False)
+    timestamp = db.Column(db.DateTime, nullable=False)
+    metrics = db.Column(db.JSON, nullable=False)
+    interface = db.relationship('SnmpInterface', backref=db.backref('metric_history', cascade='all, delete-orphan', lazy='dynamic'))

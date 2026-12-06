@@ -147,6 +147,8 @@ def get_device_details(device_id: int) -> Dict[str, Any]:
                     "device_name": neighbor.name,
                     "interface": link.source_interface,
                     "neighbor_interface": link.target_interface,
+                    "link_id": link.id,
+                    "local_side": "source",
                     "link_type": link.link_type,
                     "color": link.line_color,
                     "width": link.line_width,
@@ -163,6 +165,8 @@ def get_device_details(device_id: int) -> Dict[str, Any]:
                     "device_name": neighbor.name,
                     "interface": link.target_interface,
                     "neighbor_interface": link.source_interface,
+                    "link_id": link.id,
+                    "local_side": "target",
                     "link_type": link.link_type,
                     "color": link.line_color,
                     "width": link.line_width,
@@ -205,6 +209,7 @@ def create_device(
     monitoring_enabled: bool = True,
     font_size: Optional[int] = None,
     quality_profile_id: Optional[int] = None,
+    commit: bool = True,
 ) -> Device:
     """
     Создать новое устройство.
@@ -264,6 +269,9 @@ def create_device(
                             DeviceIP(device_id=device.id, ip_address=ip_clean)
                         )
                         seen.add(ip_clean)
+        if not commit:
+            db.session.flush()
+            return device
         db.session.commit()
 
         api_logger.info(
@@ -306,7 +314,9 @@ def _apply_device_fields(device: Device, fields: dict) -> None:
             device.last_check = datetime.datetime.now()
 
 
-def bulk_update_devices(devices: list[Device], fields: dict, center: tuple | None) -> None:
+def bulk_update_devices(
+    devices: list[Device], fields: dict, center: tuple | None
+) -> None:
     """Применить проверенные изменения в одной транзакции."""
     if center is not None:
         xs = [device.pos_x or 0 for device in devices]
@@ -349,7 +359,9 @@ def update_device(device_id: int, **kwargs: Any) -> Device:
         kwargs["quality_profile_id"] = kwargs["quality_profile_id"] or None
         validate_quality_profile(kwargs["quality_profile_id"])
 
-    _apply_device_fields(device, {key: value for key, value in kwargs.items() if key in allowed_fields})
+    _apply_device_fields(
+        device, {key: value for key, value in kwargs.items() if key in allowed_fields}
+    )
 
     if "ips" in kwargs:
         new_ips = kwargs["ips"]
@@ -409,9 +421,7 @@ def update_device_position(device_id: int, x: float, y: float) -> Device:
     device.pos_x = x
     device.pos_y = y
     db.session.commit()
-    api_logger.debug(
-        "Device position updated: ID=%s -> (%s, %s)", device_id, x, y
-    )
+    api_logger.debug("Device position updated: ID=%s -> (%s, %s)", device_id, x, y)
 
     # Инвалидируем кэш элементов карты
     from .map_service import invalidate_map_elements_cache

@@ -25,6 +25,7 @@ def create_link(
     font_size: int = 8,
     enabled: bool = True,
     manual_route: dict = None,
+    commit: bool = True,
 ) -> Link:
     """Создать связь между устройствами."""
     validate_link_routing({"enabled": enabled, "manual_route": manual_route})
@@ -43,6 +44,9 @@ def create_link(
         manual_route=manual_route,
     )
     db.session.add(link)
+    if not commit:
+        db.session.flush()
+        return link
     db.session.commit()
     api_logger.info(f"Link created: ID={link.id}")
 
