@@ -58,5 +58,7 @@ coverage>=6.0.0
 
 
 # Read-only SNMP and encrypted credentials
-pysnmp==7.1.35
-cryptography==46.0.7
+# 7.1.32 requires Python 3.11; 7.1.33+ requires Python 3.11.5.
+pysnmp==7.1.31; python_full_version < "3.11.5"
+pysnmp==7.1.35; python_full_version >= "3.11.5"
+cryptography==50.0.2

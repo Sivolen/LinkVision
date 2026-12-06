@@ -191,3 +191,37 @@ def test_if_mib_parser():
     )
     assert result[0]["speed_bps"] == 800000000000
     assert "admin_status" not in result[0]
+
+
+def test_snmp_aes_backend_roundtrip():
+    from pysnmp.proto.secmod.rfc3826.priv.aes import Aes
+    from pyasn1.type.univ import OctetString
+
+    cipher = Aes()
+    key = OctetString(bytes(range(32)))
+    payload = b"LinkVision SNMPv3 encryption check"
+    encrypted, salt = cipher.encrypt_data(key, (1, 2, None), payload)
+    assert cipher.decrypt_data(key, (1, 2, salt), encrypted) == payload
+
+
+@pytest.mark.parametrize("version,expected", [
+    ("3.10.12", "7.1.31"), ("3.11.0", "7.1.31"),
+    ("3.11.4", "7.1.31"), ("3.11.5", "7.1.35"), ("3.12.0", "7.1.35"),
+])
+def test_snmp_requirement_matches_supported_python(version, expected):
+    from pathlib import Path
+    from packaging.requirements import Requirement
+    from packaging.markers import default_environment
+
+    environment = default_environment()
+    environment.update(python_version=".".join(version.split(".")[:2]),
+                       python_full_version=version)
+    selected = []
+    for line in (Path(__file__).resolve().parents[1] / "requirements.txt").read_text(
+        encoding="utf-8"
+    ).splitlines():
+        if line.startswith("pysnmp"):
+            requirement = Requirement(line)
+            if requirement.marker.evaluate(environment):
+                selected.append(str(requirement.specifier))
+    assert selected == ["==" + expected]
