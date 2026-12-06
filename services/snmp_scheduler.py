@@ -9,9 +9,9 @@ from pathlib import Path
 from models import Device, SnmpInterface, SnmpInterfaceMonitor, SnmpConfiguration, db
 from sqlalchemy.orm import selectinload
 from services import snmp_configuration, snmp_monitoring
-from extensions import socketio
 from services.snmp_client import PollSession
 from services.snmp_logging import failure
+from services.notifications import emit_background
 
 
 class HostLock:
@@ -243,7 +243,7 @@ class SnmpScheduler:
                 for target_map, updates in pending_updates.items():
                     items = list(updates.values())
                     for offset in range(0, len(items), 100):
-                        socketio.emit(
+                        emit_background(
                             "snmp_metrics",
                             dict(
                                 map_id=target_map,

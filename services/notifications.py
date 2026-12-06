@@ -1,7 +1,12 @@
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from flask import current_app, has_app_context
 from extensions import socketio
+from services.map_service import (
+    invalidate_all_sidebar_caches,
+    invalidate_map_elements_cache,
+)
 
 try:
     from eventlet import patcher
@@ -15,10 +20,57 @@ except ImportError:
     _native_threading = threading
 _batch_signal_lock = _native_threading.Lock()
 _batch_signals = OrderedDict()
-from services.map_service import (
-    invalidate_all_sidebar_caches,
-    invalidate_map_elements_cache,
-)
+
+
+def start_event_dispatcher(app):
+    """Drain native-thread notifications on the owning Eventlet hub."""
+    if socketio.async_mode != "eventlet" or "socket_event_dispatcher" in app.extensions:
+        return
+    state = {
+        "owner": _native_threading.get_ident(),
+        "lock": _native_threading.Lock(),
+        "queue": deque(),
+        "stop": _native_threading.Event(),
+    }
+    app.extensions["socket_event_dispatcher"] = state
+
+    def drain():
+        from utils.logger import app_logger
+
+        while not state["stop"].is_set():
+            batch = []
+            with state["lock"]:
+                for _ in range(min(100, len(state["queue"]))):
+                    batch.append(state["queue"].popleft())
+            for event, payload, options in batch:
+                try:
+                    socketio.emit(event, payload, **options)
+                except Exception as error:
+                    app_logger.error(
+                        "Socket event delivery failed event=%s exception=%s",
+                        event, type(error).__name__,
+                    )
+            socketio.sleep(0.02)
+
+    socketio.start_background_task(drain)
+    return state["stop"].set
+
+
+def emit_background(event, payload, **options):
+    """Use the WebSocket owner's hub for messages from native workers."""
+    state = (
+        current_app.extensions.get("socket_event_dispatcher")
+        if has_app_context() else None
+    )
+    if state and _native_threading.get_ident() != state["owner"]:
+        with state["lock"]:
+            if len(state["queue"]) >= 4096:
+                from utils.logger import app_logger
+                app_logger.error("Socket notification queue full event=%s", event)
+                return
+            state["queue"].append((event, payload, options))
+        return
+    socketio.emit(event, payload, **options)
 
 
 def notify_map_updated(
@@ -59,7 +111,7 @@ def _notify(map_id, event, payload, skip_sid=None):
     """Отправить точечное событие в комнату карты."""
     # map_id обязателен в payload: клиентские обработчики отфильтровывают
     # события по data.map_id (см. static/js/src/map/index.js)
-    socketio.emit(
+    emit_background(
         event, {**payload, "map_id": map_id}, room=f"map_{map_id}", skip_sid=skip_sid
     )
 

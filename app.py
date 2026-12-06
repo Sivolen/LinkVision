@@ -242,6 +242,10 @@ def create_app(*, start_background_services=True, allow_unconfigured_admin=False
         app_logger.info("Клиент отключился: %s, причина: %s", request.sid, reason or "unknown")
 
     if start_background_services:
+        from services.notifications import start_event_dispatcher
+        stop_dispatcher = start_event_dispatcher(app)
+        if stop_dispatcher:
+            atexit.register(stop_dispatcher)
         start_monitor()
         atexit.register(stop_monitor)
         from services import snmp_scheduler

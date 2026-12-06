@@ -87,3 +87,49 @@ class TestLockSyncPayload:
         with app.app_context():
             notifications.notify_map_lock(7, False, user_id=1, username="Я")
         assert emit_recorder[0]["payload"]["is_locked"] is False
+
+
+def test_native_notifications_are_delivered_on_eventlet_owner():
+    import subprocess
+    import sys
+    import textwrap
+
+    script = textwrap.dedent("""
+        import eventlet
+        eventlet.monkey_patch()
+        from flask import Flask
+        from services import notifications
+        from extensions import socketio
+        from eventlet import patcher
+        native = patcher.original('threading')
+        app = Flask(__name__)
+        socketio.init_app(app, async_mode='eventlet')
+        owner = native.get_ident()
+        delivered = []
+        queue = eventlet.queue.LightQueue()
+        def emit(event, payload, **options):
+            assert native.get_ident() == owner
+            queue.put((event, payload, options))
+        socketio.emit = emit
+        consumer = eventlet.spawn(lambda: delivered.append(queue.get()))
+        stop = notifications.start_event_dispatcher(app)
+        def worker():
+            with app.app_context():
+                notifications.notify_snmp_discovery_updated(7, 42)
+                notifications.emit_background('snmp_metrics', {'map_id': 7, 'interfaces': []}, room='map_7')
+        thread = native.Thread(target=worker)
+        thread.start()
+        thread.join(timeout=3)
+        assert not thread.is_alive()
+        for _ in range(30):
+            eventlet.sleep(0.02)
+            if delivered:
+                break
+        assert delivered[0] == ('snmp_discovery_updated', {'device_id': 42, 'map_id': 7}, {'room': 'map_7', 'skip_sid': None})
+        assert queue.get_nowait()[0] == 'snmp_metrics'
+        stop()
+        eventlet.sleep(0.03)
+    """)
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert 'Cannot switch to a different thread' not in result.stderr
