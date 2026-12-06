@@ -281,3 +281,18 @@ def test_global_networks_survive_other_settings_updates(snmp_app, client, login)
     changed = client.put("/api/snmp/settings", json={"options": {"timeout": 4}})
     assert changed.status_code == 200
     assert client.get("/api/snmp/settings").json["options"]["allowed_networks"] == networks
+
+
+def test_snmp_failure_logging_keeps_context_without_exception_secrets(monkeypatch):
+    from services import snmp_logging
+    entries = []
+    monkeypatch.setattr(snmp_logging.snmp_logger, "error", lambda fmt, *args: entries.append(fmt % args))
+    credential = "private-fixture-value"
+    try:
+        raise ValueError(credential)
+    except ValueError as error:
+        snmp_logging.failure("Discovery", error, device_id=42, token="fixture-token")
+    assert len(entries) == 1
+    assert "device_id=42" in entries[0] and "fixture-token" in entries[0]
+    assert "ValueError" in entries[0] and "test_snmp.py" in entries[0]
+    assert credential not in entries[0]

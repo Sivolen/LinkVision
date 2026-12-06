@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from services import snmp_configuration, snmp_monitoring
 from extensions import socketio
 from services.snmp_client import PollSession
+from services.snmp_logging import failure
 
 
 class HostLock:
@@ -381,9 +382,9 @@ class SnmpScheduler:
                     snmp_periodic.plan(self.app)
                     snmp_jobs.dispatch(self.app)
                     await self.cycle(sessions)
-                except Exception:
+                except Exception as error:
                     self.health["errors"] += 1
-                    self.app.logger.error("SNMP polling cycle failed")
+                    failure("Polling cycle", error)
                 if not self.stop_event.is_set():
                     await asyncio.sleep(1)
         finally:

@@ -261,6 +261,16 @@ def save_profile(data, device_id=None):
             synchronize_session=False,
         )
     db.session.commit()
+    from utils.logger import snmp_logger
+
+    snmp_logger.info(
+        "SNMP configuration saved scope=%s mode=%s option_keys=%s secret_keys_changed=%s allowed_network_count=%s",
+        row.scope,
+        row.mode,
+        ",".join(sorted(options)),
+        ",".join(sorted(secrets)),
+        len(merged["allowed_networks"]) if not device_id else "global",
+    )
     return row
 
 

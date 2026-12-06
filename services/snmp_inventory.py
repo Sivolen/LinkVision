@@ -5,6 +5,7 @@ import time
 from uuid import uuid4
 from models import Device, Map, SnmpDeviceSchedule, SnmpInterface, db
 from services import snmp_configuration as settings, snmp_interfaces
+from services.snmp_logging import failure, snmp_logger
 
 ACTIVE = {"queued", "running"}
 LEASE_SECONDS = 600
@@ -172,12 +173,26 @@ def execute(app, device_id, token, map_id):
             row.inventory_error = None
             row.next_inventory = now + config["interface_refresh"]
             db.session.commit()
+            snmp_logger.info(
+                "Interface inventory complete device_id=%s token=%s interfaces=%s",
+                device_id,
+                token,
+                len(found),
+            )
             success = True
         except (asyncio.CancelledError, settings.SnmpDisabled):
+            snmp_logger.info(
+                "Interface inventory cancelled device_id=%s token=%s", device_id, token
+            )
             db.session.rollback()
             _finish_error(device_id, token, "cancelled", None)
             success = False
         except UnsupportedInventory:
+            snmp_logger.warning(
+                "Interface inventory unsupported device_id=%s token=%s",
+                device_id,
+                token,
+            )
             db.session.rollback()
             _finish_error(
                 device_id,
@@ -186,7 +201,14 @@ def execute(app, device_id, token, map_id):
                 "No supported interfaces returned; inventory preserved",
             )
             success = False
-        except Exception:
+        except Exception as error:
+            failure(
+                "Interface inventory",
+                error,
+                device_id=device_id,
+                map_id=map_id,
+                token=token,
+            )
             db.session.rollback()
             _finish_error(
                 device_id,

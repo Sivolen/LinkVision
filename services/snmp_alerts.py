@@ -219,6 +219,19 @@ def publish(events):
     """After commit, send bounded signals to authorized map rooms, not event bodies."""
     if not events:
         return
+    from utils.logger import snmp_logger
+
+    for event in events:
+        snmp_logger.info(
+            "SNMP event id=%s device_id=%s interface_id=%s kind=%s previous=%s state=%s severity=%s",
+            event.id,
+            event.device_id,
+            event.interface_id,
+            event.kind,
+            event.previous,
+            event.state,
+            event.severity,
+        )
     from flask import current_app
     from services.notifications import _notify
 

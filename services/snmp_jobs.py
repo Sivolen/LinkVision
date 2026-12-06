@@ -6,6 +6,7 @@ import threading
 from uuid import uuid4
 from models import SnmpDiscovery, Device, SnmpInterface, db
 from services import snmp_configuration, snmp_discovery
+from services.snmp_logging import failure, snmp_logger
 
 try:
     from eventlet import patcher
@@ -80,6 +81,9 @@ def start(app, device):
             raise ValueError("Map is locked or source changed")
         token = reserve(device_id, map_id=map_id)
         db.session.commit()
+        snmp_logger.info(
+            "Discovery queued device_id=%s map_id=%s token=%s", device_id, map_id, token
+        )
         return token
     except Exception:
         db.session.rollback()
@@ -272,6 +276,13 @@ def dispatch(app):
                 if not changed:
                     _slots.release()
                     continue
+                snmp_logger.info(
+                    "SNMP job started kind=%s device_id=%s map_id=%s token=%s",
+                    kind,
+                    device_id,
+                    map_id,
+                    token,
+                )
                 _start_worker(worker, app, device_id, token, map_id)
             except Exception:
                 db.session.rollback()
@@ -392,6 +403,12 @@ def run(app, device_id, token, map_id=None):
                 )
                 db.session.commit()
                 snmp_alerts.publish(events)
+                snmp_logger.info(
+                    "Discovery complete device_id=%s token=%s neighbors=%s",
+                    device_id,
+                    token,
+                    len(results["neighbors"]),
+                )
                 try:
                     from services.notifications import notify_snmp_discovery_updated
 
@@ -402,6 +419,9 @@ def run(app, device_id, token, map_id=None):
                     )
                 return
             except asyncio.CancelledError:
+                snmp_logger.info(
+                    "Discovery cancelled device_id=%s token=%s", device_id, token
+                )
                 SnmpDiscovery.query.filter_by(
                     device_id=device_id, token=token, status="running"
                 ).update(
@@ -411,9 +431,8 @@ def run(app, device_id, token, map_id=None):
                 db.session.commit()
                 return
             except Exception as error:
-                app.logger.error(
-                    "SNMP discovery worker failed for device %s (%s)",
-                    device_id, type(error).__name__,
+                failure(
+                    "Discovery", error, device_id=device_id, map_id=map_id, token=token
                 )
                 db.session.rollback()
                 row = db.session.get(SnmpDiscovery, device_id)
