@@ -48,6 +48,7 @@ export function initLinkUtilization(cy,mapId) {
     let drawFrame = null;
     let staleTimer = null;
     const metrics = new Map();
+    const expirations = new Map();
     const links = new Map();
     const byInterface = new Map();
     const dirty = new Set();
@@ -113,6 +114,21 @@ export function initLinkUtilization(cy,mapId) {
         if (enabled && drawFrame === null) drawFrame = requestAnimationFrame(drawDirty);
     };
     const redrawAll = () => schedule(cy.edges().map(edge=>edge.id()));
+    const expireMetrics = () => {
+        const now = Date.now() / 1000;
+        const affected = new Set();
+        for (const [id, expires] of expirations) {
+            if (expires >= now) continue;
+            expirations.delete(id);
+            for (const edgeId of byInterface.get(id) || []) affected.add(edgeId);
+        }
+        if (affected.size) schedule(affected);
+    };
+    const trackExpiration = (id, value) => {
+        if (byInterface.has(id) && Number.isFinite(value.observed_at)) {
+            expirations.set(id, value.observed_at + thresholds.stale_seconds);
+        }
+    };
     const refresh = async () => {
         if (!enabled || disposed) return;
         const token = ++requestId;
@@ -135,6 +151,8 @@ export function initLinkUtilization(cy,mapId) {
             }
             for (const id of metrics.keys()) if (!byInterface.has(id)) metrics.delete(id);
             thresholds = {warning_percent:snapshot.warning_percent,critical_percent:snapshot.critical_percent,stale_seconds:snapshot.stale_seconds};
+            expirations.clear();
+            for (const [id, value] of metrics) trackExpiration(id, value);
             status.textContent = '';
             redrawAll();
         } catch(error) {
@@ -148,6 +166,7 @@ export function initLinkUtilization(cy,mapId) {
             const old = metrics.get(item.interface_id);
             if (old && (old.observed_at || 0)>(item.metrics.observed_at || 0)) continue;
             metrics.set(item.interface_id,item.metrics);
+            trackExpiration(item.interface_id, item.metrics);
             for (const id of byInterface.get(item.interface_id) || []) affected.add(id);
         }
         schedule(affected);
@@ -165,12 +184,12 @@ export function initLinkUtilization(cy,mapId) {
         status.textContent = '';
         if (enabled) {
             refresh();
-            staleTimer=setInterval(redrawAll,5000);
+            staleTimer=setInterval(expireMetrics,5000);
         } else {
             ++requestId;
             clearInterval(staleTimer); clearTimeout(refreshTimer);
             tooltip.hidden = true;
-            metrics.clear(); links.clear(); byInterface.clear(); dirty.clear();
+            metrics.clear(); expirations.clear(); links.clear(); byInterface.clear(); dirty.clear();
             cy.batch(()=>cy.edges().forEach(draw));
             cy.emit('snmp:display-changed');
         }

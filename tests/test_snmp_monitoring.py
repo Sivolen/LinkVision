@@ -208,7 +208,7 @@ def test_history_preserves_peak_missing_and_retention(app, map_ids):
 def test_poller_gets_selected_interfaces_only(monkeypatch):
     requested = []
 
-    async def request(config, oids):
+    async def request(config, oids, *, raw=False):
         requested.extend(oids)
         return {oid: "0" for oid in oids}
 
@@ -391,3 +391,33 @@ def test_map_utilization_snapshot_permissions_and_redaction(app,client,login,map
     assert response.json['interfaces'][0]['metrics']['utilization']==90
     assert b'rx_counter' not in response.data and b'not-a-real-credential' not in response.data
     assert client.get(f"/api/map/{map_ids['Foreign Map']}/snmp").status_code==403
+
+
+def test_scheduler_keeps_pool_in_one_event_loop_and_closes_it(app, tmp_path, monkeypatch):
+    from services import snmp_jobs, snmp_periodic
+    from services.snmp_scheduler import SnmpScheduler
+
+    app.config["SNMP_LOCK_PATH"] = str(tmp_path / "poller.lock")
+    monkeypatch.setattr(snmp_periodic, "plan", lambda app: None)
+    monkeypatch.setattr(snmp_jobs, "dispatch", lambda app: None)
+    scheduler = SnmpScheduler(app)
+    loops = []
+    closed = []
+
+    class Session:
+        def close(self):
+            closed.append(asyncio.get_running_loop())
+
+    async def cycle(sessions):
+        loops.append(asyncio.get_running_loop())
+        if len(loops) == 1:
+            sessions.append(Session())
+        else:
+            scheduler.stop_event.set()
+            assert len(sessions) == 1
+
+    monkeypatch.setattr(scheduler, "cycle", cycle)
+    scheduler.run()
+    assert len(loops) == 2 and loops[0] is loops[1]
+    assert closed == [loops[0]]
+    assert not scheduler.health["leader"]

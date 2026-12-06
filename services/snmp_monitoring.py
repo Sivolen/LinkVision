@@ -120,7 +120,7 @@ async def poll(config, interfaces):
             oids.extend(
                 f'{prefix}.{interface["if_index"]}' for prefix in COUNTERS.values()
             )
-        values = await request(config, oids)
+        values = await request(config, oids, raw=True)
         observed = time.time()
         for interface in chunk:
             index = interface["if_index"]
@@ -172,7 +172,7 @@ async def poll(config, interfaces):
     return samples
 
 
-def persist(monitors, samples, interval, error_state=None, *, notify=True):
+def persist(monitors, samples, interval, error_state=None, *, notify=True, commit=True):
     observed = time.time()
     for monitor in monitors:
         old = monitor.latest or {}
@@ -238,8 +238,9 @@ def persist(monitors, samples, interval, error_state=None, *, notify=True):
 
     events = snmp_alerts.evaluate(monitors, samples, interval, error_state)
     # One transaction for metrics and the notification state they confirm.
-    db.session.commit()
-    if notify:
+    if commit:
+        db.session.commit()
+    if notify and commit:
         snmp_alerts.publish(events)
     return events
 

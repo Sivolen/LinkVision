@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import cytoscape from '../../static/js/cytoscape.min.js';
-import { utilizationView } from '../../static/js/src/map/linkUtilization.js';
+import { initLinkUtilization, utilizationView } from '../../static/js/src/map/linkUtilization.js';
 
 let theme = 'light';
 globalThis.document = {documentElement:{getAttribute:()=>theme}};
@@ -60,5 +60,57 @@ assert.equal(edge.style('line-color'),'rgb(18,52,86)');
 assert.equal(changes,0,'Statistics must not emit topology data changes');
 assert.deepEqual(cy.pan(),pan);
 assert.equal(cy.zoom(),zoom);
+// Drive the timer and socket without waiting for wall-clock time.
+const toggle = new EventTarget();
+toggle.classList = {toggle() {}};
+toggle.setAttribute = () => {};
+const labels = new EventTarget();
+const controls = {linkUtilizationToggle: toggle, linkUtilizationLabels: labels, linkUtilizationStatus: {}};
+document.getElementById = id => controls[id];
+document.documentElement.lang = 'en';
+document.createElement = () => ({setAttribute() {}, remove() {}});
+const originalContainer = cy.container;
+cy.container = () => ({append() {}});
+const handlers = new Map();
+globalThis.window = {socket: {
+    on: (event, handler) => handlers.set(event, handler),
+    off: event => handlers.delete(event),
+}};
+let now = 1001;
+Date.now = () => now * 1000;
+let expire;
+globalThis.setInterval = callback => { expire = callback; return 1; };
+globalThis.clearInterval = () => {};
+let draw;
+globalThis.requestAnimationFrame = callback => { draw = callback; return 1; };
+globalThis.cancelAnimationFrame = () => { draw = null; };
+const runFrame = () => { const callback = draw; draw = null; callback?.(); };
+const snapshot = {
+    ...thresholds,
+    links: [{id: 1, endpoints: {source: endpoint.source}}],
+    interfaces: [{interface_id: 1, metrics: {state: 'up', utilization: 90, observed_at: 1000}}],
+};
+globalThis.fetch = async () => ({ok: true, json: async () => snapshot});
+const dispose = initLinkUtilization(cy, 1);
+toggle.dispatchEvent(new Event('click'));
+await new Promise(resolve => setImmediate(resolve));
+runFrame();
+assert.equal(edge.style('line-color'), 'rgb(220,38,38)');
+expire();
+assert.equal(draw, null, 'A timer tick before expiration must not schedule drawing');
+now = 1181;
+expire();
+runFrame();
+assert.equal(edge.style('line-color'), 'rgb(137,145,156)');
+expire();
+assert.equal(draw, null, 'An already expired metric must not redraw again');
+handlers.get('snmp_metrics')({map_id: 1, interfaces: [
+    {interface_id: 1, metrics: {state: 'up', utilization: 90, observed_at: now}},
+]});
+runFrame();
+assert.equal(edge.style('line-color'), 'rgb(220,38,38)');
+dispose();
+assert.equal(edge.style('line-color'), 'rgb(18,52,86)');
+cy.container = originalContainer;
 cy.destroy();
 console.log('SNMP utilization thresholds, stale data, reverse direction, themes and appearance restoration passed');

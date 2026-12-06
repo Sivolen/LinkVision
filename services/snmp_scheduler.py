@@ -10,6 +10,7 @@ from models import Device, SnmpInterface, SnmpInterfaceMonitor, SnmpConfiguratio
 from sqlalchemy.orm import selectinload
 from services import snmp_configuration, snmp_monitoring
 from extensions import socketio
+from services.snmp_client import PollSession
 
 
 class HostLock:
@@ -86,7 +87,7 @@ class SnmpScheduler:
         self.stop_event.set()
         self.thread.join(timeout=5)
 
-    async def cycle(self):
+    async def cycle(self, sessions=None):
         started = time.monotonic()
         with self.app.app_context():
             db.session().expire_on_commit = False
@@ -127,6 +128,12 @@ class SnmpScheduler:
             }
             self.health["queue"] = len(groups)
             semaphore = asyncio.Semaphore(options["max_workers"])
+            owns_sessions = sessions is None
+            if owns_sessions:
+                sessions = []
+            sessions.extend(
+                PollSession() for _ in range(options["max_workers"] - len(sessions))
+            )
 
             async def collect(device_id, selected):
                 async with semaphore:
@@ -200,7 +207,12 @@ class SnmpScheduler:
                                 )
                             )
                         try:
-                            samples = await snmp_monitoring.poll(config, specs)
+                            session = sessions.pop()
+                            try:
+                                with session.activate():
+                                    samples = await snmp_monitoring.poll(config, specs)
+                            finally:
+                                sessions.append(session)
                             self.health["success"] += 1
                             return (device_id, samples, config["poll_interval"], None)
                         except Exception:
@@ -240,71 +252,96 @@ class SnmpScheduler:
                         )
                 pending_updates.clear()
                 from services import snmp_alerts
+
                 snmp_alerts.publish(pending_events)
                 pending_events.clear()
                 last_emit = time.monotonic()
 
-            while pending:
-                done, pending = await asyncio.wait(
-                    pending, timeout=0.25, return_when=asyncio.FIRST_COMPLETED
-                )
-                if self.stop_event.is_set():
-                    for task in pending:
-                        task.cancel()
-                    await asyncio.gather(*pending, return_exceptions=True)
-                    return
-                for task in done:
-                    outcome = task.result()
-                    if not outcome:
-                        continue
-                    device_id, samples, interval, error = outcome
-                    # Re-read subscriptions after network I/O; disabled/deleted consumers must stay disabled.
-                    selected = (
-                        snmp_monitoring.active_monitors()
-                        .filter(
-                            SnmpInterfaceMonitor.interface_id.in_(group_ids[device_id])
+            def persist_batch(outcomes):
+                ids = [iid for did, *_ in outcomes for iid in group_ids[did]]
+                selected = defaultdict(list)
+                # Re-read subscriptions after network I/O; disabled consumers stay disabled.
+                for monitor in (
+                    snmp_monitoring.active_monitors()
+                    .filter(SnmpInterfaceMonitor.interface_id.in_(ids))
+                    .options(
+                        selectinload(SnmpInterfaceMonitor.interface).selectinload(
+                            SnmpInterface.link_bindings
                         )
-                        .options(
-                            selectinload(SnmpInterfaceMonitor.interface).selectinload(
-                                SnmpInterface.link_bindings
-                            )
-                        )
-                        .populate_existing()
-                        .all()
                     )
-                    fresh = []
-                    for monitor in selected:
+                    .populate_existing()
+                    .all()
+                ):
+                    selected[monitor.interface.device_id].append(monitor)
+
+                batches = defaultdict(lambda: ([], {}))
+                for device_id, samples, interval, error in outcomes:
+                    fresh, combined_samples = batches[interval, error]
+                    combined_samples.update(samples)
+                    for monitor in selected[device_id]:
                         sample = samples.get(monitor.interface_id)
-                        changed = sample and (
+                        if sample and (
                             sample["if_index"] != monitor.interface.if_index
                             or monitor.speed_override != sample.get("speed_override")
-                        )
-                        if changed:
+                        ):
+                            observed = time.time()
                             monitor.baseline = None
-                            monitor.next_poll = time.time()
+                            monitor.next_poll = observed
                             monitor.latest = dict(
                                 state="initializing",
-                                observed_at=time.time(),
+                                observed_at=observed,
                                 last_success=(monitor.latest or {}).get("last_success"),
                             )
                         else:
                             fresh.append(monitor)
-                    pending_events.extend(snmp_monitoring.persist(fresh, samples, interval, error, notify=False))
-                    device = db.session.get(Device, device_id)
-                    if device and selected:
-                        metrics = [
-                            dict(
-                                interface_id=m.interface_id,
-                                metrics=snmp_monitoring.current(
-                                    m, options["stale_seconds"]
-                                ),
+                events = []
+                for (interval, error), (fresh, samples) in batches.items():
+                    if fresh:
+                        events.extend(
+                            snmp_monitoring.persist(
+                                fresh,
+                                samples,
+                                interval,
+                                error,
+                                notify=False,
+                                commit=False,
                             )
-                            for m in selected
-                        ]
-                        pending_updates[device.map_id].update(
-                            {item["interface_id"]: item for item in metrics}
                         )
-                flush_updates()
+                db.session.commit()
+                pending_events.extend(events)
+                for device_id, monitors in selected.items():
+                    for monitor in monitors:
+                        pending_updates[devices[device_id].map_id][
+                            monitor.interface_id
+                        ] = dict(
+                            interface_id=monitor.interface_id,
+                            metrics=snmp_monitoring.current(
+                                monitor, options["stale_seconds"]
+                            ),
+                        )
+
+            try:
+                while pending:
+                    done, pending = await asyncio.wait(
+                        pending, timeout=0.25, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    # Allow nearby responses to share one database transaction.
+                    if done and pending and len(done) < 32:
+                        more, pending = await asyncio.wait(pending, timeout=0.05)
+                        done.update(more)
+                    if self.stop_event.is_set():
+                        return
+                    outcomes = [outcome for task in done if (outcome := task.result())]
+                    for offset in range(0, len(outcomes), 32):
+                        persist_batch(outcomes[offset : offset + 32])
+                    flush_updates()
+            finally:
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                if owns_sessions:
+                    for session in sessions:
+                        session.close()
             flush_updates(force=True)
             if time.time() - self.last_cleanup >= 60:
                 snmp_monitoring.cleanup(options["retention_days"])
@@ -318,26 +355,40 @@ class SnmpScheduler:
             )
         )
         try:
-            while not self.stop_event.is_set():
-                if not lock.file:
-                    if not lock.acquire():
-                        self.stop_event.wait(2)
-                        continue
-                    self.health["leader"] = True
-                try:
-                    from services import snmp_jobs
-                    from services import snmp_periodic
-
-                    snmp_periodic.plan(self.app)
-                    snmp_jobs.dispatch(self.app)
-                    asyncio.run(self.cycle())
-                except Exception:
-                    self.health["errors"] += 1
-                    self.app.logger.error("SNMP polling cycle failed")
-                self.stop_event.wait(1)
+            while not self.stop_event.is_set() and not lock.acquire():
+                self.stop_event.wait(2)
+            if lock.file:
+                self.health["leader"] = True
+                asyncio.run(self.run_cycles())
         finally:
             lock.close()
             self.health["leader"] = False
+
+    async def run_cycles(self):
+        from services import snmp_jobs, snmp_periodic
+
+        sessions = []
+        refresh_at = time.monotonic() + 300
+        try:
+            while not self.stop_event.is_set():
+                # Bound PySNMP's target/USM caches across inventory turnover.
+                if time.monotonic() >= refresh_at:
+                    for session in sessions:
+                        session.close()
+                    sessions.clear()
+                    refresh_at = time.monotonic() + 300
+                try:
+                    snmp_periodic.plan(self.app)
+                    snmp_jobs.dispatch(self.app)
+                    await self.cycle(sessions)
+                except Exception:
+                    self.health["errors"] += 1
+                    self.app.logger.error("SNMP polling cycle failed")
+                if not self.stop_event.is_set():
+                    await asyncio.sleep(1)
+        finally:
+            for session in sessions:
+                session.close()
 
 
 def start(app):

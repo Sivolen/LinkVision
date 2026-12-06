@@ -4,6 +4,8 @@ from copy import deepcopy
 import asyncio
 import time
 import pytest
+from pysnmp.proto.rfc1902 import ObjectName, OctetString
+from services.snmp_client import checked
 from models import Device, SnmpInterface, SnmpInterfaceMonitor, db
 from services import snmp_lag as lag, snmp_interfaces, snmp_monitoring
 
@@ -195,9 +197,23 @@ def test_inventory_keeps_stable_members_when_ifindex_changes(app, map_ids):
 def test_poll_deduplicates_aggregate_and_selected_member(monkeypatch):
     requests = []
 
-    async def request(config, oids):
+    async def request(config, oids, *, raw=False):
         requests.extend(oids)
         values = {oid: "0" for oid in oids}
+        # Printable octets are returned as text by prettyPrint(), losing LACP bits.
+        values.update(
+            checked(
+                (
+                    None,
+                    0,
+                    0,
+                    [
+                        (ObjectName(lag.ACTOR_STATE + ".1"), OctetString(b"\x3c")),
+                    ],
+                ),
+                raw=raw,
+            )
+        )
         for index in (100, 1, 2):
             values[f'{snmp_monitoring.COUNTERS["oper_status"]}.{index}'] = "1"
             values[f'{snmp_monitoring.COUNTERS["admin_status"]}.{index}'] = "1"
@@ -221,6 +237,9 @@ def test_poll_deduplicates_aggregate_and_selected_member(monkeypatch):
     assert requests.count(snmp_monitoring.COUNTERS["rx64"] + ".1") == 1
     assert set(samples[100]["lag_members"]) == {"1", "2"}
     assert len(requests) <= 64
+    assert samples[1]["lacp_flags"] == dict(
+        synchronized=True, collecting=True, distributing=True
+    )
 
 
 def test_fallback_does_not_count_port_moved_to_other_aggregate():

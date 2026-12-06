@@ -51,6 +51,7 @@ def test_existing_snmp_metrics_upgrade_adds_notification_state(tmp_path, monkeyp
         conn.execute("ALTER TABLE snmp_interface_monitor DROP COLUMN alert_state")
         conn.execute("ALTER TABLE snmp_device_schedule DROP COLUMN alert_state")
         conn.execute("DROP TABLE snmp_event")
+        conn.execute("DROP INDEX ix_snmp_history_time")
     migrate_db.run_full_migration()
     migrate_db.run_full_migration()
     with sqlite3.connect(path) as conn:
@@ -60,6 +61,12 @@ def test_existing_snmp_metrics_upgrade_adds_notification_state(tmp_path, monkeyp
             }
         assert conn.execute("SELECT COUNT(*) FROM device").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM snmp_event").fetchone()[0] == 0
+        query_plan = conn.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM snmp_interface_history "
+            "WHERE timestamp < ? LIMIT 10000",
+            ("2026-01-01",),
+        ).fetchone()[3]
+        assert "SEARCH" in query_plan and "ix_snmp_history_time" in query_plan
     result = validate_sqlite_database(
         str(path), db.metadata, expected_version=migrate_db.Config.DB_SCHEMA_VERSION
     )

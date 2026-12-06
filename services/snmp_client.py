@@ -3,6 +3,8 @@
 import asyncio
 import ipaddress
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pysnmp.hlapi.v3arch import asyncio as snmp
 
 SYSTEM_OIDS = dict(
@@ -67,6 +69,71 @@ def checked(response, raw=False):
     return result
 
 
+# The scheduler lends each concurrent poll its own session. PySNMP caches
+# USM users by username, so an engine must never mix credentials for that user.
+_poll_session = ContextVar("snmp_poll_session", default=None)
+
+
+class PollSession:
+    def __init__(self):
+        self.engine = None
+        self.credentials = None
+        self.auth = None
+        self.target = None
+        self.address = None
+
+    @contextmanager
+    def activate(self):
+        token = _poll_session.set(self)
+        try:
+            yield
+        finally:
+            _poll_session.reset(token)
+
+    def close(self):
+        if self.engine is not None:
+            self.engine.close_dispatcher()
+        self.engine = self.credentials = self.auth = self.target = self.address = None
+
+    async def arguments(self, config):
+        credentials = tuple(
+            config.get(key)
+            for key in (
+                "version",
+                "community",
+                "username",
+                "security_level",
+                "auth_protocol",
+                "auth_password",
+                "priv_protocol",
+                "priv_password",
+            )
+        )
+        if self.engine is None or self.credentials != credentials:
+            self.close()
+            self.engine = snmp.SnmpEngine()
+            self.auth = authentication(config)
+            self.credentials = credentials
+        address = tuple(config[key] for key in ("target", "port", "timeout", "retries"))
+        if self.address != address:
+            host, port, timeout, retries = address
+            target_type = (
+                snmp.Udp6TransportTarget
+                if ipaddress.ip_address(host).version == 6
+                else snmp.UdpTransportTarget
+            )
+            self.target = await target_type.create(
+                (host, port), timeout=timeout, retries=retries
+            )
+            self.address = address
+        return (
+            self.engine,
+            self.auth,
+            self.target,
+            snmp.ContextData(contextName=config["context_name"]),
+        )
+
+
 async def _request(config, oids, operation="get", raw=False):
     if operation not in {"get", "next", "bulk", "walk"}:
         raise ValueError("Unsupported read operation")
@@ -79,24 +146,10 @@ async def _request(config, oids, operation="get", raw=False):
             or any(not part.isdigit() for part in oid.split("."))
         ):
             raise ValueError("Only numeric OIDs are supported")
-    engine = snmp.SnmpEngine()
+    shared = _poll_session.get()
+    session = shared if shared is not None else PollSession()
     try:
-        target_type = (
-            snmp.Udp6TransportTarget
-            if ipaddress.ip_address(config["target"]).version == 6
-            else snmp.UdpTransportTarget
-        )
-        target = await target_type.create(
-            (config["target"], config["port"]),
-            timeout=config["timeout"],
-            retries=config["retries"],
-        )
-        args = (
-            engine,
-            authentication(config),
-            target,
-            snmp.ContextData(contextName=config["context_name"]),
-        )
+        args = await session.arguments(config)
         variables = [snmp.ObjectType(snmp.ObjectIdentity(oid)) for oid in oids]
         if operation == "walk":
             result = {}
@@ -114,7 +167,8 @@ async def _request(config, oids, operation="get", raw=False):
     except (asyncio.TimeoutError, OSError):
         raise ValueError("SNMP request timed out or transport is unavailable") from None
     finally:
-        engine.close_dispatcher()
+        if shared is None:
+            session.close()
 
 
 async def request(config, oids, operation="get", raw=False):

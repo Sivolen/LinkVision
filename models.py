@@ -604,7 +604,10 @@ class SnmpLinkInterface(db.Model):
 
 
 class SnmpInterfaceHistory(db.Model):
-    __table_args__ = (db.Index('ix_snmp_history_interface_time', 'interface_id', 'timestamp'),)
+    __table_args__ = (
+        db.Index("ix_snmp_history_interface_time", "interface_id", "timestamp"),
+        db.Index("ix_snmp_history_time", "timestamp"),
+    )
     id = db.Column(db.Integer, primary_key=True)
     interface_id = db.Column(db.Integer, db.ForeignKey('snmp_interface.id', ondelete='CASCADE'), nullable=False)
     timestamp = db.Column(db.DateTime, nullable=False)

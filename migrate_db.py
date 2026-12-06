@@ -280,6 +280,8 @@ def _ensure_supported_schema_objects(conn):
     SnmpEvent.__table__.create(conn, checkfirst=True)
     SnmpLinkInterface.__table__.create(conn, checkfirst=True)
     SnmpInterfaceHistory.__table__.create(conn, checkfirst=True)
+    for index in SnmpInterfaceHistory.__table__.indexes:
+        index.create(conn, checkfirst=True)
     MapView.__table__.create(conn, checkfirst=True)
     UserMapViewDefault.__table__.create(conn, checkfirst=True)
     if "link" in _table_names(conn):
