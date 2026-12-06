@@ -13,7 +13,7 @@ def workers(monkeypatch):
     calls = []
     monkeypatch.setattr(jobs, "_slots", BoundedSemaphore(4))
     monkeypatch.setattr(
-        jobs._executor, "submit", lambda fn, *args: calls.append((fn, args))
+        jobs, "_start_worker", lambda fn, *args: calls.append((fn, args))
     )
     monkeypatch.setattr(
         jobs.snmp_configuration, "resolve", lambda device, **kw: {"poll_interval": 60}
@@ -223,3 +223,56 @@ def test_individual_cancel_is_durable_and_map_lock_stops_queue(
     assert not workers
     value = client.get(url + "/" + bid).json
     assert value["status"] == "cancelled" and value["cancelled"] == 2
+
+
+def test_eventlet_worker_owns_separate_asyncio_loop():
+    import subprocess
+    import sys
+    import textwrap
+
+    script = textwrap.dedent("""
+        import eventlet
+        eventlet.monkey_patch()
+        import asyncio
+        import sys
+        if sys.platform == 'win32':
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        from eventlet import patcher
+        from services import snmp_jobs
+        native = patcher.original('threading')
+        done = native.Event()
+        errors = []
+        async def discover():
+            from scripts.benchmark_snmp import LoopbackAgent
+            from services.snmp_client import request
+            transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                LoopbackAgent, local_addr=('127.0.0.1', 0)
+            )
+            try:
+                config = dict(target='127.0.0.1', port=transport.get_extra_info('sockname')[1],
+                              version='2c', community='fixture', timeout=1, retries=0,
+                              context_name='')
+                values = await request(config, ['1.3.6.1.2.1.1.3.0'])
+                assert values['1.3.6.1.2.1.1.3.0'] is not None
+                return 'ok'
+            finally:
+                transport.close()
+        def worker():
+            try:
+                assert asyncio.run(discover()) == 'ok'
+            except BaseException as error:
+                errors.append(repr(error))
+            finally:
+                done.set()
+        async def scheduler():
+            snmp_jobs._start_worker(worker)
+            if not done.wait(8):
+                import faulthandler
+                faulthandler.dump_traceback()
+                raise AssertionError('worker timed out')
+            assert not errors, errors
+        asyncio.run(scheduler())
+    """)
+    result = subprocess.run([sys.executable, '-W', 'error::RuntimeWarning', '-c', script],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr

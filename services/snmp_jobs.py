@@ -1,15 +1,36 @@
 """Bounded discovery and inventory jobs, dispatched by the existing host leader."""
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from threading import BoundedSemaphore
+import threading
 from uuid import uuid4
 from models import SnmpDiscovery, Device, SnmpInterface, db
 from services import snmp_configuration, snmp_discovery
 
-_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="snmp-discovery")
-_slots = BoundedSemaphore(4)
+try:
+    from eventlet import patcher
+
+    _threading = (
+        patcher.original("threading")
+        if patcher.is_monkey_patched("thread")
+        else threading
+    )
+except ImportError:
+    _threading = threading
+
+_slots = _threading.BoundedSemaphore(4)
+
+
+def _start_worker(worker, *args):
+    # dispatch reserves one of four slots before creating a native thread.
+    # Eventlet's patched ThreadPoolExecutor would run asyncio on green threads
+    # sharing the scheduler's already-running event loop.
+    thread = _threading.Thread(
+        target=worker, args=args, name="snmp-discovery", daemon=True
+    )
+    thread.start()
+
+
 _UNLOADED = object()
 
 
@@ -251,7 +272,7 @@ def dispatch(app):
                 if not changed:
                     _slots.release()
                     continue
-                _executor.submit(worker, app, device_id, token, map_id)
+                _start_worker(worker, app, device_id, token, map_id)
             except Exception:
                 db.session.rollback()
                 _slots.release()
@@ -363,7 +384,12 @@ def run(app, device_id, token, map_id=None):
                     synchronize_session=False,
                 )
                 from services import snmp_alerts
-                events = snmp_alerts.discovery(device_id, results) if changed and periodic else []
+
+                events = (
+                    snmp_alerts.discovery(device_id, results)
+                    if changed and periodic
+                    else []
+                )
                 db.session.commit()
                 snmp_alerts.publish(events)
                 try:
@@ -384,7 +410,11 @@ def run(app, device_id, token, map_id=None):
                 )
                 db.session.commit()
                 return
-            except Exception:
+            except Exception as error:
+                app.logger.error(
+                    "SNMP discovery worker failed for device %s (%s)",
+                    device_id, type(error).__name__,
+                )
                 db.session.rollback()
                 row = db.session.get(SnmpDiscovery, device_id)
                 if not row or row.token != token or row.status == "cancelled":

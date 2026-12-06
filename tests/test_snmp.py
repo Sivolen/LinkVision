@@ -270,3 +270,14 @@ def test_legacy_device_scope_never_overrides_global_networks(snmp_app, map_ids):
         save_profile(dict(options=dict(allowed_networks=["192.168.0.0/16"])))
         with pytest.raises(ValueError, match="outside"):
             resolve(device)
+
+
+def test_global_networks_survive_other_settings_updates(snmp_app, client, login):
+    login("admin")
+    networks = ["10.0.0.0/8", "192.168.0.0/16"]
+    saved = client.put("/api/snmp/settings", json={"options": {"allowed_networks": networks}})
+    assert saved.status_code == 200
+    assert saved.json["options"]["allowed_networks"] == networks
+    changed = client.put("/api/snmp/settings", json={"options": {"timeout": 4}})
+    assert changed.status_code == 200
+    assert client.get("/api/snmp/settings").json["options"]["allowed_networks"] == networks

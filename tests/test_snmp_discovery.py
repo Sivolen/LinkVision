@@ -233,7 +233,7 @@ def test_job_worker_and_duplicate_start(app, map_ids, monkeypatch):
     submissions = []
     monkeypatch.setattr(snmp_jobs.snmp_configuration, "resolve", lambda device: {})
     monkeypatch.setattr(
-        snmp_jobs._executor, "submit", lambda *args: submissions.append(args)
+        snmp_jobs, "_start_worker", lambda *args: submissions.append(args)
     )
 
     async def discovered(config, interfaces, cancelled):

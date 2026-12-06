@@ -30,7 +30,7 @@ def setup_schedule(app, map_ids, monkeypatch):
     calls = []
     monkeypatch.setattr(jobs, "_slots", BoundedSemaphore(4))
     monkeypatch.setattr(
-        jobs._executor, "submit", lambda fn, *args: calls.append((fn, args))
+        jobs, "_start_worker", lambda fn, *args: calls.append((fn, args))
     )
     with app.app_context():
         source = Device.query.filter_by(map_id=map_ids["Own Map"]).first()

@@ -4,6 +4,9 @@ from flask_babel import get_locale
 
 
 MESSAGES = {
+    "Discovery failed; check SNMP access and protocol support": "Фоновый поиск соседей завершился с ошибкой. Проверьте журнал сервера: SNMP discovery worker failed.",
+    "Interface refresh failed; verify SNMP access and interface identity": "Не удалось обновить интерфейсы. Проверьте SNMP-доступ и журнал сервера.",
+    "Discovery worker stopped; retry the operation": "Фоновая задача была прервана. Запустите поиск соседей повторно.",
     "Access denied": "Недостаточно прав или карта заблокирована. Проверьте права редактирования и замок на панели карты.",
     "Allowed SNMP networks are not configured": "Не заданы разрешённые сети SNMP. В глобальных настройках SNMP укажите подсети управления в формате CIDR, например 10.0.0.0/8, и сохраните настройки.",
     "Management address is outside allowed SNMP networks": "Адрес управления устройства не входит в разрешённые сети SNMP. Проверьте выбранный адрес в карточке устройства и список подсетей в глобальных настройках SNMP.",
