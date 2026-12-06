@@ -4,7 +4,8 @@ import asyncio
 import ipaddress
 import hashlib
 import json
-from services.snmp_client import request
+from services.snmp_client import request, SnmpRequestError
+from utils.logger import snmp_logger
 from models import Device, DeviceIP, Link, SnmpInterface, SnmpDiscovery, db
 
 LLDP = "1.0.8802.1.1.2"
@@ -437,6 +438,7 @@ def unconfirmed_links(source, neighbors):
 
 async def discover(config, interfaces, cancelled=lambda: False):
     rows, protocols, errors = [], [], []
+    failures = []
     for name, prefix, parser in [("LLDP", LLDP, parse_lldp), ("CDP", CDP, parse_cdp)]:
         if cancelled():
             raise asyncio.CancelledError()
@@ -457,11 +459,20 @@ async def discover(config, interfaces, cancelled=lambda: False):
                 await asyncio.gather(task, return_exceptions=True)
             rows.extend(parser(values, interfaces))
             protocols.append(name)
-        except ValueError:
+        except ValueError as error:
             errors.append(name)
+            reason = error.reason if isinstance(error, SnmpRequestError) else type(error).__name__
+            failures.append(reason)
+            snmp_logger.warning(
+                "Neighbor discovery request failed protocol=%s target=%s port=%s version=%s source=%s reason=%s",
+                name, config.get("target"), config.get("port"),
+                config.get("version"), config.get("source"), reason,
+            )
     if cancelled():
         raise asyncio.CancelledError()
     if not protocols:
+        if failures and all(reason == "RequestTimedOut" for reason in failures):
+            raise ValueError("LLDP and CDP requests timed out")
         raise ValueError("LLDP and CDP could not be read; previous results preserved")
     return dict(
         neighbors=deduplicate(rows), protocols=protocols, unavailable_protocols=errors

@@ -438,12 +438,18 @@ def run(app, device_id, token, map_id=None):
                 row = db.session.get(SnmpDiscovery, device_id)
                 if not row or row.token != token or row.status == "cancelled":
                     return
+                message = "Discovery failed; check SNMP access and protocol support"
+                if isinstance(error, ValueError) and str(error) in {
+                    "LLDP and CDP requests timed out",
+                    "LLDP and CDP could not be read; previous results preserved",
+                }:
+                    message = str(error)
                 SnmpDiscovery.query.filter_by(
                     device_id=device_id, token=token, status="running"
                 ).update(
                     dict(
                         status="failed",
-                        error="Discovery failed; check SNMP access and protocol support",
+                        error=message,
                         updated_at=datetime.now(),
                     ),
                     synchronize_session=False,

@@ -4,6 +4,7 @@ from flask_babel import get_locale
 
 
 MESSAGES = {
+    "LLDP and CDP requests timed out": "Устройство не ответило на SNMP-запросы LLDP и CDP. Проверьте SNMP-доступность из карточки, UDP-порт, community или профиль SNMPv3 и ограничения доступа на оборудовании.",
     "Discovery failed; check SNMP access and protocol support": "Фоновый поиск соседей завершился с ошибкой. Проверьте журнал сервера: SNMP discovery worker failed.",
     "Interface refresh failed; verify SNMP access and interface identity": "Не удалось обновить интерфейсы. Проверьте SNMP-доступ и журнал сервера.",
     "Discovery worker stopped; retry the operation": "Фоновая задача была прервана. Запустите поиск соседей повторно.",

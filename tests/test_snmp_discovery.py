@@ -388,3 +388,18 @@ def test_unconfirmed_links_are_advisory_and_map_scoped(app, client, login, map_i
     assert [row["id"] for row in result["unconfirmed_links"]] == [other_id]
     with app.app_context():
         assert Link.query.filter_by(map_id=map_ids["Own Map"]).count() == 2
+
+
+def test_protocol_timeouts_are_reported_without_credentials(monkeypatch):
+    from services.snmp_client import checked
+    from pysnmp.proto import errind
+    messages = []
+    monkeypatch.setattr(discovery.snmp_logger, "warning", lambda fmt, *args: messages.append(fmt % args))
+    async def timeout(*args, **kwargs):
+        return checked((errind.requestTimedOut, 0, 0, []))
+    monkeypatch.setattr(discovery, "request", timeout)
+    config = dict(target="192.0.2.1", port=161, version="2c", source="global", community="hidden-fixture")
+    with pytest.raises(ValueError, match="requests timed out"):
+        asyncio.run(discovery.discover(config, []))
+    assert len(messages) == 2
+    assert all("reason=RequestTimedOut" in message and "hidden-fixture" not in message for message in messages)

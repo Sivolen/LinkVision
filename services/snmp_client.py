@@ -48,11 +48,18 @@ def authentication(config):
     )
 
 
+class SnmpRequestError(ValueError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__("SNMP request failed: timeout, access policy or agent error")
+
+
 def checked(response, raw=False):
     error, status, index, bindings = response
     if error or status:
         # Agent/library text can include credentials. Never return raw errors.
-        raise ValueError("SNMP request failed: timeout, access policy or agent error")
+        reason = type(error).__name__ if error else f"agent_status_{int(status)}"
+        raise SnmpRequestError(reason)
     result = {}
     for oid, value in bindings:
         if value.__class__.__name__ in {
