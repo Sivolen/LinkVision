@@ -254,3 +254,19 @@ def test_public_snmp_errors_follow_locale(client, login, monkeypatch):
         session["locale"] = "en"
     monkeypatch.setattr("services.snmp_messages.get_locale", lambda: "en")
     assert client.get("/api/snmp/settings").json["error"] == "Access denied"
+
+
+def test_legacy_device_scope_never_overrides_global_networks(snmp_app, map_ids):
+    with snmp_app.app_context():
+        device = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        save_profile(dict(options=dict(enabled=True, allowed_networks=["10.0.0.0/8"]),
+                          secrets=dict(community="global-fixture")))
+        row = save_profile(dict(mode="individual", options=dict(management_ip="10.255.100.201")), device.id)
+        row.options = {**row.options, "allowed_networks": [], "max_workers": 1}
+        db.session.commit()
+        result = resolve(device)
+        assert result["target"] == "10.255.100.201"
+        assert result["allowed_networks"] == ["10.0.0.0/8"]
+        save_profile(dict(options=dict(allowed_networks=["192.168.0.0/16"])))
+        with pytest.raises(ValueError, match="outside"):
+            resolve(device)

@@ -52,6 +52,22 @@ DEFAULTS = dict(
     allowed_networks=[],
     management_ip="",
 )
+GLOBAL_POLICY_KEYS = {
+    "notifications_enabled",
+    "alert_samples",
+    "alert_min_seconds",
+    "alert_unreachable_seconds",
+    "alert_hysteresis",
+    "allowed_networks",
+    "max_workers",
+    "retention_days",
+    "reconciliation_enabled",
+    "reconciliation_interval",
+    "reconciliation_map_ids",
+    "reconciliation_device_ids",
+    "interface_refresh_enabled",
+}
+
 RANGES = dict(
     port=(1, 65535),
     timeout=(0.1, 30),
@@ -126,21 +142,7 @@ def save_profile(data, device_id=None):
         raise ValueError("Management IP is a per-device setting")
     if not isinstance(secrets, dict) or set(secrets) - SECRETS:
         raise ValueError("Invalid secret fields")
-    if device_id and set(options) & {
-        "notifications_enabled",
-        "alert_samples",
-        "alert_min_seconds",
-        "alert_unreachable_seconds",
-        "alert_hysteresis",
-        "allowed_networks",
-        "max_workers",
-        "retention_days",
-        "reconciliation_enabled",
-        "reconciliation_interval",
-        "reconciliation_map_ids",
-        "reconciliation_device_ids",
-        "interface_refresh_enabled",
-    }:
+    if device_id and set(options) & GLOBAL_POLICY_KEYS:
         raise ValueError("Global policy cannot be overridden by a device")
     previous_options = {**DEFAULTS, **(row.options if row else {})}
     updated = {**(row.options if row else {}), **options}
@@ -276,7 +278,13 @@ def resolve(device, *, global_row=_UNLOADED, individual_row=_UNLOADED):
     if row and row.mode == "disabled":
         config["enabled"] = False
     elif row and row.mode == "individual":
-        config.update(row.options)
+        config.update(
+            {
+                key: value
+                for key, value in row.options.items()
+                if key not in GLOBAL_POLICY_KEYS
+            }
+        )
         config.update(decrypt(row))
         config["source"] = "individual"
     if not config["enabled"]:
