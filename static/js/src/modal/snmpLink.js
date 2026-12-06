@@ -20,6 +20,8 @@ export function initLinkSnmp() {
     let timer = null;
     let historyRequest = 0;
     let liveRequest = 0;
+    let saving = false;
+    let savedEndpoints = {};
     const fetchJson = async (url,options={}) => {
         const response = await fetch(url,{...options,headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content || ''}});
         const body = await response.json();
@@ -118,6 +120,8 @@ export function initLinkSnmp() {
         save.disabled=true;
         try {
             const data=await fetchJson(`/api/links/${linkId}/snmp`);
+            if(token!==generation)return;
+            savedEndpoints=data.endpoints;
             const sides=[['source',document.getElementById('link_source').value],['target',document.getElementById('link_target').value]];
             for (const [side,deviceId] of sides) {
                 const inventory=await fetchJson(`/api/devices/${deviceId}/snmp/interfaces`);
@@ -127,13 +131,39 @@ export function initLinkSnmp() {
                 const select=document.createElement('select');select.disabled=readOnly;select.className='form-select form-select-sm';select.add(new Option(t('Выберите интерфейс','Choose interface'),''));
                 for (const row of inventory.interfaces.filter(row=>row.active || row.id===data.endpoints[side]?.interface_id)) select.add(new Option(`${row.name || row.description}${row.details.lag?.is_aggregate ? ' · LAG' : ''}`,String(row.id)));
                 select.value=String(data.endpoints[side]?.interface_id || '');
+                const hint=document.createElement('p');hint.className='small text-muted mt-1';
+                const refresh=document.createElement('button');refresh.type='button';refresh.className='btn btn-outline-secondary btn-sm mt-1';refresh.disabled=readOnly;
+                refresh.textContent=t('Обновить интерфейсы','Refresh interfaces');
+
                 const enabled=document.createElement('input');enabled.type='checkbox';enabled.className='form-check-input me-2';enabled.checked=!!data.endpoints[side]?.enabled;enabled.disabled=readOnly;
                 const toggle=document.createElement('label');toggle.className='form-check-label';toggle.append(enabled,document.createTextNode(t('Контролировать','Monitor')));
                 const output=document.createElement('dl');output.dataset.liveMetrics='';
                 const members=document.createElement('details'); members.hidden=true; members.className='mt-2'; members.dataset.lagMembers='';
                 members.innerHTML='<summary></summary><div></div>';
-                label.append(select);section.append(label,toggle,output,members);endpoints.append(section);
-                select.addEventListener('change',()=>{ clearTimeout(timer); updateLive(generation); renderHistory(generation); });
+                const guide=()=>{
+                    enabled.disabled=readOnly || !select.value;
+                    hint.textContent=select.value
+                        ? t('Изменения мониторинга сохраняются автоматически. Скорость появится после двух успешных опросов.','Monitoring changes save automatically. Traffic rates appear after two successful polls.')
+                        : t('Сначала получите список интерфейсов, выберите реальный порт и включите «Контролировать».','Refresh the interface list, select a real port, then enable Monitor.');
+                };
+                refresh.addEventListener('click',async()=>{
+                    const selected=select.value;
+                    refresh.disabled=true;refresh.textContent=t('Загрузка…','Loading…');
+                    try{
+                        const fresh=await fetchJson(`/api/devices/${deviceId}/snmp/interfaces`,{method:'POST'});
+                        if(token!==generation)return;
+                        select.replaceChildren(new Option(t('Выберите интерфейс','Choose interface'),''));
+                        for(const row of fresh.interfaces.filter(row=>row.active || String(row.id)===selected))select.add(new Option(row.name || row.description,String(row.id)));
+                        select.value=selected;
+                        guide();
+                        status.textContent=fresh.interfaces.length?t('Интерфейсы обновлены. Выберите порт.','Interfaces refreshed. Select a port.'):t('Устройство не вернуло интерфейсы. Проверьте SNMP-доступ.','No interfaces returned. Check SNMP access.');
+                    }catch(error){if(token===generation)status.textContent=error.message;}
+                    finally{if(token===generation){refresh.disabled=readOnly;refresh.textContent=t('Обновить интерфейсы','Refresh interfaces');}}
+                });
+                guide();
+                label.append(select);section.append(label,refresh,hint,toggle,output,members);endpoints.append(section);
+                enabled.addEventListener('change',()=>save.click());
+                select.addEventListener('change',()=>{ if(!select.value)enabled.checked=false; guide(); clearTimeout(timer); updateLive(generation); renderHistory(generation); save.click(); });
             }
             save.disabled=readOnly;
             updateLive(token);
@@ -149,6 +179,7 @@ export function initLinkSnmp() {
     root.querySelector('[data-snmp-apply-period]').addEventListener('click',()=>renderHistory(generation));
     type.addEventListener('change',()=>renderHistory(generation));
     save.addEventListener('click',async()=>{
+        if(saving)return;
         const token=generation;
         const data={};
         for(const section of endpoints.querySelectorAll('[data-side]')) {
@@ -157,11 +188,25 @@ export function initLinkSnmp() {
             if(!selected && enabled) {status.textContent=t('Выберите интерфейс','Choose interface');return;}
             data[section.dataset.side]={interface_id:selected?Number(selected):null,enabled};
         }
-        save.disabled=true;
+        saving=true;save.disabled=true;
+        const controls=[...endpoints.querySelectorAll('select,input,button')];
+        const disabled=controls.map(input=>input.disabled);
+        controls.forEach(input=>input.disabled=true);
+        status.textContent=t('Сохранение мониторинга…','Saving monitoring…');
         try {
-            await fetchJson(`/api/links/${linkId}/snmp`,{method:'PUT',body:JSON.stringify(data)});
-            if(token===generation) status.textContent=t('Сохранено','Saved');
-        } catch(error) {if(token===generation) status.textContent=error.message;}
-        finally {if(token===generation) save.disabled=false;}
+            const result=await fetchJson(`/api/links/${linkId}/snmp`,{method:'PUT',body:JSON.stringify(data)});
+            if(token===generation)savedEndpoints=result.endpoints;
+            if(token===generation) {status.textContent=t('Мониторинг сохранён','Monitoring saved');clearTimeout(timer);updateLive(token);}
+        } catch(error) {
+            if(token===generation){
+                status.textContent=error.message;
+                for(const section of endpoints.querySelectorAll('[data-side]')){
+                    const previous=savedEndpoints[section.dataset.side];
+                    section.querySelector('select').value=String(previous?.interface_id || '');
+                    section.querySelector('input').checked=!!previous?.enabled;
+                }
+            }
+        }
+        finally {saving=false;if(token===generation){save.disabled=false;controls.forEach((input,index)=>input.disabled=disabled[index]);}}
     });
 }

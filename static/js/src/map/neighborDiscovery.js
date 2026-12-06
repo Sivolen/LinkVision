@@ -66,6 +66,15 @@ export function initNeighborDiscovery(mapId) {
         }
         if (body.unavailable_protocols?.length) status.textContent += ` · ${body.unavailable_protocols.join(', ')} ${t('недоступен','unavailable')}`;
         results.replaceChildren();
+        if(body.status==='complete'){
+            const summary=document.createElement('p');summary.className='small text-muted';
+            const count=body.neighbors?.length || 0;
+            summary.textContent=count
+                ? t(`Найдено соседей: ${count}. Проверьте сопоставления ниже. Для статистики существующей связи нажмите SNMP, обновите интерфейсы и включите контроль нужного порта.`,`Neighbors found: ${count}. Review matches below. For an existing link, select SNMP, refresh interfaces and enable monitoring for the desired port.`)
+                : t('Соседей LLDP/CDP не найдено. Проверьте, включены ли протоколы на оборудовании и доступно ли чтение их MIB. Для мониторинга существующей связи нажмите SNMP, обновите интерфейсы и выберите порт.','No LLDP/CDP neighbors found. Check protocol configuration and MIB read permissions. To monitor an existing link, select SNMP, refresh interfaces and choose a port.');
+            results.append(summary);
+        }
+
         const labels = {confirmed:t('Соединение подтверждено','Connection confirmed'),new_link:t('Новое соединение','New connection'),
             needs_matching:t('Требуется сопоставление','Matching required'),new_device:t('Новое устройство','New device')};
         const nodes = getCy()?.nodes().filter(node => !node.data('isGroup') && !node.data('isShape') && node.id() !== String(deviceId));
