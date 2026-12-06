@@ -81,7 +81,7 @@ export function openLinkModalForEdit(edge, viewOnly = false) {
     if (!srcIface || !tgtIface) {
         const parts = (data.label || 'eth0↔eth0').split('↔');
         srcIface = parts[0].trim();
-        tgtIface = parts[1].trim();
+        tgtIface = parts[1]?.trim() || '';
     }
     
     document.getElementById('link_src_iface').value = srcIface;
@@ -91,8 +91,11 @@ export function openLinkModalForEdit(edge, viewOnly = false) {
     document.getElementById('link_line_width').value = data.width || 2;
     document.getElementById('link_line_style').value = data.style || 'solid';
     document.getElementById('linkModalTitle').textContent = viewOnly ? (document.documentElement.lang.startsWith('en') ? 'Link statistics' : 'Статистика связи') : t('modal.link.editTitle');
-    document.getElementById('linkDeleteBtn').style.display = 'inline-block';
-    document.getElementById('linkDeleteBtn').onclick = () => deleteLink(data.id);
+    const deleteButton = document.getElementById('linkDeleteBtn');
+    if (deleteButton) {
+        deleteButton.style.display = 'inline-block';
+        deleteButton.onclick = () => deleteLink(data.id);
+    }
     document.getElementById('link_font_size').value = data.font_size || 8;
     document.getElementById('link_enabled').checked = data.enabled !== false;
     document.getElementById('linkEnabledLabel').textContent = t('linkEditing.enabled');

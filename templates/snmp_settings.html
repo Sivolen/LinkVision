@@ -1,13 +1,23 @@
-<details class="settings-section snmp-settings" data-snmp-scope="{{ snmp_scope }}">
-<summary class="settings-section-header">SNMP</summary>
-<div class="settings-section-body">
+{% set snmp_global = snmp_scope == 'global' %}
+{% set snmp_en = current_locale == 'en' %}
+<section class="snmp-settings {{ 'snmp-global-settings' if snmp_global else 'snmp-device-settings' }}" data-snmp-scope="{{ snmp_scope }}">
+{% if not snmp_global %}<header class="snmp-device-heading"><span><i class="fas fa-network-wired" aria-hidden="true"></i> SNMP</span><span class="snmp-profile-state" data-snmp-profile-state></span></header>{% endif %}
 <form class="snmp-form" autocomplete="off">
-{% if snmp_scope != 'global' %}<label class="form-label">{{ _('Режим') }}</label><select name="mode" class="form-select"><option value="inherit">{{ _('Наследовать') }}</option><option value="individual">{{ _('Индивидуальные настройки') }}</option><option value="disabled">{{ _('Отключено') }}</option></select>{% endif %}
+{% if not snmp_global %}<label class="snmp-mode-field"><span>{{ 'Access mode' if snmp_en else 'Режим доступа' }}</span><select name="mode" class="form-select form-select-sm"><option value="inherit">{{ _('Наследовать') }}</option><option value="individual">{{ _('Индивидуальные настройки') }}</option><option value="disabled">{{ 'Disabled' if snmp_en else 'Отключено' }}</option></select></label>{% endif %}
 <div class="snmp-fields"></div>
-<button type="submit" class="btn btn-primary mt-2">{{ _('Сохранить') }}</button>
-{% if snmp_scope != 'global' %}<button type="button" class="btn btn-outline-secondary mt-2 snmp-test">{{ _('Проверить SNMP') }}</button><button type="button" class="btn btn-outline-secondary mt-2 snmp-interfaces">{{ _('Обновить интерфейсы') }}</button>{% endif %}
-<div class="snmp-interface-list small"></div>
-<output class="d-block mt-2 snmp-result" aria-live="polite"></output>
-</form>
+<div class="snmp-actions"><button type="submit" class="btn btn-primary"><i class="fas fa-check" aria-hidden="true"></i> {{ _('Сохранить') if snmp_global else ('Save SNMP' if snmp_en else 'Сохранить SNMP') }}</button>
+{% if not snmp_global %}<button type="button" class="btn btn-outline-secondary snmp-test"><i class="fas fa-plug" aria-hidden="true"></i> {{ _('Проверить SNMP') }}</button>{% else %}<span class="snmp-save-state" data-snmp-save-state aria-live="polite"></span>{% endif %}
 </div>
+<output class="snmp-result" aria-live="polite"></output>
+{% if not snmp_global %}
+<details class="snmp-inventory">
+<summary>{{ 'Interfaces' if snmp_en else 'Интерфейсы' }} <span data-snmp-interface-count>0</span></summary>
+<div class="snmp-inventory-toolbar"><input type="search" class="form-control form-control-sm" data-snmp-interface-search aria-label="{{ 'Search interfaces' if snmp_en else 'Поиск интерфейсов' }}" placeholder="{{ 'Name or description' if snmp_en else 'Имя или описание' }}"><button type="button" class="btn btn-outline-secondary btn-sm snmp-interfaces" title="{{ _('Обновить интерфейсы') }}" aria-label="{{ _('Обновить интерфейсы') }}"><i class="fas fa-sync-alt" aria-hidden="true"></i> {{ 'Refresh' if snmp_en else 'Обновить' }}</button></div>
+<div class="small snmp-inventory-state" aria-live="polite"></div>
+<div data-snmp-lag-panel></div>
+<div class="snmp-interface-list small"></div>
+<button type="button" class="btn btn-outline-secondary btn-sm snmp-interface-more" hidden>{{ 'Show more' if snmp_en else 'Показать ещё' }}</button>
 </details>
+{% endif %}
+</form>
+</section>

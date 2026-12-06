@@ -1,6 +1,7 @@
 import { initLinkUtilization } from './linkUtilization.js';
 import { initNeighborDiscovery } from './neighborDiscovery.js';
 import { initSnmpBatch } from './snmpBatch.js';
+import { initSnmpEvents } from './snmpEvents.js';
 import { initSnmpSettings } from '../snmpSettings.js';
 import { initCy } from './core.js';
 import { loadBackground, setElementsLoaded, setBackgroundLoaded, markUserInteracted, resetUserInteracted, fitImageToView, updateMapBackground } from './background.js';
@@ -213,6 +214,7 @@ export function initMap(id) {
     registerMapCleanup(initLinkUtilization(cy, mapId));
     registerMapCleanup(initNeighborDiscovery(mapId));
     registerMapCleanup(initSnmpBatch(cy,mapId));
+    registerMapCleanup(initSnmpEvents(cy,mapId));
 
     const bgEl = document.getElementById('cy-background');
     if (bgEl && bgEl.dataset.background) loadBackground(bgEl.dataset.background);

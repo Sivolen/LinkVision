@@ -1,4 +1,4 @@
-"""Bounded manual discovery jobs. DB compare-and-swap prevents duplicate runs."""
+"""Bounded discovery and inventory jobs, dispatched by the existing host leader."""
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -13,7 +13,7 @@ _slots = BoundedSemaphore(4)
 _UNLOADED = object()
 
 
-def reserve(device_id, priority=1, map_id=None, existing_row=_UNLOADED):
+def reserve(device_id, priority=1, map_id=None, existing_row=_UNLOADED, periodic=False):
     """Reserve one durable job. Caller serializes map changes and commits."""
     row = (
         db.session.get(SnmpDiscovery, device_id)
@@ -36,6 +36,7 @@ def reserve(device_id, priority=1, map_id=None, existing_row=_UNLOADED):
         datetime.now(),
     )
     row.priority = priority
+    row.results = {**(row.results or {}), "_periodic": periodic}
     if map_id is not None:
         row.results = {**(row.results or {}), "_requested_map_id": map_id}
     return token
@@ -131,54 +132,150 @@ def dispatch(app):
                     SnmpDiscoveryBatch.status.in_(["queued", "running"]),
                 ).all():
                     snmp_batches.cancel(batch)
-        running = SnmpDiscovery.query.filter_by(status="running").count()
-        candidates = (
+        from models import SnmpDeviceSchedule
+        from services import snmp_inventory
+
+        now = time.time()
+        SnmpDeviceSchedule.query.filter(
+            SnmpDeviceSchedule.inventory_status == "running",
+            SnmpDeviceSchedule.inventory_updated < now - snmp_inventory.LEASE_SECONDS,
+        ).update(
+            dict(
+                inventory_status="failed",
+                inventory_error="Inventory worker stopped; retry the operation",
+                inventory_updated=now,
+                inventory_failures=SnmpDeviceSchedule.inventory_failures + 1,
+                next_inventory=now + 120,
+            ),
+            synchronize_session=False,
+        )
+        if locked_ids:
+            SnmpDeviceSchedule.query.filter(
+                SnmpDeviceSchedule.device_id.in_(locked_devices),
+                SnmpDeviceSchedule.inventory_status.in_(["queued", "running"]),
+            ).update(
+                dict(
+                    inventory_status="cancelled",
+                    inventory_updated=now,
+                    inventory_failures=SnmpDeviceSchedule.inventory_failures + 1,
+                    next_inventory=now + 120,
+                ),
+                synchronize_session=False,
+            )
+        db.session.commit()
+        running = (
+            SnmpDiscovery.query.filter_by(status="running").count()
+            + SnmpDeviceSchedule.query.filter_by(inventory_status="running").count()
+        )
+        capacity = max(0, limit - running)
+        neighbors = (
             SnmpDiscovery.query.filter_by(status="queued")
             .order_by(
                 SnmpDiscovery.priority.desc(),
                 SnmpDiscovery.updated_at,
                 SnmpDiscovery.device_id,
             )
-            .limit(max(0, limit - running))
+            .limit(capacity)
             .all()
         )
-        for row in candidates:
+        inventory = (
+            SnmpDeviceSchedule.query.filter_by(inventory_status="queued")
+            .order_by(
+                SnmpDeviceSchedule.inventory_updated, SnmpDeviceSchedule.device_id
+            )
+            .limit(capacity)
+            .all()
+        )
+        candidates = [
+            (
+                row.priority,
+                row.updated_at.timestamp(),
+                "discovery",
+                row.device_id,
+                row.token,
+                (row.results or {}).get("_requested_map_id"),
+            )
+            for row in neighbors
+        ]
+        candidates.extend(
+            (
+                -1,
+                row.inventory_updated,
+                "inventory",
+                row.device_id,
+                row.inventory_token,
+                row.inventory_map_id,
+            )
+            for row in inventory
+        )
+        candidates.sort(key=lambda item: (-item[0], item[1], item[3], item[2]))
+        for _, _, kind, device_id, token, expected_map in candidates[:capacity]:
             if not _slots.acquire(blocking=False):
                 break
-            device_id, token = row.device_id, row.token
             device = db.session.get(Device, device_id)
             if not device:
                 _slots.release()
                 continue
-            map_id = (row.results or {}).get("_requested_map_id", device.map_id)
-            if device.map_id != map_id:
-                row.status = "cancelled"
-                db.session.commit()
-                _slots.release()
-                from services.snmp_batches import record_outcome
-
-                record_outcome(device_id, token, map_id)
-                continue
-            try:
-                changed = SnmpDiscovery.query.filter_by(
+            map_id = expected_map if expected_map is not None else device.map_id
+            if kind == "inventory":
+                query = SnmpDeviceSchedule.query.filter_by(
+                    device_id=device_id,
+                    inventory_token=token,
+                    inventory_status="queued",
+                )
+                values = dict(inventory_status="running", inventory_updated=time.time())
+                worker = run_inventory
+            else:
+                query = SnmpDiscovery.query.filter_by(
                     device_id=device_id, token=token, status="queued"
-                ).update(
-                    dict(status="running", updated_at=datetime.now()),
+                )
+                values = dict(status="running", updated_at=datetime.now())
+                worker = run
+            if device.map_id != map_id:
+                query.update(
+                    (
+                        dict(inventory_status="cancelled")
+                        if kind == "inventory"
+                        else dict(status="cancelled")
+                    ),
                     synchronize_session=False,
                 )
+                db.session.commit()
+                _slots.release()
+                if kind == "discovery":
+                    snmp_batches.record_outcome(device_id, token, map_id)
+                continue
+            try:
+                changed = query.update(values, synchronize_session=False)
                 db.session.commit()
                 if not changed:
                     _slots.release()
                     continue
-                _executor.submit(run, app, device_id, token, map_id)
+                _executor.submit(worker, app, device_id, token, map_id)
             except Exception:
                 db.session.rollback()
                 _slots.release()
-                SnmpDiscovery.query.filter_by(
-                    device_id=device_id, token=token, status="running"
-                ).update(dict(status="queued"), synchronize_session=False)
+                if kind == "inventory":
+                    SnmpDeviceSchedule.query.filter_by(
+                        device_id=device_id,
+                        inventory_token=token,
+                        inventory_status="running",
+                    ).update(dict(inventory_status="queued"), synchronize_session=False)
+                else:
+                    SnmpDiscovery.query.filter_by(
+                        device_id=device_id, token=token, status="running"
+                    ).update(dict(status="queued"), synchronize_session=False)
                 db.session.commit()
         db.session.commit()
+
+
+def run_inventory(app, device_id, token, map_id):
+    try:
+        from services.snmp_inventory import execute
+
+        execute(app, device_id, token, map_id)
+    finally:
+        _slots.release()
 
 
 def run(app, device_id, token, map_id=None):
@@ -188,6 +285,9 @@ def run(app, device_id, token, map_id=None):
             if not row or row.token != token or row.status != "running":
                 return
 
+            periodic = bool((row.results or {}).get("_periodic"))
+            previous = dict(row.results or {})
+
             def cancelled():
                 db.session.expire_all()
                 current = db.session.get(SnmpDiscovery, device_id)
@@ -196,8 +296,11 @@ def run(app, device_id, token, map_id=None):
 
                 source = db.session.get(Device, device_id)
                 map_obj = db.session.get(Map, source.map_id) if source else None
+                from services.snmp_periodic import discovery_allowed
+
                 return (
-                    (scheduler and scheduler.stop_event.is_set())
+                    (periodic and (not source or not discovery_allowed(source)))
+                    or (scheduler and scheduler.stop_event.is_set())
                     or not map_obj
                     or map_obj.is_locked
                     or (source and map_id is not None and source.map_id != map_id)
@@ -207,6 +310,8 @@ def run(app, device_id, token, map_id=None):
                 )
 
             try:
+                if cancelled():
+                    raise asyncio.CancelledError()
                 device = db.session.get(Device, device_id)
                 config = snmp_configuration.resolve(device)
                 interfaces = SnmpInterface.query.filter_by(
@@ -220,6 +325,24 @@ def run(app, device_id, token, map_id=None):
                 results["neighbors"] = snmp_discovery.match_topology(
                     device, results["neighbors"]
                 )
+                ignored = set(previous.get("ignored_keys", []))
+                before = {
+                    snmp_discovery.result_key(row)
+                    for row in previous.get("neighbors", [])
+                    if snmp_discovery.result_key(row) not in ignored
+                }
+                after = {
+                    snmp_discovery.result_key(row)
+                    for row in results["neighbors"]
+                    if snmp_discovery.result_key(row) not in ignored
+                }
+                baseline = "protocols" in previous
+                results["scheduled"] = periodic
+                results["changes"] = {
+                    "baseline": baseline,
+                    "added": len(after - before) if baseline else 0,
+                    "missing": len(before - after) if baseline else 0,
+                }
                 row = db.session.get(SnmpDiscovery, device_id)
                 results["ignored_keys"] = (row.results or {}).get("ignored_keys", [])
                 results["created_devices"] = (row.results or {}).get(
@@ -228,7 +351,7 @@ def run(app, device_id, token, map_id=None):
                 results["created_identities"] = (row.results or {}).get(
                     "created_identities", {}
                 )
-                SnmpDiscovery.query.filter_by(
+                changed = SnmpDiscovery.query.filter_by(
                     device_id=device_id, token=token, status="running"
                 ).update(
                     dict(
@@ -239,7 +362,10 @@ def run(app, device_id, token, map_id=None):
                     ),
                     synchronize_session=False,
                 )
+                from services import snmp_alerts
+                events = snmp_alerts.discovery(device_id, results) if changed and periodic else []
                 db.session.commit()
+                snmp_alerts.publish(events)
                 try:
                     from services.notifications import notify_snmp_discovery_updated
 

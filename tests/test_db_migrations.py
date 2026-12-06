@@ -40,6 +40,32 @@ def test_existing_snmp_queue_gets_priority_without_losing_results(
     assert result.valid, result.message
 
 
+def test_existing_snmp_metrics_upgrade_adds_notification_state(tmp_path, monkeypatch):
+    path = tmp_path / "snmp-notifications.db"
+    _create_legacy_database(path)
+    monkeypatch.setattr(
+        migrate_db.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{path}"
+    )
+    migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE snmp_interface_monitor DROP COLUMN alert_state")
+        conn.execute("ALTER TABLE snmp_device_schedule DROP COLUMN alert_state")
+        conn.execute("DROP TABLE snmp_event")
+    migrate_db.run_full_migration()
+    migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        for table in ("snmp_device_schedule", "snmp_interface_monitor"):
+            assert "alert_state" in {
+                row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+            }
+        assert conn.execute("SELECT COUNT(*) FROM device").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM snmp_event").fetchone()[0] == 0
+    result = validate_sqlite_database(
+        str(path), db.metadata, expected_version=migrate_db.Config.DB_SCHEMA_VERSION
+    )
+    assert result.valid, result.message
+
+
 def test_failed_final_validation_does_not_update_schema_marker(tmp_path, monkeypatch):
     from services.db import schema_service
 

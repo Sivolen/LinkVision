@@ -5,6 +5,7 @@ No network requests are made. All data lives in a temporary SQLite database.
 """
 
 import asyncio
+import os
 import ipaddress
 import json
 from pathlib import Path
@@ -167,7 +168,9 @@ def main():
 
             original = snmp_monitoring.request
             snmp_monitoring.request = simulated_request
-            tracemalloc.start()
+            trace_enabled = os.environ.get("LINKVISION_BENCH_TRACE", "1") != "0"
+            if trace_enabled:
+                tracemalloc.start()
             wall = time.perf_counter()
             cpu = time.process_time()
             try:
@@ -179,7 +182,7 @@ def main():
                 asyncio.run(scheduler.cycle())
                 elapsed = time.perf_counter() - wall
                 cpu_seconds = time.process_time() - cpu
-                _, peak = tracemalloc.get_traced_memory()
+                _, peak = tracemalloc.get_traced_memory() if trace_enabled else (0, 0)
                 total = SnmpInterfaceHistory.query.count()
                 report = dict(
                     devices=1000,
@@ -188,7 +191,10 @@ def main():
                     first_cycle_seconds=round(first_cycle, 3),
                     total_seconds=round(elapsed, 3),
                     cpu_seconds=round(cpu_seconds, 3),
-                    python_peak_mib=round(peak / 1024 / 1024, 2),
+                    python_peak_mib=(
+                        round(peak / 1024 / 1024, 2) if trace_enabled else None
+                    ),
+                    tracemalloc_enabled=trace_enabled,
                     process_peak_rss_mib=peak_process_memory_mib(),
                     sqlite_bytes=(Path(folder) / "bench.db").stat().st_size,
                     sql_statements=query_count[0],

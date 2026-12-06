@@ -546,8 +546,12 @@ export function updateLinkInGraph(linkData) {
     const edge = cy.getElementById(linkId);
     if (!edge.length) return;
 
+    const srcIface=Object.hasOwn(linkData,'source_interface')?linkData.source_interface:edge.data('srcIface');
+    const tgtIface=Object.hasOwn(linkData,'target_interface')?linkData.target_interface:edge.data('tgtIface');
+    const portsChanged=Object.hasOwn(linkData,'source_interface') || Object.hasOwn(linkData,'target_interface');
     edge.data({
-        label: linkData.label || edge.data('label'),
+        label: linkData.label ?? (portsChanged?`${srcIface || ''} ↔ ${tgtIface || ''}`:edge.data('label')),
+        ...(portsChanged?{srcIface,tgtIface}:{}),
         ...(Object.hasOwn(linkData, 'link_type') ? { link_type: linkData.link_type } : {}),
         color: linkData.line_color || edge.data('color'),
         width: linkData.line_width || edge.data('width'),

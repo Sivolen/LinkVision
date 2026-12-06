@@ -1,3 +1,4 @@
+import { createTopologyFlow } from './discoveryTopology.js';
 import { getCy } from './core.js';
 import { addLinkToGraph } from './elements.js';
 import { refreshLayers } from './layers.js';
@@ -13,11 +14,17 @@ export function initNeighborDiscovery(mapId) {
     const cancel = root.querySelector('[data-discovery-cancel]');
     const create = root.querySelector('[data-discovery-create]');
     const modal = document.getElementById('discoveryConfirmModal');
+    const topology=createTopologyFlow(mapId,modal,status,source=>{
+        if(source!=null && Number(source)!==Number(deviceId))return;
+        const node=getCy()?.getElementById(String(deviceId));
+        if(node?.length)window.dispatchEvent(new CustomEvent('linkvision:inspect-device',{detail:{node,tab:'links'}}));
+        else refresh(generation);
+    });
+    if(create)create.textContent=document.documentElement.lang.startsWith('en')?'Apply selected…':'Применить выбранное…';
     let deviceId = null;
     let generation = 0;
     let timer = null;
     let job = null;
-    let pending = null;
     let fetchGeneration = 0;
     const en = document.documentElement.lang.startsWith('en');
     const t = (ru, english) => en ? english : ru;
@@ -30,9 +37,13 @@ export function initNeighborDiscovery(mapId) {
         if (!response.ok) throw new Error(body.error || t('Ошибка запроса','Request failed'));
         return body;
     };
-    const selections = () => [...results.querySelectorAll('input:checked')].map(input => {
+    const selections = () => [...results.querySelectorAll('input[data-discovery-result-choice]:checked')].map(input => {
         const select = input.closest('[data-result]').querySelector('[data-target-device]');
-        return {index:Number(input.value), target_device_id:Number(select.value)};
+        const item=input.closest('[data-result]');
+        const update=item.querySelector('[data-discovery-update]');
+        const rebind=item.querySelector('[data-discovery-rebind]');
+        return {index:Number(input.value), target_device_id:Number(select.value) || null,
+            ...(update?.value?{update_link_id:Number(update.value),rebind_snmp:rebind?.checked===true}:{})};
     });
     const render = body => {
         job = body;
@@ -44,6 +55,11 @@ export function initNeighborDiscovery(mapId) {
             complete:t('Поиск завершён','Discovery complete'),cancelled:t('Поиск отменён','Discovery cancelled'),
             failed:t('Ошибка обнаружения','Discovery failed'),idle:''};
         status.textContent = body.error || states[body.status] || '';
+        if(body.status==='complete' && body.scheduled){
+            status.textContent+=t(' · по расписанию',' · scheduled');
+            if(body.updated_at)status.textContent+=` · ${new Date(body.updated_at).toLocaleString()}`;
+            if(body.changes?.baseline)status.textContent+=t(` · новых наблюдений: ${body.changes.added}, не обнаружено: ${body.changes.missing}`,` · new observations: ${body.changes.added}, not observed: ${body.changes.missing}`);
+        }
         if (body.unavailable_protocols?.length) status.textContent += ` · ${body.unavailable_protocols.join(', ')} ${t('недоступен','unavailable')}`;
         results.replaceChildren();
         const labels = {confirmed:t('Соединение подтверждено','Connection confirmed'),new_link:t('Новое соединение','New connection'),
@@ -85,15 +101,40 @@ export function initNeighborDiscovery(mapId) {
                 select.setAttribute('aria-label',t('Существующее устройство','Existing device'));
                 select.value = String(row.target_device_id || '');
                 const checkbox = document.createElement('input');
-                checkbox.type = 'checkbox'; checkbox.value = String(index);
+                checkbox.type = 'checkbox'; checkbox.value = String(index); checkbox.dataset.discoveryResultChoice='';
                 checkbox.className = 'form-check-input';
-                checkbox.setAttribute('aria-label',t('Создать эту связь','Create this link'));
-                checkbox.disabled = !nodeIds.has(select.value) || !row.local_port || !row.remote_port;
+                checkbox.setAttribute('aria-label',t('Выбрать результат','Select discovery result'));
+                const selectable=()=>nodeIds.has(select.value)?Boolean(row.local_port && row.remote_port):!select.value && !row.target_device_id && (row.candidates || []).length<2;
+                checkbox.disabled=!selectable();
                 select.addEventListener('input', () => {
                     checkbox.checked = false;
-                    checkbox.disabled = !nodeIds.has(select.value) || !row.local_port || !row.remote_port;
+                    checkbox.disabled=!selectable();
                 });
                 item.append(select,checkbox);
+                const updateLabel=document.createElement('label');updateLabel.className='form-label small mt-1';
+                updateLabel.textContent=t('Действие со связью','Connection action');
+                const update=document.createElement('select');update.dataset.discoveryUpdate='';update.className='form-select form-select-sm';
+                update.setAttribute('aria-label',t('Действие со связью','Connection action'));
+                const rebindLabel=document.createElement('label');rebindLabel.className='form-check-label small';rebindLabel.hidden=true;
+                const rebind=document.createElement('input');rebind.type='checkbox';rebind.className='form-check-input me-2';rebind.dataset.discoveryRebind='';
+                const caption=document.createElement('span');caption.textContent=t('Перенести существующие SNMP-привязки на новые порты','Transfer existing SNMP bindings to detected ports');rebindLabel.append(rebind,caption);
+                const updateChoices=()=>{
+                    update.replaceChildren();update.add(new Option(t('Создать дополнительную связь','Create an additional connection'),''));
+                    let links=String(row.target_device_id)===select.value?(row.related_links || []).slice():[];
+                    if(!links.length && nodeIds.has(select.value)){
+                        const connected=getCy()?.getElementById(String(deviceId))?.connectedEdges?.();
+                        connected?.forEach(edge=>{
+                            const src=String(edge.data('source')),tgt=String(edge.data('target'));
+                            if(!((src===String(deviceId)&&tgt===select.value)||(tgt===String(deviceId)&&src===select.value)))return;
+                            const forward=src===String(deviceId);
+                            links.push({id:Number(edge.id().replace(/^link_/,'')),local_port:edge.data(forward?'srcIface':'tgtIface'),remote_port:edge.data(forward?'tgtIface':'srcIface')});
+                        });
+                    }
+                    for(const link of links)update.add(new Option(t(`Обновить #${link.id}: ${link.local_port || '?'} ↔ ${link.remote_port || '?'}`,`Update #${link.id}: ${link.local_port || '?'} ↔ ${link.remote_port || '?'}`),String(link.id)));
+                    updateLabel.hidden=!links.length;rebind.checked=false;rebindLabel.hidden=true;
+                };
+                updateLabel.append(update);item.append(updateLabel,rebindLabel);
+                select.addEventListener('input',updateChoices);update.addEventListener('change',()=>{checkbox.checked=false;rebind.checked=false;rebindLabel.hidden=!update.value;});updateChoices();
             }
             if (window.canEditMap === true && body.status === 'complete') {
                 if (!row.ignored && !row.target_device_id && (row.candidates || []).length < 2) {
@@ -159,9 +200,9 @@ export function initNeighborDiscovery(mapId) {
     };
     document.addEventListener('linkvision:inspector-device', event => {
         clearTimeout(timer);
+        topology.cancel();
         generation++;
         deviceId = event.detail.id;
-        pending = null;
         job = null;
         results.replaceChildren();
         status.textContent = '';
@@ -184,31 +225,11 @@ export function initNeighborDiscovery(mapId) {
             if (token === generation) refresh(token);
         } catch(error) {if (token === generation) status.textContent = error.message;}
     },listenerOptions);
-    create?.addEventListener('click', () => {
-        const selected = selections();
-        if (!selected.length) {status.textContent=t('Выберите соединения','Select connections'); return;}
-        pending = {generation, deviceId, token:job.token, selections:selected};
-        modal.querySelector('[data-discovery-summary]').textContent = t(`Будет создано связей: ${selected.length}`,`Links to create: ${selected.length}`);
-        window.bootstrap.Modal.getOrCreateInstance(modal).show();
-    },listenerOptions);
-    modal.querySelector('[data-discovery-confirm]').addEventListener('click', async event => {
-        if (!pending || pending.generation !== generation || pending.deviceId !== deviceId) return;
-        const button = event.currentTarget;
-        button.disabled = true;
-        try {
-            const submitted = pending;
-            const response = await api('/links',{method:'POST',body:JSON.stringify({token:submitted.token,selections:submitted.selections})});
-            const cy = getCy();
-            cy?.batch(() => response.links.forEach(addLinkToGraph));
-            window.updateEdgeCurves?.();
-            window.bootstrap.Modal.getOrCreateInstance(modal).hide();
-            pending=null;
-            if (submitted.generation === generation) {
-                const node = cy?.getElementById(String(deviceId));
-                window.dispatchEvent(new CustomEvent('linkvision:inspect-device',{detail:{node,tab:'links'}}));
-            }
-        } catch(error) {status.textContent=error.message;}
-        finally {button.disabled=false;}
+    create?.addEventListener('click', async () => {
+        const selected=selections();
+        if(!selected.length){status.textContent=t('Выберите результаты','Select discovery results');return;}
+        try{await topology.start(Number(deviceId),job,selected);}
+        catch(error){status.textContent=error.message;}
     },listenerOptions);
     const socket=window.socket;
     const onChanged=data=>{
@@ -232,6 +253,7 @@ export function initNeighborDiscovery(mapId) {
         generation++;
         clearTimeout(timer);
         controller.abort();
+        topology.cleanup();
         socket?.off('snmp_discovery_updated',onChanged);
         socket?.off('connect',onConnected);
     };

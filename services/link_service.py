@@ -66,7 +66,7 @@ def create_link(
     return link
 
 
-def update_link(link_id: int, **kwargs) -> Link:
+def update_link(link_id: int, *, commit: bool = True, **kwargs) -> Link:
     """Обновить поля связи."""
     validate_link_routing(kwargs)
     link = Link.query.get_or_404(link_id)
@@ -87,6 +87,9 @@ def update_link(link_id: int, **kwargs) -> Link:
         if field in kwargs:
             setattr(link, field, kwargs[field])
 
+    if not commit:
+        db.session.flush()
+        return link
     db.session.commit()
     api_logger.info(f"Link updated: ID={link_id}")
 

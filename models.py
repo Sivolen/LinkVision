@@ -565,11 +565,29 @@ class SnmpDiscovery(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     device = db.relationship('Device', backref=db.backref('snmp_discovery', uselist=False, cascade='all, delete-orphan'))
 
+class SnmpDeviceSchedule(db.Model):
+    device_id = db.Column(db.Integer, db.ForeignKey('device.id', ondelete='CASCADE'), primary_key=True)
+    next_discovery = db.Column(db.Float, nullable=False, default=0, index=True)
+    next_inventory = db.Column(db.Float, nullable=False, default=0, index=True)
+    inventory_status = db.Column(db.String(20), nullable=False, default='idle', index=True)
+    inventory_token = db.Column(db.String(36), nullable=True)
+    inventory_map_id = db.Column(db.Integer, nullable=True)
+    inventory_updated = db.Column(db.Float, nullable=False, default=0)
+    inventory_attempt = db.Column(db.Float, nullable=False, default=0)
+    inventory_success = db.Column(db.Float, nullable=True)
+    inventory_failures = db.Column(db.Integer, nullable=False, default=0)
+    inventory_error = db.Column(db.String(255), nullable=True)
+    inventory_automatic = db.Column(db.Boolean, nullable=False, default=False)
+    alert_state = db.Column(db.JSON, nullable=True)
+    device = db.relationship('Device', backref=db.backref('snmp_schedule', uselist=False, cascade='all, delete-orphan'))
+
+
 class SnmpInterfaceMonitor(db.Model):
     interface_id = db.Column(db.Integer, db.ForeignKey('snmp_interface.id', ondelete='CASCADE'), primary_key=True)
     standalone = db.Column(db.Boolean, nullable=False, default=False)
     speed_override = db.Column(db.BigInteger, nullable=True)
     baseline = db.Column(db.JSON, nullable=True)
+    alert_state = db.Column(db.JSON, nullable=True)
     latest = db.Column(db.JSON, nullable=False, default=dict)
     failures = db.Column(db.Integer, nullable=False, default=0)
     next_poll = db.Column(db.Float, nullable=False, default=0, index=True)
@@ -592,3 +610,23 @@ class SnmpInterfaceHistory(db.Model):
     timestamp = db.Column(db.DateTime, nullable=False)
     metrics = db.Column(db.JSON, nullable=False)
     interface = db.relationship('SnmpInterface', backref=db.backref('metric_history', cascade='all, delete-orphan', lazy='dynamic'))
+
+
+class SnmpEvent(db.Model):
+    """Confirmed infrastructure transitions; credentials and topology are excluded."""
+    __table_args__ = (
+        db.Index('ix_snmp_event_device_id', 'device_id', 'id'),
+        db.Index('ix_snmp_event_interface_id', 'interface_id', 'id'),
+        {'sqlite_autoincrement': True},
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    device_id = db.Column(db.Integer, db.ForeignKey('device.id', ondelete='CASCADE'), nullable=False)
+    interface_id = db.Column(db.Integer, db.ForeignKey('snmp_interface.id', ondelete='CASCADE'), nullable=True)
+    kind = db.Column(db.String(24), nullable=False)
+    previous = db.Column(db.String(32), nullable=False)
+    state = db.Column(db.String(32), nullable=False)
+    severity = db.Column(db.String(12), nullable=False)
+    details = db.Column(db.JSON, nullable=False, default=dict)
+    created_at = db.Column(db.Float, nullable=False, default=lambda: datetime.now().timestamp(), index=True)
+    device = db.relationship('Device', backref=db.backref('snmp_events', cascade='all, delete-orphan'))
+    interface = db.relationship('SnmpInterface', backref=db.backref('events', cascade='all, delete-orphan'))

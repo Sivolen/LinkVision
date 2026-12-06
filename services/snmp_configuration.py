@@ -12,6 +12,14 @@ class SnmpDisabled(ValueError):
     """The effective profile explicitly disables polling."""
 
 
+class SnmpKeyError(ValueError):
+    """Safe, distinguishable configuration errors; never include secret values."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
 SECRETS = {"community", "auth_password", "priv_password"}
 DEFAULTS = dict(
     enabled=False,
@@ -27,8 +35,16 @@ DEFAULTS = dict(
     poll_interval=60,
     max_workers=20,
     interface_refresh=86400,
+    interface_refresh_enabled=False,
     reconciliation_enabled=False,
     reconciliation_interval=86400,
+    reconciliation_map_ids=[],
+    reconciliation_device_ids=[],
+    notifications_enabled=True,
+    alert_samples=2,
+    alert_min_seconds=60,
+    alert_unreachable_seconds=180,
+    alert_hysteresis=5,
     retention_days=30,
     warning_percent=60,
     critical_percent=85,
@@ -44,6 +60,10 @@ RANGES = dict(
     max_workers=(1, 100),
     interface_refresh=(300, 604800),
     reconciliation_interval=(300, 604800),
+    alert_samples=(1, 20),
+    alert_min_seconds=(0, 86400),
+    alert_unreachable_seconds=(0, 604800),
+    alert_hysteresis=(0, 30),
     retention_days=(1, 3650),
     warning_percent=(1, 99),
     critical_percent=(2, 100),
@@ -54,11 +74,14 @@ RANGES = dict(
 def cipher():
     key = current_app.config.get("SNMP_ENCRYPTION_KEY")
     if not key:
-        raise ValueError("SNMP_ENCRYPTION_KEY is required to store or use credentials")
+        raise SnmpKeyError(
+            "SNMP_ENCRYPTION_KEY is required to store or use credentials",
+            "snmp_key_missing",
+        )
     try:
         return Fernet(key.encode() if isinstance(key, str) else key)
     except (ValueError, TypeError):
-        raise ValueError("Invalid SNMP encryption key") from None
+        raise SnmpKeyError("Invalid SNMP encryption key", "snmp_key_invalid") from None
 
 
 def decrypt(row):
@@ -67,8 +90,9 @@ def decrypt(row):
     try:
         return json.loads(cipher().decrypt(row.encrypted_secrets.encode()))
     except InvalidToken:
-        raise ValueError(
-            "Cannot decrypt SNMP credentials with the configured key"
+        raise SnmpKeyError(
+            "Cannot decrypt SNMP credentials with the configured key",
+            "snmp_key_mismatch",
         ) from None
 
 
@@ -98,16 +122,27 @@ def save_profile(data, device_id=None):
     secrets = data.get("secrets", {})
     if not isinstance(options, dict) or set(options) - DEFAULTS.keys():
         raise ValueError("Invalid SNMP options")
+    if not device_id and options.get("management_ip"):
+        raise ValueError("Management IP is a per-device setting")
     if not isinstance(secrets, dict) or set(secrets) - SECRETS:
         raise ValueError("Invalid secret fields")
     if device_id and set(options) & {
+        "notifications_enabled",
+        "alert_samples",
+        "alert_min_seconds",
+        "alert_unreachable_seconds",
+        "alert_hysteresis",
         "allowed_networks",
         "max_workers",
         "retention_days",
         "reconciliation_enabled",
         "reconciliation_interval",
+        "reconciliation_map_ids",
+        "reconciliation_device_ids",
+        "interface_refresh_enabled",
     }:
         raise ValueError("Global policy cannot be overridden by a device")
+    previous_options = {**DEFAULTS, **(row.options if row else {})}
     updated = {**(row.options if row else {}), **options}
     for key, value in updated.items():
         if key in RANGES:
@@ -120,9 +155,29 @@ def save_profile(data, device_id=None):
                 raise ValueError(f"Invalid {key}")
             if key != "timeout" and type(value) is not int:
                 raise ValueError(f"{key} must be an integer")
-        elif key in ("enabled", "reconciliation_enabled"):
+        elif key in (
+            "enabled",
+            "reconciliation_enabled",
+            "interface_refresh_enabled",
+            "notifications_enabled",
+        ):
             if type(value) is not bool:
                 raise ValueError(f"Invalid {key}")
+        elif key in ("reconciliation_map_ids", "reconciliation_device_ids"):
+            if (
+                not isinstance(value, list)
+                or len(value) > 2000
+                or any(type(i) is not int or i < 1 for i in value)
+            ):
+                raise ValueError("Invalid discovery targets")
+            if key in options:
+                from models import Map, Device
+
+                model = Map if key == "reconciliation_map_ids" else Device
+                if {
+                    row.id for row in model.query.filter(model.id.in_(value)).all()
+                } != set(value):
+                    raise ValueError("A scheduled target does not exist")
         elif key == "allowed_networks":
             if not isinstance(value, list) or len(value) > 256:
                 raise ValueError("Invalid allowed networks")
@@ -142,6 +197,10 @@ def save_profile(data, device_id=None):
     if updated.get("management_ip"):
         ipaddress.ip_address(updated["management_ip"])
     merged = {**DEFAULTS, **updated}
+    if merged["reconciliation_enabled"] and not (
+        merged["reconciliation_map_ids"] or merged["reconciliation_device_ids"]
+    ):
+        raise ValueError("Choose maps or devices for periodic discovery")
     if merged["warning_percent"] >= merged["critical_percent"]:
         raise ValueError("Warning threshold must be below critical threshold")
     credentials = decrypt(row)
@@ -163,6 +222,42 @@ def save_profile(data, device_id=None):
         )
         db.session.add(row)
     row.mode, row.options, row.encrypted_secrets = mode, updated, encrypted
+    from models import SnmpDeviceSchedule
+    import time
+
+    changed_options = {key for key in options if merged[key] != previous_options[key]}
+    if not device_id and changed_options & {
+        "reconciliation_interval",
+        "reconciliation_enabled",
+        "reconciliation_map_ids",
+        "reconciliation_device_ids",
+    }:
+        SnmpDeviceSchedule.query.update(
+            {
+                SnmpDeviceSchedule.next_discovery: time.time()
+                + (
+                    SnmpDeviceSchedule.device_id
+                    * 97
+                    % min(merged["reconciliation_interval"], 300)
+                )
+            },
+            synchronize_session=False,
+        )
+    if changed_options & {"interface_refresh", "interface_refresh_enabled"}:
+        query = SnmpDeviceSchedule.query
+        if device_id:
+            query = query.filter_by(device_id=device_id)
+        query.update(
+            {
+                SnmpDeviceSchedule.next_inventory: time.time()
+                + (
+                    SnmpDeviceSchedule.device_id
+                    * 97
+                    % min(merged["interface_refresh"], 300)
+                )
+            },
+            synchronize_session=False,
+        )
     db.session.commit()
     return row
 
@@ -175,6 +270,7 @@ def resolve(device, *, global_row=_UNLOADED, individual_row=_UNLOADED):
         global_row = profile()
     row = profile(device.id) if individual_row is _UNLOADED else individual_row
     config = {**DEFAULTS, **(global_row.options if global_row else {})}
+    config["management_ip"] = ""
     config.update(decrypt(global_row))
     config["source"] = "global"
     if row and row.mode == "disabled":

@@ -238,6 +238,7 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
         target = next(iter(candidates)) if len(candidates) == 1 else None
         exact = []
         related = []
+        related_ports = []
         for link in links:
             endpoints = (link.source_device_id, link.target_device_id)
             if target is None or set(endpoints) != {source.id, target}:
@@ -248,6 +249,7 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
                 else (link.target_interface, link.source_interface)
             )
             related.append(link.id)
+            related_ports.append(dict(id=link.id, local_port=local, remote_port=remote))
             if (
                 row["local_port"]
                 and row["remote_port"]
@@ -273,6 +275,7 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
                 status=status,
                 link_ids=exact,
                 related_link_ids=related,
+                related_links=related_ports,
             )
         )
     return result

@@ -69,7 +69,19 @@ def current(monitor, stale_seconds=180):
         "snmp_unreachable",
         "unsupported",
     }:
-        for field in ("rx_bps", "tx_bps", "rx_percent", "tx_percent", "utilization"):
+        for field in (
+            "rx_bps",
+            "tx_bps",
+            "rx_percent",
+            "tx_percent",
+            "utilization",
+            "in_errors",
+            "out_errors",
+            "in_discards",
+            "out_discards",
+            "admin_status",
+            "oper_status",
+        ):
             latest[field] = None
         if latest.get("lag"):
             latest["lag"] = {
@@ -160,7 +172,7 @@ async def poll(config, interfaces):
     return samples
 
 
-def persist(monitors, samples, interval, error_state=None):
+def persist(monitors, samples, interval, error_state=None, *, notify=True):
     observed = time.time()
     for monitor in monitors:
         old = monitor.latest or {}
@@ -222,8 +234,14 @@ def persist(monitors, samples, interval, error_state=None):
                 metrics=metrics,
             )
         )
-    # One transaction for a device's selected interfaces.
+    from services import snmp_alerts
+
+    events = snmp_alerts.evaluate(monitors, samples, interval, error_state)
+    # One transaction for metrics and the notification state they confirm.
     db.session.commit()
+    if notify:
+        snmp_alerts.publish(events)
+    return events
 
 
 def history(interface_id, start, end, max_points=500):
@@ -314,7 +332,151 @@ def history(interface_id, start, end, max_points=500):
     return result
 
 
+def state_history(interface_id, start, end, max_points=500, stale_seconds=180):
+    """Compress consecutive observations in SQL; bound even a flapping port.
+
+    Missing intervals remain missing. If the run budget is exceeded, return
+    labelled observation buckets rather than silently dropping later transitions.
+    """
+    from sqlalchemy import func, cast, Integer
+
+    table = SnmpInterfaceHistory
+    state = func.coalesce(table.metrics["state"].as_string(), "unknown")
+    observations = (
+        db.session.query(
+            table.id.label("id"),
+            table.timestamp.label("ts"),
+            state.label("state"),
+            func.lag(table.timestamp)
+            .over(order_by=(table.timestamp, table.id))
+            .label("previous_ts"),
+            func.lag(state)
+            .over(order_by=(table.timestamp, table.id))
+            .label("previous_state"),
+        )
+        .filter(
+            table.interface_id == interface_id,
+            table.timestamp >= start - timedelta(seconds=stale_seconds),
+            table.timestamp < end,
+        )
+        .subquery()
+    )
+    dialect = db.session.get_bind().dialect.name
+
+    def epoch(value):
+        return (
+            cast(func.strftime("%s", value), db.Float)
+            if dialect == "sqlite"
+            else func.extract("epoch", value)
+        )
+
+    changed = db.case(
+        (observations.c.previous_state != observations.c.state, 1),
+        (observations.c.previous_ts.is_(None), 1),
+        (
+            epoch(observations.c.ts) - epoch(observations.c.previous_ts)
+            > stale_seconds,
+            1,
+        ),
+        else_=0,
+    )
+    grouped = db.session.query(
+        observations.c.ts,
+        observations.c.state,
+        func.sum(changed)
+        .over(order_by=(observations.c.ts, observations.c.id), rows=(None, 0))
+        .label("run"),
+    ).subquery()
+    runs = (
+        db.session.query(
+            grouped.c.run,
+            grouped.c.state,
+            func.min(grouped.c.ts).label("first"),
+            func.max(grouped.c.ts).label("last"),
+            func.count().label("samples"),
+        )
+        .group_by(grouped.c.run, grouped.c.state)
+        .order_by(func.min(grouped.c.ts))
+        .limit(max_points + 1)
+        .all()
+    )
+    if len(runs) <= max_points:
+        result = []
+        cursor = start
+        for index, row in enumerate(runs):
+            left = max(start, row.first)
+            right = min(
+                end,
+                row.last + timedelta(seconds=stale_seconds),
+                runs[index + 1].first if index + 1 < len(runs) else end,
+            )
+            if right <= left:
+                continue
+            if left > cursor:
+                result.append(
+                    dict(
+                        start=cursor.timestamp(), end=left.timestamp(), state="no_data"
+                    )
+                )
+            result.append(
+                dict(
+                    start=left.timestamp(),
+                    end=right.timestamp(),
+                    state=row.state,
+                    samples=row.samples,
+                )
+            )
+            cursor = right
+        if cursor < end:
+            result.append(
+                dict(start=cursor.timestamp(), end=end.timestamp(), state="no_data")
+            )
+        return dict(segments=result, aggregated=False)
+    width = max(1, (end - start).total_seconds() / max_points)
+    # Naive DB wall-clock timestamps and request timestamps must use the same
+    # epoch expression (not a local/UTC mixture on non-UTC hosts).
+    bucket = cast(
+        (epoch(table.timestamp) - epoch(db.literal(start, type_=db.DateTime))) / width,
+        Integer,
+    )
+    rows = (
+        db.session.query(
+            bucket.label("bucket"), state.label("state"), func.count().label("samples")
+        )
+        .filter(
+            table.interface_id == interface_id,
+            table.timestamp >= start,
+            table.timestamp < end,
+        )
+        .group_by(bucket, state)
+        .order_by(bucket)
+        .all()
+    )
+    buckets = {}
+    for row in rows:
+        buckets.setdefault(row.bucket, {})[row.state] = row.samples
+    return dict(
+        aggregated=True,
+        segments=[
+            dict(
+                start=(start + timedelta(seconds=i * width)).timestamp(),
+                end=min(end, start + timedelta(seconds=(i + 1) * width)).timestamp(),
+                state=(
+                    "mixed"
+                    if len(buckets.get(i, {})) > 1
+                    else next(iter(buckets.get(i, {})), "no_data")
+                ),
+                observations=buckets.get(i, {}),
+            )
+            for i in range(max_points)
+        ],
+    )
+
+
 def cleanup(retention_days):
+    from services import snmp_alerts
+
+    snmp_alerts.cleanup(retention_days)
     cutoff = datetime.now() - timedelta(days=retention_days)
     # Bound cleanup transactions, leaving subsequent passes to finish a large backlog.
     ids = (

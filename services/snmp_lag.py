@@ -29,6 +29,9 @@ def attach_inventory(interfaces, values, complete):
     )
     members = {index: set() for index in aggregates}
     sources = {index: set() for index in aggregates}
+    for index in aggregates:
+        if aggregate_table.get(index) == 1:
+            sources[index].add("IEEE8023-LAG-MIB")
     attached = column(values, ATTACHED)
     for member, parent in attached.items():
         if parent in aggregates and member in rows and member not in aggregates:
@@ -63,7 +66,9 @@ def attach_inventory(interfaces, values, complete):
             is_aggregate=True,
             member_if_indices=sorted(indices),
             sources=sorted(sources[parent]),
-            membership_complete=complete and not group_ambiguous,
+            membership_complete=complete
+            and bool(sources[parent])
+            and not group_ambiguous,
         )
     for member, parent_ids in parents.items():
         if member not in ambiguous:

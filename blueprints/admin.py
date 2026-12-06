@@ -228,6 +228,12 @@ def delete_type(id):
 # ============================================================================
 
 
+@admin_bp.get("/monitoring/snmp")
+def snmp_settings():
+    # Administrator access is enforced by the existing blueprint guard.
+    return render_template("admin/snmp_settings.html")
+
+
 @admin_bp.route("/monitoring/settings", methods=["GET", "POST"])
 def monitoring_settings():
     if request.method == "POST":

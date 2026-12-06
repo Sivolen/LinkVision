@@ -22,6 +22,8 @@ let historyPerPage = 10;
 // Keep the context-menu target until the server confirms device creation.
 let pendingCreatePosition = null;
 let pendingDiscovery = null;
+let pendingDraftHandler = null;
+let draftSaving = false;
 let deviceModalLoadId = 0;
 
 function isCurrentDeviceModalLoad(loadId) {
@@ -184,6 +186,16 @@ function syncNodeFromDetails(node, data) {
 }
 
 export function openDeviceModal(node, options = {}) {
+    pendingDraftHandler = !node && typeof options.onDraft==='function' ? options.onDraft : null;
+    const draftProgress=document.getElementById('deviceDiscoveryDraft');
+    if(draftProgress){
+        draftProgress.hidden=!pendingDraftHandler;
+        draftProgress.querySelector('[data-draft-progress]').textContent=options.draftCaption || '';
+        const back=draftProgress.querySelector('[data-draft-back]');
+        back.hidden=typeof options.onDraftBack!=='function';
+        back.textContent=document.documentElement.lang.startsWith('en')?'Back':'Назад';
+        back.onclick=options.onDraftBack || null;
+    }
     pendingDiscovery = !node && options.discovery ? {...options.discovery} : null;
     const loadId = ++deviceModalLoadId;
     const isCurrentLoad = () => isCurrentDeviceModalLoad(loadId);
@@ -195,11 +207,11 @@ export function openDeviceModal(node, options = {}) {
             discoveryOptions.querySelector('[data-discovery-link-label]').textContent=english?'Create connection to the source device':'Создать связь с исходным устройством';
             discoveryOptions.querySelector('[data-discovery-layers-label]').textContent=english?'Layers for the device and connection':'Слои устройства и связи';
             discoveryOptions.querySelector('[data-discovery-note]').textContent=english?'SNMP access inherits global settings. Interface monitoring remains disabled until you select a real port.':'SNMP-доступ наследуется из глобальных настроек. Мониторинг интерфейса отключён до выбора реального порта.';
-            document.getElementById('dev_discovery_link').checked=true;
+            document.getElementById('dev_discovery_link').checked=options.discovery.create_link!==false;
             const layers=document.getElementById('dev_discovery_layers');layers.replaceChildren();
             http.get(`/api/map/${window.currentMapId}/layers`).then(body=>{
                 if (!isCurrentLoad()) return;
-                for (const layer of body.layers) layers.add(new Option(layer.name,String(layer.id)));
+                for (const layer of body.layers){const option=new Option(layer.name,String(layer.id));option.selected=options.discovery.layer_ids?.includes(layer.id) || false;layers.add(option);}
             }).catch(error=>{if(isCurrentLoad()) showToast(t('toast.errorTitle'),error.message,'error');});
         }
     }
@@ -357,6 +369,8 @@ export function openDeviceModal(node, options = {}) {
         deleteBtn.title = canEdit ? '' : t('common.accessDenied');
     }
 
+    const caption=document.querySelector('#saveDeviceBtn .btn-text');
+    if(caption)caption.textContent=pendingDraftHandler?(document.documentElement.lang.startsWith('en')?'Next: review':'Далее: проверить'):t('common.save');
     deviceModal.show();
 }
 
@@ -404,6 +418,17 @@ export async function saveDevice() {
     if (submittedDiscovery) data.discovery=submittedDiscovery;
     if (fontSize !== '') data.font_size = parseInt(fontSize, 10);
     else data.font_size = null;
+
+    if(!devId && pendingDraftHandler){
+        if(draftSaving)return;
+        draftSaving=true;
+        const handler=pendingDraftHandler,button=document.getElementById('saveDeviceBtn');
+        if(button)button.disabled=true;
+        try{await handler(data,()=>isCurrentDeviceModalLoad(saveLoadId));}
+        catch(error){showToast(t('toast.errorTitle'),error.message,'error');}
+        finally{draftSaving=false;if(button)button.disabled=window.canEditMap!==true;}
+        return;
+    }
 
     let revealSnapshot = null;
     if (!devId) {
@@ -562,6 +587,7 @@ export function initDeviceModal() {
         // Closing without saving cancels the saved context-menu point.
         pendingCreatePosition = null;
         pendingDiscovery = null;
+        pendingDraftHandler = null;
         const historyBody = document.getElementById('device-history-body');
         if (historyBody) historyBody.innerHTML = '<tr><td colspan="3" class="text-center text-muted">' + t('modal.device.switchToHistory') + '</td></tr>';
         

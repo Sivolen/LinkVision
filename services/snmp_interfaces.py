@@ -72,7 +72,7 @@ async def discover(config):
     return snmp_lag.attach_inventory(parse_inventory(values), lag_values, complete)
 
 
-def reconcile_inventory(device_id, discovered):
+def reconcile_inventory(device_id, discovered, *, commit=True):
     existing = SnmpInterface.query.filter_by(device_id=device_id).all()
     matches = []
     claimed = set()
@@ -149,7 +149,8 @@ def reconcile_inventory(device_id, discovered):
             details["lag_parent_id"] = parent.id
             details["lag_parent_if_index"] = parent.if_index
         row.details = details
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return matches
 
 

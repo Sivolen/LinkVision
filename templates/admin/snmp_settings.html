@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="settings-page snmp-page">
+    <header class="types-page-header">
+        <div><h2><i class="fas fa-network-wired" aria-hidden="true"></i> SNMP</h2>
+        <p class="types-page-subtitle">{{ 'Device access, interface polling and topology discovery.' if current_locale == 'en' else 'Доступ к оборудованию, опрос интерфейсов и обнаружение топологии.' }}</p></div>
+    </header>
+    {% set snmp_scope = 'global' %}{% include 'snmp_settings.html' %}
+</div>
+{% endblock %}
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/dist/snmp.min.js', v=asset_version) }}"></script>{% endblock %}

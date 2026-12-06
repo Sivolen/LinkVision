@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 class Element extends EventTarget {
     constructor(tag='div') {super();this.tag=tag;this.children=[];this.dataset={};this.hidden=false;this.value='';}
     append(...items) {this.children.push(...items);}
+    add(item) {this.children.push(item);}
     replaceChildren(...items) {this.children=[...items];}
     setAttribute() {}
     querySelector(selector) {return this.controls?.[selector] || null;}

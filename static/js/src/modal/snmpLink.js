@@ -1,3 +1,4 @@
+import { stateLabel as describeState, rateLabel, renderStateTimeline, renderLiveMetrics } from './snmpPresentation.js';
 import { metricHistoryItems } from './snmpHistory.js';
 import { renderMetricChart } from './quality.js';
 
@@ -25,19 +26,14 @@ export function initLinkSnmp() {
         if (!response.ok) throw new Error(body.error || t('Ошибка запроса','Request failed'));
         return body;
     };
-    const rate = value => {
-        if (value == null) return 'N/A';
-        const divisor = value >= 1e9 ? 1e9 : value >= 1e6 ? 1e6 : value >= 1e3 ? 1e3 : 1;
-        const unit = divisor === 1e9 ? t('Гбит/с','Gbps') : divisor === 1e6 ? t('Мбит/с','Mbps') : divisor === 1e3 ? t('Кбит/с','Kbps') : t('бит/с','bps');
-        return `${format(value/divisor)} ${unit}`;
-    };
-    const stateLabel = state => ({degraded:t('LAG деградировал','LAG degraded'),up:t('Доступен','Up'),down:t('Недоступен','Down'),administratively_down:t('Выключен администратором','Administratively down'),monitoring_disabled:t('Мониторинг отключён','Monitoring disabled'),initializing:t('Первый замер','Initializing'),stale:t('Данные устарели','Stale data'),snmp_unreachable:t('SNMP недоступен','SNMP unreachable'),unsupported:t('Не поддерживается','Unsupported'),unknown:t('Неизвестно','Unknown'),dormant:t('Ожидание','Dormant'),lower_layer_down:t('Нижний уровень недоступен','Lower layer down')})[state] || state;
+    const rate = value => rateLabel(value,t);
+    const stateLabel = state => describeState(state,t);
     const chartTitle = () => ({traffic:t('Входящий и исходящий трафик','Incoming and outgoing traffic'),utilization:t('Загрузка интерфейса','Interface utilization'),errors:t('Ошибки','Errors'),discards:t('Отброшенные пакеты','Discards')})[type.value];
     for (const option of period.options) option.textContent = option.value === '1' ? t('Последний час','Last hour') : option.value === '24' ? t('Последние 24 часа','Last 24 hours') : option.value === '168' ? t('Последние 7 дней','Last 7 days') : option.value === '720' ? t('Последние 30 дней','Last 30 days') : t('Произвольный период','Custom period');
-    const format = value => value == null ? 'N/A' : new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(value);
     const renderHistory = async token => {
         const historyGeneration = ++historyRequest;
         charts.replaceChildren();
+        status.textContent='';
         for (const section of endpoints.querySelectorAll('[data-side]')) {
             const select = section.querySelector('select');
             if (!select.value) continue;
@@ -48,12 +44,13 @@ export function initLinkSnmp() {
                 return;
             }
             try {
-                const data = await fetchJson(`/api/interfaces/${select.value}/snmp/history?start=${start}&end=${end}&points=300`);
+                const data = await fetchJson(`/api/interfaces/${select.value}/snmp/history?start=${start}&end=${end}&points=300&kind=${type.value==='states'?'states':'metrics'}`);
                 if (token !== generation || historyGeneration !== historyRequest) return;
                 const chart = document.createElement('div');
                 const title = document.createElement('strong');
                 title.textContent = select.selectedOptions[0]?.textContent || '';
                 charts.append(title,chart);
+                if(type.value==='states'){renderStateTimeline(chart,data,t);continue;}
                 const fields = type.value === 'traffic' ? ['rx_bps','tx_bps'] : type.value === 'utilization' ? ['rx_percent','tx_percent'] : type.value === 'errors' ? ['in_errors','out_errors'] : ['in_discards','out_discards'];
                 const items=metricHistoryItems(data.points,fields,type.value,(data.poll_interval || 60)*3000);
                 const series=[];
@@ -80,7 +77,7 @@ export function initLinkSnmp() {
             for (const section of endpoints.querySelectorAll('[data-side]')) {
                 const side=data.endpoints[section.dataset.side];
                 const selected=section.querySelector('select').value;
-                let metrics=side?.metrics || {state:'monitoring_disabled'};
+                let metrics=selected ? (side?.metrics || {state:'initializing'}) : {state:'monitoring_disabled'};
                 if (selected && Number(selected)!==side?.interface_id) {
                     const value=await fetchJson(`/api/interfaces/${selected}/snmp/monitor`);
                     if (token!==generation || liveToken!==liveRequest || section.querySelector('select').value!==selected) continue;
@@ -100,7 +97,7 @@ export function initLinkSnmp() {
                         list.append(row);
                     }
                 }
-                section.querySelector('output').textContent=`${stateLabel(metrics.state)} · RX ${rate(metrics.rx_bps)} · TX ${rate(metrics.tx_bps)} · ${format(metrics.utilization)} % · ${metrics.last_success?new Date(metrics.last_success*1000).toLocaleString():t('Нет опросов','No samples')}`;
+                renderLiveMetrics(section.querySelector('[data-live-metrics]'),metrics,t);
             }
         } catch(error) {if(token===generation && liveToken===liveRequest) status.textContent=error.message;}
         if(token===generation && liveToken===liveRequest) timer=setTimeout(()=>updateLive(token),5000);
@@ -116,6 +113,8 @@ export function initLinkSnmp() {
         save.hidden = readOnly;
         period.disabled = false;
         type.disabled = false;
+        // History filters are read-only queries, including a custom date range.
+        for(const input of root.querySelectorAll('[data-snmp-custom-period] input')) input.disabled=false;
         save.disabled=true;
         try {
             const data=await fetchJson(`/api/links/${linkId}/snmp`);
@@ -124,13 +123,13 @@ export function initLinkSnmp() {
                 const inventory=await fetchJson(`/api/devices/${deviceId}/snmp/interfaces`);
                 if(token!==generation) return;
                 const section=document.createElement('div');section.dataset.side=side;
-                const label=document.createElement('label');label.className='form-label d-block mt-2';label.textContent=side==='source'?t('Исходный интерфейс','Source interface'):t('Удалённый интерфейс','Target interface');
+                const label=document.createElement('label');label.className='form-label d-block mt-2';label.textContent=(side==='source'?t('Исходный интерфейс','Source interface'):t('Удалённый интерфейс','Target interface'))+(data.endpoints[side]?.device_name?' · '+data.endpoints[side].device_name:'');
                 const select=document.createElement('select');select.disabled=readOnly;select.className='form-select form-select-sm';select.add(new Option(t('Выберите интерфейс','Choose interface'),''));
                 for (const row of inventory.interfaces.filter(row=>row.active || row.id===data.endpoints[side]?.interface_id)) select.add(new Option(`${row.name || row.description}${row.details.lag?.is_aggregate ? ' · LAG' : ''}`,String(row.id)));
                 select.value=String(data.endpoints[side]?.interface_id || '');
                 const enabled=document.createElement('input');enabled.type='checkbox';enabled.className='form-check-input me-2';enabled.checked=!!data.endpoints[side]?.enabled;enabled.disabled=readOnly;
                 const toggle=document.createElement('label');toggle.className='form-check-label';toggle.append(enabled,document.createTextNode(t('Контролировать','Monitor')));
-                const output=document.createElement('output');output.className='small d-block mt-2';
+                const output=document.createElement('dl');output.dataset.liveMetrics='';
                 const members=document.createElement('details'); members.hidden=true; members.className='mt-2'; members.dataset.lagMembers='';
                 members.innerHTML='<summary></summary><div></div>';
                 label.append(select);section.append(label,toggle,output,members);endpoints.append(section);

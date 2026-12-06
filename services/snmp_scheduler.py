@@ -219,6 +219,7 @@ class SnmpScheduler:
                 for did, selected in groups.items()
             ]
             pending = set(tasks)
+            pending_events = []
             pending_updates = defaultdict(dict)
             last_emit = time.monotonic()
 
@@ -238,6 +239,9 @@ class SnmpScheduler:
                             room=f"map_{target_map}",
                         )
                 pending_updates.clear()
+                from services import snmp_alerts
+                snmp_alerts.publish(pending_events)
+                pending_events.clear()
                 last_emit = time.monotonic()
 
             while pending:
@@ -285,7 +289,7 @@ class SnmpScheduler:
                             )
                         else:
                             fresh.append(monitor)
-                    snmp_monitoring.persist(fresh, samples, interval, error)
+                    pending_events.extend(snmp_monitoring.persist(fresh, samples, interval, error, notify=False))
                     device = db.session.get(Device, device_id)
                     if device and selected:
                         metrics = [
@@ -322,7 +326,9 @@ class SnmpScheduler:
                     self.health["leader"] = True
                 try:
                     from services import snmp_jobs
+                    from services import snmp_periodic
 
+                    snmp_periodic.plan(self.app)
                     snmp_jobs.dispatch(self.app)
                     asyncio.run(self.cycle())
                 except Exception:

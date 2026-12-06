@@ -146,6 +146,7 @@
     <div class="dropdown map-more-menu">
         <button type="button" class="toolbar-btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="{{ _('Дополнительно') }}" aria-label="{{ _('Дополнительно') }}"><i class="fas fa-ellipsis-v" aria-hidden="true"></i></button>
         <ul class="dropdown-menu dropdown-menu-end">
+            <li><button type="button" class="dropdown-item" id="snmpEventsOpen"><i class="fas fa-bell fa-fw me-2" aria-hidden="true"></i><span data-snmp-events-menu></span><span class="badge bg-danger ms-2" data-snmp-events-badge hidden aria-live="polite"></span></button></li>
             <li><button type="button" class="dropdown-item" id="snmpBatchOpen"><i class="fas fa-network-wired fa-fw me-2" aria-hidden="true"></i><span data-snmp-batch-menu></span></button></li>
             <li><button type="button" class="dropdown-item" id="minimapToggle" onclick="toggleMinimap()"><i class="fas fa-map fa-fw me-2" aria-hidden="true"></i>{{ _('Мини-карта (обзор)') }}</button></li>
             <li class="map-more-compact-only"><button type="button" class="dropdown-item" data-map-action="fullscreen" onclick="toggleFullscreen()" aria-keyshortcuts="F"><i class="fas fa-expand fa-fw me-2" aria-hidden="true"></i>{{ _('Полноэкранный режим') }} (F)</button></li>
@@ -327,6 +328,7 @@
                     <!-- Вкладка "Информация" (редактирование) -->
                     <div class="tab-pane active" id="device-info">
                         <input type="hidden" id="dev_id">
+                        <div id="deviceDiscoveryDraft" class="mb-3" hidden><strong data-draft-progress></strong><button type="button" class="btn btn-outline-secondary btn-sm ms-2" data-draft-back></button></div>
                         <div id="deviceDiscoveryOptions" class="mb-3 p-3 border rounded" hidden>
                             <label class="form-check-label d-block mb-2"><input id="dev_discovery_link" type="checkbox" class="form-check-input me-2"><span data-discovery-link-label></span></label>
                             <label class="form-label d-block"><span data-discovery-layers-label></span><select id="dev_discovery_layers" class="form-select form-select-sm" multiple size="3"></select></label>
@@ -491,12 +493,13 @@
                             <button type="button" class="btn btn-outline-secondary btn-sm" data-snmp-apply-period>{{ _('Применить') }}</button>
                         </div>
                         <select class="form-select form-select-sm mt-2" data-snmp-chart-type aria-label="{{ _('Показатель') }}">
-                            <option value="traffic">RX / TX</option><option value="utilization">%</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option>
+                            <option value="traffic">RX / TX</option><option value="utilization">%</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option><option value="states">{{ _('Состояние') }}</option>
                         </select>
                         <div data-snmp-charts></div>
                     </div>
                 </details>
 
+                <div data-link-appearance>
                 <!-- Тип линии (предустановки) -->
                 <div class="mb-3">
                     <label class="form-label small">{{ _('Тип линии (предустановки)') }}</label>
@@ -567,6 +570,7 @@
                     <div class="col-12">
                         <label class="form-check-label"><input class="form-check-input me-1" type="checkbox" id="link_enabled" checked> <span id="linkEnabledLabel"></span></label>
                     </div>
+                </div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -739,6 +743,18 @@
     </div>
 </div>
 <!-- Модальное окно массового редактирования -->
+<div class="modal fade" id="snmpEventsModal" tabindex="-1" aria-labelledby="snmpEventsTitle">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title" id="snmpEventsTitle"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
+    <div class="modal-body">
+      <p class="small snmp-inventory-state" data-events-note></p>
+      <div class="d-flex gap-2 mb-3"><button type="button" class="btn btn-outline-secondary btn-sm" data-events-refresh></button><button type="button" class="btn btn-outline-secondary btn-sm" data-events-older hidden></button></div>
+      <div role="status" class="small mb-2" data-events-status></div>
+      <div class="snmp-events-list" data-events-list></div>
+    </div>
+  </div></div>
+</div>
+
 <div class="modal fade" id="snmpBatchModal" tabindex="-1" aria-labelledby="snmpBatchTitle">
     <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
         <div class="modal-header"><h5 class="modal-title" id="snmpBatchTitle"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>

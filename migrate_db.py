@@ -262,7 +262,7 @@ def _ensure_supported_schema_objects(conn):
     _migrate_nested_groups(conn)
     _ensure_permission_tables(conn)
     _ensure_map_layers(conn)
-    from models import MapView, UserMapViewDefault, SnmpConfiguration, SnmpInterface, SnmpDiscovery, SnmpDiscoveryBatch, SnmpDiscoveryBatchItem, SnmpInterfaceMonitor, SnmpLinkInterface, SnmpInterfaceHistory
+    from models import SnmpEvent, MapView, UserMapViewDefault, SnmpConfiguration, SnmpInterface, SnmpDiscovery, SnmpDiscoveryBatch, SnmpDiscoveryBatchItem, SnmpDeviceSchedule, SnmpInterfaceMonitor, SnmpLinkInterface, SnmpInterfaceHistory
     SnmpConfiguration.__table__.create(conn, checkfirst=True)
     SnmpInterface.__table__.create(conn, checkfirst=True)
     SnmpDiscovery.__table__.create(conn, checkfirst=True)
@@ -272,7 +272,12 @@ def _ensure_supported_schema_objects(conn):
         index.create(conn,checkfirst=True)
     SnmpDiscoveryBatch.__table__.create(conn, checkfirst=True)
     SnmpDiscoveryBatchItem.__table__.create(conn, checkfirst=True)
+    SnmpDeviceSchedule.__table__.create(conn,checkfirst=True)
     SnmpInterfaceMonitor.__table__.create(conn, checkfirst=True)
+    for table in ('snmp_device_schedule', 'snmp_interface_monitor'):
+        if 'alert_state' not in _columns(conn, table):
+            conn.execute(text(f'ALTER TABLE {table} ADD COLUMN alert_state JSON'))
+    SnmpEvent.__table__.create(conn, checkfirst=True)
     SnmpLinkInterface.__table__.create(conn, checkfirst=True)
     SnmpInterfaceHistory.__table__.create(conn, checkfirst=True)
     MapView.__table__.create(conn, checkfirst=True)

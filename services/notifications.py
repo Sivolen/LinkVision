@@ -185,6 +185,10 @@ def notify_snmp_discovery_updated(map_id, device_id):
     _notify(map_id, "snmp_discovery_updated", {"device_id": device_id})
 
 
+def notify_snmp_inventory_updated(map_id,device_id):
+    _notify(map_id,'snmp_inventory_updated',{'device_id':device_id})
+
+
 def notify_snmp_discovery_batch_updated(map_id, batch_id, force=False):
     with _batch_signal_lock:
         previous = _batch_signals.get(map_id)
