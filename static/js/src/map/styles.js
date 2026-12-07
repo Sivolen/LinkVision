@@ -439,6 +439,8 @@ export const CY_STYLE = [
             'control-point-step-size': 40,
             'label': edge => edge.scratch('_snmpUtilization')?.label ?? edge.data('label'),
             'font-size': function(edge) {
+                const overlaySize=edge.scratch('_snmpUtilization')?.fontSize;
+                if(Number.isFinite(overlaySize))return overlaySize+'px';
                 let size = edge.data('font_size');
                 if (size === undefined || size === null) size = 9;
                 return size + 'px';

@@ -72,7 +72,7 @@ assert.equal(cy.zoom(),zoom);
 // Drive the timer and socket without waiting for wall-clock time.
 const toggle = new EventTarget();
 toggle.classList = {toggle() {}};
-toggle.setAttribute = () => {};
+toggle.setAttribute = (key,value) => {if(key==='aria-pressed')toggle.pressed=value;};
 const labels = new EventTarget();
 labels.value='percent';
 const controls = {linkUtilizationToggle: toggle, linkUtilizationLabels: labels, linkUtilizationStatus: {}};
@@ -83,7 +83,9 @@ document.createElement = () => (tooltip={style:{},setAttribute() {}, remove() {}
 const originalContainer = cy.container;
 cy.container = () => ({append() {},getBoundingClientRect:()=>({left:0,top:0,width:900,height:600})});
 const handlers = new Map();
-globalThis.window = {socket: {
+const preferences=new Map();
+globalThis.localStorage={getItem:key=>preferences.get(key),setItem:(key,value)=>preferences.set(key,value)};
+globalThis.window = {currentUserId:7,socket: {
     on: (event, handler) => handlers.set(event, handler),
     off: event => handlers.delete(event),
 }};
@@ -106,6 +108,8 @@ const dispose = initLinkUtilization(cy, 1);
 toggle.dispatchEvent(new Event('click'));
 await new Promise(resolve => setImmediate(resolve));
 runFrame();
+assert.equal(JSON.parse(preferences.get('linkvision:link-utilization:7:1')).enabled,true);
+assert.equal(controls.linkUtilizationStatus.textContent,'Monitored links: 1');
 assert.equal(edge.style('line-color'), 'rgb(220,38,38)');
 assert.equal(edge.style('label'), `${before.label} · 90 %`, 'Utilization is appended to the port label');
 expire();
@@ -125,6 +129,10 @@ labels.value='traffic';labels.dispatchEvent(new Event('change'));runFrame();
 assert.equal(edge.style('label'),`${before.label}\nNo data`,'Unavailable counters are shown as missing, not zero');
 handlers.get('snmp_metrics')({map_id:1,interfaces:[{interface_id:1,metrics:{state:'up',utilization:12,rx_bps:12e6,tx_bps:84e6,observed_at:now}}]});runFrame();
 assert.equal(edge.style('label'),`${before.label}\nTX 84 Mbps · RX 12 Mbps`);
+assert.equal(JSON.parse(preferences.get('linkvision:link-utilization:7:1')).labels,'traffic');
+cy.zoom(.2);await new Promise(resolve=>setTimeout(resolve,180));runFrame();
+assert.ok(parseFloat(edge.style('font-size'))*cy.zoom()>=9,'Traffic stays readable at 20% zoom');
+cy.zoom(zoom);await new Promise(resolve=>setTimeout(resolve,180));runFrame();
 assert.equal(edge.style('text-wrap'),'wrap','The traffic caption is a separate line on the edge');
 edge.emit({type:'mouseover',originalEvent:{clientX:100,clientY:100}});
 assert.ok(tooltip.textContent.includes('TX / RX relative to: Spine'));
@@ -140,6 +148,28 @@ dispose();
 assert.equal(edge.style('label'),before.label,'Disabling restores the original port label');
 assert.equal(edge.style('text-wrap'),'none');
 assert.equal(edge.style('line-color'), 'rgb(18,52,86)');
+assert.equal(JSON.parse(preferences.get('linkvision:link-utilization:7:1')).enabled,true,'Cleanup must not overwrite the user preference');
+labels.value='percent';
+const restoredDispose=initLinkUtilization(cy,1);
+await new Promise(resolve=>setImmediate(resolve));runFrame();
+assert.equal(toggle.pressed,'true','Enabled mode is restored on reload');
+assert.equal(labels.value,'traffic','Caption choice is restored too');
+restoredDispose();
+window.currentUserId=8;
+const otherUserDispose=initLinkUtilization(cy,1);
+assert.equal(toggle.pressed,'false','Preferences belong to a user and map');
+otherUserDispose();
+window.currentUserId=7;
+const otherMapDispose=initLinkUtilization(cy,2);
+assert.equal(toggle.pressed,'false','Enabling one map does not enable another map');
+otherMapDispose();
+snapshot.links=[];snapshot.interfaces=[];
+const emptyDispose=initLinkUtilization(cy,1);
+await new Promise(resolve=>setImmediate(resolve));runFrame();
+assert.ok(controls.linkUtilizationStatus.textContent.includes('No links have SNMP monitoring enabled'),'An empty response is explained rather than silently ignored');
+toggle.dispatchEvent(new Event('click'));
+assert.equal(JSON.parse(preferences.get('linkvision:link-utilization:7:1')).enabled,false,'Explicit disabling is saved');
+emptyDispose();
 cy.container = originalContainer;
 cy.destroy();
 console.log('SNMP utilization thresholds, stale data, reverse direction, themes and appearance restoration passed');

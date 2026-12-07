@@ -138,7 +138,7 @@
     </div>
     <div class="toolbar-group toolbar-section toolbar-section-utilization">
         <button type="button" class="toolbar-btn" id="linkUtilizationToggle" aria-pressed="false" title="{{ _('Загрузка соединений') }}" aria-label="{{ _('Загрузка соединений') }}"><i class="fas fa-chart-line" aria-hidden="true"></i></button>
-        <span id="linkUtilizationStatus" class="small text-danger" role="status"></span>
+        <span id="linkUtilizationStatus" class="small text-muted" role="status"></span>
         <select id="linkUtilizationLabels" class="form-select form-select-sm" aria-label="{{ _('Подписи загрузки') }}" hidden>
             <option value="traffic" selected>{{ 'Traffic TX / RX' if current_locale == 'en' else 'Трафик TX / RX' }}</option><option value="percent">%</option><option value="state">{{ _('Состояние') }}</option><option value="none">{{ _('Без дополнительных подписей') }}</option>
         </select>

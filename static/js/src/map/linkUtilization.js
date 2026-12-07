@@ -53,6 +53,7 @@ export function initLinkUtilization(cy,mapId) {
     let refreshTimer = null;
     let drawFrame = null;
     let staleTimer = null;
+    let zoomTimer = null;
     const metrics = new Map();
     const expirations = new Map();
     const links = new Map();
@@ -61,6 +62,20 @@ export function initLinkUtilization(cy,mapId) {
     let thresholds = {warning_percent:60,critical_percent:85,stale_seconds:180};
     const en = document.documentElement.lang.startsWith('en');
     const text = (ru,english) => en ? english : ru;
+    const storageKey=`linkvision:link-utilization:${window.currentUserId ?? 'anonymous'}:${mapId}`;
+    const labelModes=new Set(['traffic','percent','state','none']);
+    let saved={};
+    try {saved=JSON.parse(localStorage.getItem(storageKey) || '{}') || {};} catch { /* Optional display preference. */ }
+    if(labelModes.has(saved.labels))labels.value=saved.labels;
+    const remember=()=>{
+        try {localStorage.setItem(storageKey,JSON.stringify({enabled,labels:labels.value}));} catch { /* Keep controls usable without storage. */ }
+    };
+    const updateStatus=()=>{
+        if(!enabled)return;
+        let count=0;
+        for(const endpoints of links.values())if(Object.values(endpoints).some(side=>side.enabled))count++;
+        status.textContent=count?`${text('Связей с мониторингом','Monitored links')}: ${count}`:text('Нет связей с включённым SNMP-мониторингом. Включите его в карточке связи.','No links have SNMP monitoring enabled. Enable it in the link editor.');
+    };
     const number = value => new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(value);
     const rate = value => rateLabel(value,text);
     const stateLabel = state => ({up:'UP',down:'DOWN',degraded:text('LAG деградировал','LAG degraded'),administratively_down:text('Выключен','Admin down'),
@@ -91,8 +106,9 @@ export function initLinkUtilization(cy,mapId) {
             if (labels.value === 'traffic') label = downStates.has(view.state) ? stateLabel(view.state) : view.rx_bps==null && view.tx_bps==null ? text('Нет данных','No data') : `TX ${rate(view.tx_bps)} · RX ${rate(view.rx_bps)}`;
             if (labels.value === 'state') label = stateLabel(view.state);
             if(['percent','traffic','state'].includes(labels.value) && edge.data('label'))label=`${edge.data('label')}${labels.value==='traffic'?'\n':' · '}${label}`;
-            if (previous?.color === view.color && previous.label === label) return;
-            edge.scratch('_snmpUtilization',{color:view.color,label});
+            const fontSize=labels.value==='none'?null:Math.max(9,Number(edge.data('font_size')) || 9)/Math.max(.1,cy.zoom());
+            if (previous?.color === view.color && previous.label === label && previous.fontSize===fontSize) return;
+            edge.scratch('_snmpUtilization',{color:view.color,label,fontSize});
         }
         edge.updateStyle();
         return previousLabel !== (edge.scratch('_snmpUtilization')?.label ?? edge.data('label'));
@@ -136,6 +152,7 @@ export function initLinkUtilization(cy,mapId) {
         if (!enabled || disposed) return;
         const token = ++requestId;
         try {
+            status.textContent=text('Загрузка показаний…','Loading metrics…');
             const response = await fetch(`/api/map/${mapId}/snmp`);
             if (!response.ok) throw new Error();
             const snapshot = await response.json();
@@ -156,7 +173,7 @@ export function initLinkUtilization(cy,mapId) {
             thresholds = {warning_percent:snapshot.warning_percent,critical_percent:snapshot.critical_percent,stale_seconds:snapshot.stale_seconds};
             expirations.clear();
             for (const [id, value] of metrics) trackExpiration(id, value);
-            status.textContent = '';
+            updateStatus();
             redrawAll();
         } catch(error) {
             if (!disposed && enabled && token===requestId) status.textContent=text('Не удалось получить SNMP-метрики','Could not load SNMP metrics');
@@ -179,23 +196,34 @@ export function initLinkUtilization(cy,mapId) {
         if (enabled) refreshTimer=setTimeout(refresh,100);
     };
     const onBindings = payload => { if (Number(payload.map_id) === Number(mapId)) queueRefresh(); };
-    const onToggle = () => {
-        enabled = !enabled;
+    const setEnabled = (value,persist=true) => {
+        const changed=enabled!==value;
+        enabled=value;
         toggle.classList.toggle('active',enabled);
         toggle.setAttribute('aria-pressed',String(enabled));
-        labels.hidden = !enabled;
-        status.textContent = '';
-        if (enabled) {
+        labels.hidden=!enabled;
+        if(persist)remember();
+        if(!changed)return;
+        status.textContent='';
+        if(enabled){
             refresh();
             staleTimer=setInterval(expireMetrics,5000);
-        } else {
+        }else{
             ++requestId;
-            clearInterval(staleTimer); clearTimeout(refreshTimer);
-            tooltip.hidden = true;
-            metrics.clear(); expirations.clear(); links.clear(); byInterface.clear(); dirty.clear();
+            clearInterval(staleTimer);clearTimeout(refreshTimer);clearTimeout(zoomTimer);
+            tooltip.hidden=true;
+            metrics.clear();expirations.clear();links.clear();byInterface.clear();dirty.clear();
             cy.batch(()=>cy.edges().forEach(draw));
             cy.emit('snmp:display-changed');
         }
+    };
+    const onToggle=()=>setEnabled(!enabled);
+    const onLabels=()=>{remember();redrawAll();};
+    const onZoom=()=>{
+        clearTimeout(zoomTimer);
+        if(enabled)zoomTimer=setTimeout(()=>{
+            if(enabled && !disposed)schedule([...links.keys()].map(id=>`link_${id}`));
+        },150);
     };
     const onEdge = event => {
         if (!enabled || !event.target.isEdge?.()) return;
@@ -220,7 +248,8 @@ export function initLinkUtilization(cy,mapId) {
     };
     const hideTooltip = () => { tooltip.hidden=true; };
     toggle.addEventListener('click',onToggle);
-    labels.addEventListener('change',redrawAll);
+    labels.addEventListener('change',onLabels);
+    cy.on('zoom',onZoom);
     cy.on('add data','edge',onEdge);
     cy.on('mouseover','edge',onHover);
     cy.on('mouseout pan zoom',hideTooltip);
@@ -229,14 +258,16 @@ export function initLinkUtilization(cy,mapId) {
     socket?.on('snmp_metrics',update);
     socket?.on('snmp_bindings_updated',onBindings);
     socket?.on('connect',queueRefresh);
+    setEnabled(saved.enabled===true,false);
     return () => {
-        if (enabled) onToggle();
+        if (enabled) setEnabled(false,false);
         disposed=true;
         ++requestId;
-        clearTimeout(refreshTimer); clearInterval(staleTimer);
+        clearTimeout(refreshTimer); clearInterval(staleTimer); clearTimeout(zoomTimer);
         if (drawFrame!==null) cancelAnimationFrame(drawFrame);
         toggle.removeEventListener('click',onToggle);
-        labels.removeEventListener('change',redrawAll);
+        labels.removeEventListener('change',onLabels);
+        cy.off('zoom',onZoom);
         cy.off('add data','edge',onEdge);
         cy.off('mouseover','edge',onHover);
         cy.off('mouseout pan zoom',hideTooltip);
