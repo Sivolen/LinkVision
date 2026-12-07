@@ -186,12 +186,14 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
     devices = Device.query.filter_by(map_id=source.map_id).all()
     ids = {device.id: device for device in devices if device.id != source.id}
     ips = {}
+    addresses_by_device = {}
     for entry in DeviceIP.query.filter(DeviceIP.device_id.in_(ids)).all():
         try:
             address = str(ipaddress.ip_address(entry.ip_address))
         except ValueError:
             continue
         ips.setdefault(address, set()).add(entry.device_id)
+        addresses_by_device.setdefault(entry.device_id, []).append(address)
     macs = {}
     # Confirmed chassis MACs also identify newly created devices without an IP.
     receipts = (
@@ -236,6 +238,22 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
             for d in ids.values()
             if row["system_name"] and d.name == row["system_name"]
         }
+        # A unique name plus an existing link with both matching ports can
+        # corroborate identity when LLDP omitted its management address.
+        if not candidates and not row["management_ips"] and len(suggestions) == 1:
+            suggested = next(iter(suggestions))
+            for link in links:
+                endpoints = (link.source_device_id, link.target_device_id)
+                if set(endpoints) != {source.id, suggested}:
+                    continue
+                ports = (
+                    (link.source_interface, link.target_interface)
+                    if endpoints[0] == source.id
+                    else (link.target_interface, link.source_interface)
+                )
+                if row["local_port"] and row["remote_port"] and ports == (row["local_port"], row["remote_port"]):
+                    candidates.add(suggested)
+                    break
         target = next(iter(candidates)) if len(candidates) == 1 else None
         exact = []
         related = []
@@ -272,7 +290,7 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
                 key=result_key(row),
                 ignored=result_key(row) in ignored_keys,
                 target_device_id=target,
-                candidates=[dict(id=i, name=ids[i].name) for i in sorted(suggestions)],
+                candidates=[dict(id=i, name=ids[i].name, ips=addresses_by_device.get(i, [])) for i in sorted(suggestions)],
                 status=status,
                 link_ids=exact,
                 related_link_ids=related,

@@ -109,3 +109,13 @@ await reply(requests.at(-1),{...body(false),status:'running',unavailable_protoco
 assert.equal(controls['[role="status"]'].textContent,'Discovering neighbors…','A running job must not display errors from the previous result');
 assert.equal(controls['[data-discovery-results]'].children.length,0);
 stopReconciliation();
+
+const stopSuggested=initNeighborDiscovery(1);
+document.dispatchEvent(new CustomEvent('linkvision:inspector-device',{detail:{id:1}}));
+await reply(requests.at(-1),{...body(false),neighbors:[{...row,status:'needs_matching',target_device_id:null,
+    management_ips:[],candidates:[{id:2,name:'Leaf',ips:['192.0.2.2']}]}]});
+const suggestedItems=all(controls['[data-discovery-results]']);
+assert.equal(suggestedItems.find(element=>element.dataset.targetDevice==='').value,'2');
+assert.ok(suggestedItems.some(element=>element.textContent?.includes('LLDP did not advertise a management address')));
+assert.ok(suggestedItems.some(element=>element.textContent?.includes('Device on the map: Leaf · 192.0.2.2')));
+stopSuggested();

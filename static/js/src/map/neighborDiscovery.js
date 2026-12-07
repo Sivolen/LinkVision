@@ -117,7 +117,7 @@ export function initNeighborDiscovery(mapId) {
             const ports = document.createElement('span');
             ports.textContent = `${row.local_port || '?'} ↔ ${row.remote_port || '?'} · ${row.protocols.join(' + ')}`;
             const info = document.createElement('span');
-            info.textContent = `${labels[row.status]} · ${row.management_ips.join(', ') || t('Management IP отсутствует','No management IP')}`;
+            info.textContent = `${labels[row.status]} · ${row.management_ips.join(', ') || t('LLDP не передал адрес управления','LLDP did not advertise a management address')}`;
             item.append(heading,ports,info);
             if (row.related_link_ids.length && !row.link_ids.length) {
                 const warning = document.createElement('span');
@@ -132,7 +132,13 @@ export function initNeighborDiscovery(mapId) {
                 select.placeholder = t('ID или имя устройства','Device ID or name');
                 select.className = 'form-control form-control-sm';
                 select.setAttribute('aria-label',t('Существующее устройство','Existing device'));
-                select.value = String(row.target_device_id || '');
+                const suggested=(row.candidates || []).length===1?row.candidates[0]:null;
+                select.value = String(row.target_device_id || suggested?.id || '');
+                if(suggested && !row.target_device_id){
+                    const suggestion=document.createElement('span');suggestion.className='small text-muted';
+                    suggestion.textContent=t('Устройство на карте: ','Device on the map: ')+suggested.name+((suggested.ips || []).length?' · '+suggested.ips.join(', '):'');
+                    item.append(suggestion);
+                }
                 const checkbox = document.createElement('input');
                 checkbox.type = 'checkbox'; checkbox.value = String(index); checkbox.dataset.discoveryResultChoice='';
                 checkbox.className = 'form-check-input';
@@ -188,7 +194,7 @@ export function initNeighborDiscovery(mapId) {
                 if (!row.ignored && !row.target_device_id && (row.candidates || []).length < 2) {
                     const addDevice=document.createElement('button');
                     addDevice.type='button';addDevice.className='btn btn-sm btn-outline-primary';
-                    addDevice.textContent=t('Создать устройство…','Create device…');
+                    addDevice.textContent=(row.candidates || []).length?t('Создать другое устройство…','Create another device…'):t('Создать устройство…','Create device…');
                     const sourceId=deviceId, createGeneration=generation;
                     addDevice.addEventListener('click',()=>{
                         if(createGeneration!==generation || sourceId!==deviceId) return;

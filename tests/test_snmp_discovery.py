@@ -425,3 +425,31 @@ def test_lldp_reads_only_neighbor_port_and_management_tables(monkeypatch):
     values = asyncio.run(discovery.read_lldp({}))
     assert len(discovery.parse_lldp(values, [])) == 1
     assert calls == [discovery.LLDP + suffix for suffix in (".1.4.1.1", ".1.3.7.1", ".1.4.2.1")]
+
+
+def test_missing_lldp_ip_matches_unique_name_and_existing_port_pair(app, map_ids):
+    with app.app_context():
+        source = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        target = Device(map_id=source.map_id, name="Leaf")
+        db.session.add(target)
+        db.session.flush()
+        db.session.add(DeviceIP(device_id=target.id, ip_address="192.0.2.2"))
+        link = Link(map_id=source.map_id, source_device_id=target.id, target_device_id=source.id,
+                    source_interface="Ethernet49", target_interface="Ethernet1")
+        db.session.add(link)
+        db.session.commit()
+        row = neighbor()
+        row.update(system_name="Leaf", chassis_type=4, management_ips=[])
+        result = discovery.match_topology(source, [row])[0]
+        assert result["status"] == "confirmed"
+        assert result["link_ids"] == [link.id]
+        assert result["candidates"][0]["ips"] == ["192.0.2.2"]
+        row["remote_port"] = "Ethernet50"
+        assert discovery.match_topology(source, [row])[0]["status"] == "needs_matching"
+        row["remote_port"] = "Ethernet49"
+        row["management_ips"] = ["198.51.100.1"]
+        assert discovery.match_topology(source, [row])[0]["status"] == "needs_matching"
+        row["management_ips"] = []
+        db.session.add(Device(map_id=source.map_id, name="Leaf"))
+        db.session.commit()
+        assert discovery.match_topology(source, [row])[0]["status"] == "needs_matching"
