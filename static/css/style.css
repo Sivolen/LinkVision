@@ -5011,9 +5011,6 @@ polyline.quality-chart-line,
 .snmp-global-settings .snmp-actions { position:sticky; bottom:12px; z-index:5; padding:12px 16px; border:1px solid var(--border-color); border-radius:10px; background:var(--bg-secondary); box-shadow:var(--card-shadow); }
 .snmp-global-settings .snmp-actions .btn { flex:0 0 auto; padding:9px 18px; font-size:.85rem; }
 .snmp-save-state { font-size:.8rem; color:var(--text-secondary); align-self:center; }
-.snmp-settings-shortcut { display:flex; gap:12px; align-items:center; padding:18px 22px; border:1px solid var(--border-color); border-radius:12px; background:var(--bg-secondary); color:var(--text-primary); text-decoration:none; }
-.snmp-settings-shortcut .fa-arrow-right { margin-left:auto; }
-.snmp-settings-shortcut:hover { border-color:var(--accent-color); color:var(--accent-color); }
 .snmp-schedule-panel,.snmp-alert-panel { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; gap:12px; }
 .snmp-schedule-panel > :is(h3,p),.snmp-alert-panel > :is(h3,p) { grid-column:1/-1; }
 .snmp-schedule-panel > label,.snmp-alert-panel > label { margin:0 !important; font-size:.8rem; }

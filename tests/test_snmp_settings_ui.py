@@ -17,7 +17,8 @@ def test_separate_admin_page_and_existing_icmp_page(client, login):
     icmp = client.get("/admin/monitoring/settings").get_data(as_text=True)
     assert 'name="ping_count"' in icmp
     assert 'data-snmp-scope="global"' not in icmp
-    assert 'href="/admin/monitoring/snmp"' in icmp
+    assert 'href="/admin/monitoring/snmp"' in icmp  # Sidebar navigation remains available.
+    assert 'snmp-settings-shortcut' not in icmp
 
 
 def test_english_page(client, login):
