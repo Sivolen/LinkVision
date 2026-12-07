@@ -1,3 +1,5 @@
+import { rateLabel } from '../modal/snmpPresentation.js';
+
 // Temporary metrics stay in Cytoscape scratch, outside saved element data.
 const colors = {
     normal: {light:'#15803d',dark:'#4ade80'},
@@ -7,7 +9,7 @@ const colors = {
     unknown: {light:'#89919c',dark:'#8993a2'},
 };
 const downStates = new Set(['down','administratively_down','lower_layer_down','not_present']);
-const unavailable = new Set(['stale','snmp_unreachable','monitoring_disabled','unsupported','initializing','unknown']);
+const unavailable = new Set(['stale','snmp_unreachable','monitoring_disabled','unsupported','initializing','unknown','no_data']);
 
 export function utilizationView(endpoints, metrics, thresholds, now = Date.now()/1000) {
     const sides = Object.entries(endpoints || {}).filter(([,side]) => side.enabled).map(([name,side]) => {
@@ -26,13 +28,17 @@ export function utilizationView(endpoints, metrics, thresholds, now = Date.now()
     const chosen = down || ranked[0] || sides[0];
     const degraded = live.some(side => side.state === 'degraded' || side.lag?.degraded === true);
     const valid = !unavailable.has(chosen.state);
+    // Keep traffic on one stable endpoint; color still reflects the worst side.
+    const traffic = live.find(side=>side.side==='source') || live[0] || sides[0];
+    const trafficValid=!unavailable.has(traffic.state) && !down;
     const utilization = valid && Number.isFinite(chosen.utilization) ? chosen.utilization : null;
     const level = down ? 'down' : utilization !== null && utilization >= thresholds.critical_percent ? 'critical'
         : degraded ? 'warning' : utilization === null ? 'unknown'
         : utilization >= thresholds.warning_percent ? 'warning' : 'normal';
     return {state:down ? chosen.state : degraded ? 'degraded' : chosen.state,level,color:colors[level],utilization,
-        rx_bps:valid ? (chosen.side==='target' ? chosen.tx_bps : chosen.rx_bps) : null,
-        tx_bps:valid ? (chosen.side==='target' ? chosen.rx_bps : chosen.tx_bps) : null,
+        rx_bps:trafficValid ? (traffic.side==='target' ? traffic.tx_bps : traffic.rx_bps) : null,
+        tx_bps:trafficValid ? (traffic.side==='target' ? traffic.rx_bps : traffic.tx_bps) : null,
+        statistics_side:traffic.side,statistics_interface:traffic.interface_name,
         sides};
 }
 
@@ -56,11 +62,7 @@ export function initLinkUtilization(cy,mapId) {
     const en = document.documentElement.lang.startsWith('en');
     const text = (ru,english) => en ? english : ru;
     const number = value => new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(value);
-    const rate = value => {
-        if (!Number.isFinite(value)) return 'N/A';
-        const scale = value>=1e9 ? 1e9 : value>=1e6 ? 1e6 : value>=1e3 ? 1e3 : 1;
-        return `${number(value/scale)} ${scale===1e9?'Gbps':scale===1e6?'Mbps':scale===1e3?'Kbps':'bps'}`;
-    };
+    const rate = value => rateLabel(value,text);
     const stateLabel = state => ({up:'UP',down:'DOWN',degraded:text('LAG деградировал','LAG degraded'),administratively_down:text('Выключен','Admin down'),
         lower_layer_down:text('Нижний уровень DOWN','Lower layer down'),stale:text('Устарело','Stale'),
         initializing:text('Ожидание','Initializing'),snmp_unreachable:text('SNMP недоступен','SNMP unreachable'),
@@ -72,7 +74,7 @@ export function initLinkUtilization(cy,mapId) {
     cy.container().append(tooltip);
     const edgeView = edge => {
         const ids = edge.data('isCollapseProxy') ? edge.data('originalEdgeIds') || [] : [edge.id()];
-        const views = ids.filter(id => cy.getElementById(id).data('enabled') !== false).map(id => utilizationView(links.get(String(id).replace(/^link_/,'')),metrics,thresholds)).filter(Boolean);
+        const views = ids.filter(id => cy.getElementById(id).data('enabled') !== false).map(id => {const view=utilizationView(links.get(String(id).replace(/^link_/,'')),metrics,thresholds);return view?{...view,statistics_edge_id:id}:null;}).filter(Boolean);
         const severity = {normal:0,unknown:1,warning:2,critical:3,down:4};
         return views.sort((a,b) => severity[b.level]-severity[a.level] || (b.utilization ?? -1)-(a.utilization ?? -1))[0] || null;
     };
@@ -86,9 +88,9 @@ export function initLinkUtilization(cy,mapId) {
         } else {
             let label = edge.data('label') || '';
             if (labels.value === 'percent') label = downStates.has(view.state) ? stateLabel(view.state) : view.utilization === null ? 'N/A' : view.utilization>0 && view.utilization<0.1 ? '<0.1 %' : `${number(view.utilization)} %`;
-            if (labels.value === 'traffic') label = downStates.has(view.state) ? stateLabel(view.state) : `RX ${rate(view.rx_bps)} · TX ${rate(view.tx_bps)}`;
+            if (labels.value === 'traffic') label = downStates.has(view.state) ? stateLabel(view.state) : view.rx_bps==null && view.tx_bps==null ? text('Нет данных','No data') : `TX ${rate(view.tx_bps)} · RX ${rate(view.rx_bps)}`;
             if (labels.value === 'state') label = stateLabel(view.state);
-            if(['percent','traffic','state'].includes(labels.value) && edge.data('label'))label=`${edge.data('label')} · ${label}`;
+            if(['percent','traffic','state'].includes(labels.value) && edge.data('label'))label=`${edge.data('label')}${labels.value==='traffic'?'\n':' · '}${label}`;
             if (previous?.color === view.color && previous.label === label) return;
             edge.scratch('_snmpUtilization',{color:view.color,label});
         }
@@ -203,7 +205,12 @@ export function initLinkUtilization(cy,mapId) {
         if (!enabled) return;
         const view = edgeView(event.target);
         if (!view) return;
-        tooltip.textContent = view.sides.map(side => `${side.interface_name || side.side} · ${stateLabel(side.state)}\nRX ${rate(side.rx_bps)} · TX ${rate(side.tx_bps)} · ${Number.isFinite(side.utilization)?number(side.utilization)+' %':'N/A'}\n${side.last_success?new Date(side.last_success*1000).toLocaleString():text('Нет успешных опросов','No successful polls')}`).join('\n\n');
+        const original=cy.getElementById(view.statistics_edge_id);
+        const source=original.source(), target=original.target();
+        const reference=source.data('name') || source.id();
+        const origin=view.statistics_side==='target'?target:source;
+        const heading=`${text('TX / RX относительно','TX / RX relative to')}: ${reference}\n${text('Источник данных','Statistics source')}: ${origin.data('name') || origin.id()} · ${view.statistics_interface || 'N/A'}`;
+        tooltip.textContent = heading+'\n\n'+view.sides.map(side => `${side.interface_name || side.side} · ${stateLabel(side.state)}\nRX ${rate(side.rx_bps)} · TX ${rate(side.tx_bps)} · ${Number.isFinite(side.utilization)?number(side.utilization)+' %':'N/A'}\n${side.last_success?new Date(side.last_success*1000).toLocaleString():text('Нет успешных опросов','No successful polls')}`).join('\n\n');
         const rect=cy.container().getBoundingClientRect();
         const x=event.originalEvent?.clientX-rect.left || event.renderedPosition?.x || 20;
         const y=event.originalEvent?.clientY-rect.top || event.renderedPosition?.y || 20;

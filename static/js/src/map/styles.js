@@ -128,6 +128,8 @@ const nativeDeviceLabel = {
 
 // Общая часть подписи рёбер: компактная контрастная «пилюля».
 const edgeLabelStyle = {
+    'text-wrap': edge => edge.scratch('_snmpUtilization')?.label?.includes('\n') ? 'wrap' : 'none',
+    'text-max-width': '1000px',
     'color': themed('edgeText'),
     'text-background-color': themed('edgeBg'),
     'text-background-opacity': 0.96,

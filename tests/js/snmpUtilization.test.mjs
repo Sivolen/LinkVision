@@ -16,6 +16,15 @@ assert.equal(view.level,'critical');
 assert.equal(view.utilization,90,'Both endpoints must not be added together');
 assert.equal(view.rx_bps,100,'Target TX corresponds to source RX');
 assert.equal(view.tx_bps,200);
+metrics.set(2,{state:'up',utilization:95,rx_bps:999,tx_bps:777,observed_at:1000});
+view=utilizationView(endpoint,metrics,thresholds,1001);
+assert.equal(view.level,'critical');
+assert.equal(view.tx_bps,200,'Traffic remains on the source endpoint when the target has a different load');
+assert.equal(view.statistics_side,'source');
+const targetOnly=utilizationView({target:endpoint.target},metrics,thresholds,1001);
+assert.equal(targetOnly.tx_bps,999,'Target RX is traffic sent by the link source');
+assert.equal(targetOnly.rx_bps,777);
+assert.equal(targetOnly.statistics_side,'target');
 const stale = utilizationView(endpoint,metrics,thresholds,1300);
 assert.equal(stale.level,'unknown','Stale data must lose its load classification');
 assert.ok(stale.sides.every(side=>side.rx_bps===null && side.tx_bps===null),'Tooltip data must not expose stale rates as current');
@@ -30,7 +39,7 @@ assert.equal(utilizationView(endpoint,metrics,thresholds,1001).level,'critical',
 assert.equal(utilizationView(endpoint,metrics,thresholds,1300).level,'unknown','Stale LAG degradation must not be shown as current');
 
 const cy = cytoscape({headless:true,styleEnabled:true,style:CY_STYLE,elements:[
-    {data:{id:'a'}},{data:{id:'b'}},
+    {data:{id:'a',name:'Spine'}},{data:{id:'b',name:'Leaf'}},
     {data:{id:'link_1',source:'a',target:'b',color:'#123456',width:3,style:'dotted',label:'eth0 ↔ eth1',font_size:9,
         enabled:true,manual_route:{mode:'segments',points:[{weight:.5,distance:70}]}}},
 ]});
@@ -69,9 +78,10 @@ labels.value='percent';
 const controls = {linkUtilizationToggle: toggle, linkUtilizationLabels: labels, linkUtilizationStatus: {}};
 document.getElementById = id => controls[id];
 document.documentElement.lang = 'en';
-document.createElement = () => ({setAttribute() {}, remove() {}});
+let tooltip;
+document.createElement = () => (tooltip={style:{},setAttribute() {}, remove() {}});
 const originalContainer = cy.container;
-cy.container = () => ({append() {}});
+cy.container = () => ({append() {},getBoundingClientRect:()=>({left:0,top:0,width:900,height:600})});
 const handlers = new Map();
 globalThis.window = {socket: {
     on: (event, handler) => handlers.set(event, handler),
@@ -111,7 +121,24 @@ handlers.get('snmp_metrics')({map_id: 1, interfaces: [
 ]});
 runFrame();
 assert.equal(edge.style('line-color'), 'rgb(220,38,38)');
+labels.value='traffic';labels.dispatchEvent(new Event('change'));runFrame();
+assert.equal(edge.style('label'),`${before.label}\nNo data`,'Unavailable counters are shown as missing, not zero');
+handlers.get('snmp_metrics')({map_id:1,interfaces:[{interface_id:1,metrics:{state:'up',utilization:12,rx_bps:12e6,tx_bps:84e6,observed_at:now}}]});runFrame();
+assert.equal(edge.style('label'),`${before.label}\nTX 84 Mbps · RX 12 Mbps`);
+assert.equal(edge.style('text-wrap'),'wrap','The traffic caption is a separate line on the edge');
+edge.emit({type:'mouseover',originalEvent:{clientX:100,clientY:100}});
+assert.ok(tooltip.textContent.includes('TX / RX relative to: Spine'));
+assert.ok(tooltip.textContent.includes('Statistics source: Spine · Ethernet1'));
+handlers.get('snmp_metrics')({map_id:1,interfaces:[{interface_id:1,metrics:{state:'down',rx_bps:12e6,tx_bps:84e6,observed_at:now}}]});runFrame();
+assert.equal(edge.style('label'),`${before.label}\nDOWN`,'A down port never retains its old traffic label');
+now+=181;expire();runFrame();
+assert.equal(edge.style('label'),`${before.label}\nNo data`,'Expired traffic must disappear');
+assert.deepEqual(edge.data(),before,'Live captions never change topology data or manual geometry');
+assert.equal(changes,0);
+assert.deepEqual(cy.pan(),pan);assert.equal(cy.zoom(),zoom);
 dispose();
+assert.equal(edge.style('label'),before.label,'Disabling restores the original port label');
+assert.equal(edge.style('text-wrap'),'none');
 assert.equal(edge.style('line-color'), 'rgb(18,52,86)');
 cy.container = originalContainer;
 cy.destroy();
