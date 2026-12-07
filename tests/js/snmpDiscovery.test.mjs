@@ -104,4 +104,8 @@ assert.equal(controls['[role="status"]'].textContent,'No LLDP/CDP data for compa
 assert.ok(!badges.has('snmp-link-confirmed'));
 assert.ok(!badges.has('snmp-link-discrepancy'),'Missing neighbor data must remain a neutral state');
 assert.equal(manualButton.children.length,0,'Missing LLDP/CDP data must not mark the manual link as unconfirmed');
+listeners.get('snmp_discovery_updated')({map_id:1,device_id:1});
+await reply(requests.at(-1),{...body(false),status:'running',unavailable_protocols:['LLDP'],error:'Old failure'});
+assert.equal(controls['[role="status"]'].textContent,'Discovering neighbors…','A running job must not display errors from the previous result');
+assert.equal(controls['[data-discovery-results]'].children.length,0);
 stopReconciliation();

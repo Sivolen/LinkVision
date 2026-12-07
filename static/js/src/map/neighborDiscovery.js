@@ -58,7 +58,12 @@ export function initNeighborDiscovery(mapId) {
             complete:t('Поиск завершён','Discovery complete'),cancelled:t('Поиск отменён','Discovery cancelled'),
             failed:t('Ошибка обнаружения','Discovery failed'),idle:''};
         status.classList.toggle('text-danger',Boolean(body.error));
-        status.textContent = body.error || states[body.status] || '';
+        status.textContent = running ? states[body.status] : body.error || states[body.status] || '';
+        if(running){
+            status.classList.toggle('text-danger',false);
+            results.replaceChildren();
+            return;
+        }
         if(body.status==='complete' && body.scheduled){
             status.textContent+=t(' · по расписанию',' · scheduled');
             if(body.updated_at)status.textContent+=` · ${new Date(body.updated_at).toLocaleString()}`;
