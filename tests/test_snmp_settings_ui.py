@@ -65,6 +65,8 @@ def test_device_defaults_are_real_inherited_values_without_secrets(
     assert "not-for-ui" not in response.get_data(as_text=True)
     html = client.get(f'/map/{map_ids["Own Map"]}').get_data(as_text=True)
     assert 'class="snmp-settings snmp-device-settings"' in html
+    assert '<details class="snmp-settings snmp-device-settings"' in html
+    assert html.index('id="inspectorSettingsForm"') < html.index('class="snmp-settings snmp-device-settings"'), "Device identity precedes optional SNMP settings"
     assert "data-snmp-interface-search" in html
     assert "data-snmp-lag-panel" not in html
     assert "data-snmp-save" not in html, "Monitoring is saved automatically without a second Save button"

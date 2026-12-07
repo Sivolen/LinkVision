@@ -268,17 +268,20 @@
         </section>
         {% if can_edit %}
         <section class="map-inspector-settings-section">
-            {% set snmp_scope = 'device' %}{% include 'snmp_settings.html' %}
             <form id="inspectorSettingsForm">
+                <h3 class="inspector-settings-title">{{ 'Device' if current_locale == 'en' else 'Устройство' }}</h3>
                 <label>{{ _('Имя') }} *<input type="text" id="inspectorEditName" required></label>
                 <div class="map-inspector-ip-fields"><span>{{ _('IP-адреса') }}</span><div id="inspectorEditIps"></div><button type="button" id="inspectorAddIp" class="map-inspector-add-ip"><i class="fas fa-plus" aria-hidden="true"></i> {{ _('Добавить IP') }}</button></div>
+                <div class="inspector-field-grid">
                 <label>{{ _('Тип устройства') }} *<select id="inspectorEditType" required></select></label>
                 <label>{{ _('Группа') }}<select id="inspectorEditGroup"></select></label>
+                </div>
                 <label>{{ _('Профиль качества связи') }}<select id="inspectorEditQualityProfile"></select></label>
                 <label>{{ _('Размер шрифта (px)') }}<input type="number" id="inspectorEditFontSize" min="8" max="48" step="1"></label>
                 <label class="map-inspector-check"><input type="checkbox" id="inspectorEditMonitoring"> {{ _('Мониторинг включён') }}</label>
                 <button type="submit" id="inspectorSave" class="map-inspector-save">{{ _('Сохранить') }}</button>
             </form>
+            {% set snmp_scope = 'device' %}{% include 'snmp_settings.html' %}
         </section>
         {% endif %}
         </div>

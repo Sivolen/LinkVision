@@ -248,7 +248,14 @@ export function initSnmpSettings(root = document) {
                 return true;
             } catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=error.message;return false;}
         };
-        section.addEventListener('toggle', event => { if(event.target===section && isOpen())load(); });
+        section.addEventListener('toggle', event => {
+            if(event.target!==section || !isOpen())return;
+            if(loadedDevice!==section.dataset.deviceId)load();
+            else {
+                const device=section.dataset.deviceId,token=sequence;
+                refreshInventory(device,token).catch(error=>{if(token===sequence && device===section.dataset.deviceId && inventoryState)inventoryState.textContent=error.message;});
+            }
+        });
         section.addEventListener('snmp-device-changed', () => { ++sequence; loadedDevice=null; fields.replaceChildren();inventoryRows=[];inventoryCanEdit=false;interfaceLimit=25;if(search)search.value='';paintInterfaces();if(inventoryState)inventoryState.textContent='';const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=false;if(isOpen()) load(); });
         if(section.dataset.snmpScope!=='global'){
             const reloadPermissions=()=>{if(section.dataset.deviceId && isOpen())load();};

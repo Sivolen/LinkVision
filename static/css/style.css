@@ -5134,3 +5134,36 @@ polyline.quality-chart-line,
 :is(.map-device-inspector, #linkModal) input::placeholder { color:var(--text-secondary); opacity:.8; }
 .map-device-inspector .discovery-summary { color:var(--text-primary); background:var(--bg-primary); border:1px solid var(--border-color); border-radius:8px; padding:9px 11px; margin:10px 0; line-height:1.6; overflow-wrap:anywhere; }
 .map-device-inspector .discovery-confirmed > summary { color:var(--text-secondary); }
+
+/* Settings read in order: device identity, then optional SNMP access and ports. */
+.map-inspector-settings-section { display:grid; gap:16px; }
+.map-inspector-settings-section > #inspectorSettingsForm { gap:12px; }
+.inspector-settings-title { margin:0 0 2px; font-size:.9rem; font-weight:650; color:var(--text-primary); }
+.inspector-field-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:end; }
+.inspector-field-grid > label { min-width:0; margin:0; }
+.map-inspector-settings-section #inspectorSave { margin-top:2px; }
+.map-inspector-settings-section details.snmp-device-settings { padding:0; overflow:hidden; background:var(--bg-secondary); }
+details.snmp-device-settings > .snmp-device-heading { list-style:none; margin:0; padding:12px; cursor:pointer; font-size:.83rem; }
+details.snmp-device-settings > .snmp-device-heading::-webkit-details-marker { display:none; }
+details.snmp-device-settings > .snmp-device-heading > span:first-child { min-width:0; }
+.snmp-device-heading > .snmp-settings-chevron { flex:0 0 auto; margin:0 0 0 auto; font-size:.65rem; color:var(--text-secondary); transition:transform .15s ease; }
+details.snmp-device-settings[open] > .snmp-device-heading > .snmp-settings-chevron { transform:rotate(180deg); }
+details.snmp-device-settings > .snmp-form { padding:0 12px 12px; }
+details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12px; }
+.snmp-device-settings .snmp-device-fields .snmp-access-panel > :is(h3,.snmp-section-note) { display:none; }
+.snmp-device-settings .snmp-section-note { margin-bottom:10px; }
+.snmp-device-settings .snmp-inventory-toolbar { flex-wrap:wrap; gap:8px; }
+.snmp-device-settings .snmp-inventory-toolbar input { flex:1 1 150px; width:0; }
+.snmp-device-settings .snmp-inventory-toolbar .btn { flex:0 0 auto; }
+.snmp-device-settings .snmp-actions .btn { flex:1 1 125px; }
+.snmp-device-settings .snmp-individual-access > summary { font-size:.78rem; padding:6px 0; }
+.snmp-device-settings .snmp-inventory-state:empty { display:none; }
+.snmp-device-settings .snmp-inventory-state { margin:8px 0; font-size:.73rem; }
+.map-inspector-settings-section .form-check-input { flex:0 0 auto; margin-top:0; }
+@media (max-width:380px) { .inspector-field-grid { grid-template-columns:minmax(0,1fr); } }
+
+.snmp-device-settings [hidden] { display:none !important; }
+
+.snmp-device-settings .snmp-config-field { grid-column:1/-1; }
+.snmp-device-settings .snmp-config-field:is([data-snmp-field="timeout"],[data-snmp-field="retries"]) { grid-column:auto; }
+.snmp-device-settings .snmp-polling-panel > .snmp-section-note { display:none; }

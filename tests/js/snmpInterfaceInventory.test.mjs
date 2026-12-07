@@ -11,6 +11,7 @@ class Element extends EventTarget {
 }
 const section=new Element(),form=new Element('form'),fields=new Element(),list=new Element(),search=new Element('input'),submit=new Element('button'),output=new Element();
 const searchLabel=new Element(),help=new Element(),count=new Element(),refresh=new Element('button');
+section.tagName='DETAILS';section.open=false;
 section.dataset={snmpScope:'device',deviceId:'1'};
 section.controls={'form':form,'output':output,'.snmp-fields':fields,'.snmp-interface-list':list,'[data-snmp-interface-search]':search,'[data-snmp-interface-search-label]':searchLabel,'#snmpInventoryHelp':help,'[data-snmp-interface-count]':count,'.snmp-interfaces':refresh};
 form.controls={'[type="submit"]':submit};
@@ -35,11 +36,18 @@ globalThis.fetch=async (url,options={})=>{
 };
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
 initSnmpSettings(root);section.dispatchEvent(new Event('snmp-device-changed'));await settle();
+assert.equal(profileRequests,0,'Collapsed SNMP settings do not load configuration');
+section.open=true;section.dispatchEvent(new Event('toggle'));await settle();
 assert.equal(search.hidden,true,'Empty inventory has no search field');
 assert.equal(searchLabel.hidden,true);assert.equal(help.hidden,true);assert.equal(count.hidden,true);
 inventory=rows();section.dispatchEvent(new Event('snmp-device-changed'));await settle();
 assert.equal(search.hidden,false);assert.equal(help.hidden,false);
 assert.equal(list.children.length,2);
+const loadedProfileRequests=profileRequests, existingFields=fields.children[0];
+section.open=false;section.dispatchEvent(new Event('toggle'));
+section.open=true;section.dispatchEvent(new Event('toggle'));await settle();
+assert.equal(profileRequests,loadedProfileRequests,'Reopening the settings does not overwrite unsaved profile fields');
+assert.equal(fields.children[0],existingFields);
 assert.equal(list.children[0].children[0].children[0].textContent,'Eth-Trunk1 · LAG','Aggregates are shown first');
 search.value='uplink';search.dispatchEvent(new Event('input'));
 assert.equal(list.children.length,1,'Search includes the port alias');
