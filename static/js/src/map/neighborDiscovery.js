@@ -73,7 +73,7 @@ export function initNeighborDiscovery(mapId) {
             card.classList.toggle('snmp-link-discrepancy',differentPorts.has(card.dataset.linkId));
             if(body.status==='complete' && (confirmed.has(card.dataset.linkId) || differentPorts.has(card.dataset.linkId))){
                 const badge=document.createElement('span');badge.dataset.discoveryBadge='';badge.className='snmp-discovery-badge';
-                badge.textContent=confirmed.has(card.dataset.linkId)?t('Совпадает с LLDP/CDP','Matches LLDP/CDP')
+                badge.textContent=confirmed.has(card.dataset.linkId)?t('Связь подтверждена LLDP/CDP','Link confirmed by LLDP/CDP')
                     :differentPorts.has(card.dataset.linkId)?t('LLDP/CDP: отличаются порты','LLDP/CDP: different ports')
                     :t('Нет данных LLDP/CDP для сверки','No LLDP/CDP data for comparison');
                 card.querySelector('.snmp-neighbor-open')?.append(badge);
@@ -85,7 +85,7 @@ export function initNeighborDiscovery(mapId) {
             const count=body.neighbors?.length || 0;
             if(!count && !body.error)status.textContent=t('Нет данных LLDP/CDP для сверки','No LLDP/CDP data for comparison');
             summary.textContent=count
-                ? t(`Найдено соседей: ${count}. Совпадения отмечены в связях выше. Новые связи и расхождения показаны ниже. Для статистики существующей связи нажмите SNMP, обновите интерфейсы и включите контроль нужного порта.`,`Neighbors found: ${count}. Matches are marked in the links above. New links and discrepancies appear below. For an existing link, select SNMP, refresh interfaces and enable monitoring for the desired port.`)
+                ? t(`Найдено соседей: ${count}. Найденные связи показаны ниже. Совпадения отмечены в текущем списке связей. Для статистики существующей связи нажмите SNMP, обновите интерфейсы и включите контроль нужного порта.`,`Neighbors found: ${count}. Discovered links are shown below. Matches are marked in the existing link list. For an existing link, select SNMP, refresh interfaces and enable monitoring for the desired port.`)
                 : t('Связи выше заданы на схеме. Оборудование не вернуло соседей LLDP/CDP для сравнения. Доступность портов и трафик смотрите через кнопку SNMP у связи.','The links above are configured on the map. The device returned no LLDP/CDP neighbors for comparison. Use the SNMP button on a link to view port status and traffic.');
             results.append(summary);
         }
@@ -104,7 +104,6 @@ export function initNeighborDiscovery(mapId) {
         ignoredSummary.textContent = t(`Игнорируемые: ${ignoredCount}`,`Ignored: ${ignoredCount}`);
         ignored.append(ignoredSummary);
         for (const [index,row] of (body.neighbors || []).entries()) {
-            if(row.status==='confirmed' && !row.ignored)continue;
             const item = document.createElement('div');
             item.dataset.result = '';
             item.className = 'discovery-result';
@@ -164,6 +163,21 @@ export function initNeighborDiscovery(mapId) {
                 };
                 updateLabel.append(update);item.append(updateLabel,rebindLabel);
                 select.addEventListener('input',updateChoices);update.addEventListener('change',()=>{checkbox.checked=false;rebind.checked=false;rebindLabel.hidden=!update.value;});updateChoices();
+                const apply=document.createElement('button');apply.type='button';apply.className='btn btn-primary btn-sm align-self-start';
+                apply.textContent=t('Создать связь','Create link');
+                update.addEventListener('change',()=>{apply.textContent=update.value?t('Обновить связь','Update link'):t('Создать связь','Create link');});
+                apply.addEventListener('click',async()=>{
+                    const target=Number(select.value);
+                    if(!nodeIds.has(String(target))){status.textContent=t('Выберите существующее устройство или нажмите «Создать устройство».','Choose an existing device or select Create device.');return;}
+                    apply.disabled=true;
+                    try{
+                        await topology.start(Number(deviceId),body,[{index,target_device_id:target,
+                            ...(update.value?{update_link_id:Number(update.value),rebind_snmp:rebind.checked===true}:{})}]);
+                    }catch(error){status.textContent=error.message;}
+                    finally{apply.disabled=false;}
+                });
+                item.append(apply);
+
             }
             if (window.canEditMap === true && body.status === 'complete') {
                 if (!row.ignored && !row.target_device_id && (row.candidates || []).length < 2) {
