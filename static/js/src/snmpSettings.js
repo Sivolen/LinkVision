@@ -63,7 +63,7 @@ export function initSnmpSettings(root = document) {
             if(!list)return;
             const namesById=new Map(inventoryRows.map(row=>[row.id,row.name]));
             const term=(search?.value || '').trim().toLocaleLowerCase();
-            const rows=inventoryRows.filter(row=>`${row.name} ${row.description} ${row.mac}`.toLocaleLowerCase().includes(term));
+            const rows=inventoryRows.filter(row=>`${row.name} ${row.description} ${row.details.alias || ''} ${row.mac}`.toLocaleLowerCase().includes(term)).sort((a,b)=>Number(!!b.details.lag?.is_aggregate)-Number(!!a.details.lag?.is_aggregate));
             list.replaceChildren();
             const count=section.querySelector('[data-snmp-interface-count]');if(count)count.textContent=String(inventoryRows.length);
             if(!rows.length){const empty=document.createElement('p');empty.className='snmp-section-note';empty.textContent=term?text('Интерфейсы не найдены','No matching interfaces'):text('Список ещё не получен. Нажмите «Обновить».','No inventory yet. Select Refresh.');list.append(empty);}
@@ -77,10 +77,15 @@ export function initSnmpSettings(root = document) {
                 const caption=document.createElement('span');caption.className='snmp-port-name';caption.textContent=(row.name || row.description)+(row.details.lag?.is_aggregate?' · LAG':'');caption.title=row.description || row.name;
                 const state=document.createElement('span');state.className='snmp-port-state';state.textContent=stateLabel(row.metrics.state,text);
                 const rate=document.createElement('small');rate.textContent=rateLabel(row.speed_override ?? row.details.speed_bps,text);
-                summary.append(toggle,caption,state,rate);
+                const monitoring=document.createElement('label');monitoring.className='snmp-port-monitor';
+                const monitoringCaption=document.createElement('span');monitoringCaption.textContent=text('Мониторинг интерфейса','Monitor interface');
+                monitoring.append(toggle,monitoringCaption);
+                monitoring.addEventListener('click',event=>event.stopPropagation());
+                summary.append(caption,state,rate,monitoring);
                 const body=document.createElement('div');body.className='snmp-port-options';
                 if(row.description && row.description!==row.name){const note=document.createElement('p');note.textContent=row.description;body.append(note);}
-                if(row.details.lag){const membership=document.createElement('p');membership.textContent=text('Участники: ','Members: ')+(row.details.lag.member_ids || []).map(id=>namesById.get(id) || String(id)).join(', ');body.append(membership);}
+                if(row.details.alias && row.details.alias!==row.description){const alias=document.createElement('p');alias.textContent=row.details.alias;body.append(alias);}
+                if(row.details.lag?.is_aggregate){const membership=document.createElement('p');const members=(row.details.lag.member_ids || []).map(id=>namesById.get(id) || String(id));membership.textContent=members.length?text('Участники: ','Members: ')+members.join(', '):text('Состав портов не получен по SNMP','Port membership was not retrieved via SNMP');body.append(membership);}
                 const speedLabel=document.createElement('label');speedLabel.className='form-label small';speedLabel.textContent=text('Скорость вручную, бит/с','Speed override, bps');
                 const speed=document.createElement('input');speed.type='number';speed.min='1';speed.max='10000000000000';speed.className='form-control form-control-sm';speed.value=row.speed_override ?? '';speed.placeholder=String(row.details.speed_bps || 'N/A');
                 speedLabel.append(speed);body.append(speedLabel);line.append(summary,body);
@@ -99,6 +104,7 @@ export function initSnmpSettings(root = document) {
                     toggle.disabled = true;
                     try {
                         await request(`/api/interfaces/${row.id}/snmp/monitor`, {method:'PUT',body:JSON.stringify({enabled})});
+                        row.monitoring_enabled=enabled;
                     } catch(error) {
                         toggle.checked = !enabled;
                         if (device === section.dataset.deviceId) output.textContent = error.message;
@@ -134,11 +140,10 @@ export function initSnmpSettings(root = document) {
         const showLagComparison = comparison => {
             let panel=section.querySelector('[data-lag-comparison]');
             if(!panel){panel=document.createElement('details');panel.dataset.lagComparison='';panel.className='snmp-lag-comparison small';section.querySelector('[data-snmp-lag-panel]')?.append(panel);}
-            panel.replaceChildren();panel.hidden=!comparison || comparison.status==='unknown';
+            panel.replaceChildren();panel.hidden=!comparison || comparison.status!=='changed';
             if(panel.hidden)return;
             const heading=document.createElement('summary');
-            heading.textContent=comparison.status==='incomplete'?text('Объединённые порты (LAG): неполные данные','Aggregated ports (LAG): incomplete data'):comparison.status==='changed'?text('Объединённые порты (LAG): состав изменился','Aggregated ports (LAG): membership changed'):text('Объединённые порты (LAG): состав подтверждён','Aggregated ports (LAG): membership confirmed');panel.append(heading);
-            const explanation=document.createElement('p');explanation.className='text-muted mb-2';explanation.textContent=text('LAG объединяет несколько физических портов в один логический интерфейс. Здесь показаны изменения состава портов по данным SNMP.','LAG combines physical ports into one logical interface. This section shows membership changes reported by SNMP.');panel.append(explanation);
+            heading.textContent=text('Изменился состав LAG','LAG membership changed');panel.append(heading);
             for(const change of comparison.changes){
                 const row=document.createElement('div');
                 row.textContent=change.name+(change.created?text(' · новый агрегат',' · new aggregate'):change.missing?text(' · агрегат не обнаружен',' · aggregate not found'):'')+(change.added.length?text(' · добавлены: ',' · added: ')+change.added.join(', '):'')+(change.removed.length?text(' · отсутствуют: ',' · missing: ')+change.removed.join(', '):'');panel.append(row);

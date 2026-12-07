@@ -5036,12 +5036,13 @@ polyline.quality-chart-line,
 .snmp-inventory-toolbar input { min-width:0; }
 .snmp-inventory-toolbar .btn { white-space:nowrap; }
 .snmp-port-row { margin-top:5px; border:1px solid var(--border-color); border-radius:7px; overflow:hidden; }
-.snmp-port-row > summary { display:grid; grid-template-columns:16px minmax(0,1fr) auto; gap:4px 8px; padding:9px; cursor:pointer; align-items:center; list-style:none; }
+.snmp-port-row > summary { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; padding:9px; cursor:pointer; align-items:center; list-style:none; }
 .snmp-port-row > summary::-webkit-details-marker { display:none; }
-.snmp-port-row > summary > input { grid-row:1/3; margin:0; }
+.snmp-port-row > summary > .snmp-port-monitor { grid-column:1/-1; grid-row:3; display:flex; flex-direction:row; align-items:center; gap:7px; margin:3px 0 0; font-size:.72rem; cursor:pointer; }
+.snmp-port-monitor input { flex:0 0 auto; margin:0 !important; }
 .snmp-port-name { font-size:.78rem; font-weight:600; overflow-wrap:anywhere; }
-.snmp-port-state { grid-column:2; grid-row:2; font-size:.7rem; color:var(--text-secondary); }
-.snmp-port-row > summary > small { grid-column:3; grid-row:1/3; white-space:nowrap; }
+.snmp-port-state { grid-column:1; grid-row:2; font-size:.7rem; color:var(--text-secondary); }
+.snmp-port-row > summary > small { grid-column:2; grid-row:1/3; white-space:nowrap; }
 .snmp-port-row > summary:hover { background:var(--bg-primary); }
 .snmp-port-options { border-top:1px solid var(--border-color); padding:10px; overflow-wrap:anywhere; }
 .snmp-port-options p { margin:0 0 8px; }

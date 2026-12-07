@@ -12,11 +12,12 @@
 {% if not snmp_global %}
 <details class="snmp-inventory">
 <summary>{{ 'Interfaces' if snmp_en else 'Интерфейсы' }} <span data-snmp-interface-count>0</span></summary>
-<div class="snmp-inventory-toolbar"><input type="search" class="form-control form-control-sm" data-snmp-interface-search aria-label="{{ 'Search interfaces' if snmp_en else 'Поиск интерфейсов' }}" placeholder="{{ 'Search by name or description' if snmp_en else 'Поиск по имени или описанию' }}"><button type="button" class="btn btn-outline-secondary btn-sm snmp-interfaces" title="{{ _('Обновить интерфейсы') }}" aria-label="{{ _('Обновить интерфейсы') }}"><i class="fas fa-sync-alt" aria-hidden="true"></i> {{ 'Refresh interfaces' if snmp_en else 'Обновить интерфейсы' }}</button></div>
-<p class="small text-muted mt-2">{{ 'Interfaces are read from the device via SNMP. Refresh to retrieve the current list; use search to filter it.' if snmp_en else 'Список получен с устройства по SNMP. Обновление запрашивает актуальные интерфейсы, поиск фильтрует список.' }}</p>
+<label for="snmpInterfaceSearch" class="form-label small mt-2">{{ 'Find a port in the list' if snmp_en else 'Найти порт в списке' }}</label>
+<div class="snmp-inventory-toolbar"><input id="snmpInterfaceSearch" aria-describedby="snmpInventoryHelp" type="search" class="form-control form-control-sm" data-snmp-interface-search aria-label="{{ 'Search interfaces' if snmp_en else 'Поиск интерфейсов' }}" placeholder="{{ 'Port name, description or MAC' if snmp_en else 'Имя порта, описание или MAC' }}"><button type="button" class="btn btn-outline-secondary btn-sm snmp-interfaces" title="{{ _('Обновить интерфейсы') }}" aria-label="{{ _('Обновить интерфейсы') }}"><i class="fas fa-sync-alt" aria-hidden="true"></i> {{ 'Refresh interfaces' if snmp_en else 'Обновить интерфейсы' }}</button></div>
+<p id="snmpInventoryHelp" class="small text-muted mt-2">{{ 'Search filters the list below, for example 100GE1/0/1 or Eth-Trunk. “Monitor interface” enables separate statistics collection, even without a map link. Changes are saved immediately.' if snmp_en else 'Поиск фильтрует список ниже, например по 100GE1/0/1 или Eth-Trunk. «Мониторинг интерфейса» включает отдельный сбор статистики, даже без связи на карте. Изменения сохраняются сразу.' }}</p>
 <div class="small snmp-inventory-state" aria-live="polite"></div>
-<div data-snmp-lag-panel></div>
 <div class="snmp-interface-list small"></div>
+<div data-snmp-lag-panel></div>
 <button type="button" class="btn btn-outline-secondary btn-sm snmp-interface-more" hidden>{{ 'Show more' if snmp_en else 'Показать ещё' }}</button>
 </details>
 {% endif %}

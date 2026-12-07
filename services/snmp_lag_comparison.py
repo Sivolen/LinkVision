@@ -51,7 +51,7 @@ def observe(row, *, now=None):
         # observed aggregates disappeared. Preserve the accepted baseline.
         current["complete"] = False
     current["observed_at"] = time.time() if now is None else now
-    if current["complete"] and "baseline" not in memo:
+    if current["complete"] and current["groups"] and "baseline" not in memo:
         memo["baseline"] = current
     memo["current"] = current
     row.alert_state = {**(row.alert_state or {}), "lag_inventory": memo}
@@ -61,7 +61,8 @@ def observe(row, *, now=None):
 def describe(row):
     memo = (row.alert_state or {}).get("lag_inventory", {}) if row else {}
     baseline, current = memo.get("baseline"), memo.get("current")
-    if not current:
+    if not current or (not current["groups"] and not (baseline or {}).get("groups")):
+        # An empty observation is no evidence that a device has no LAGs.
         return dict(status="unknown", changes=[])
     changes = []
     if baseline:

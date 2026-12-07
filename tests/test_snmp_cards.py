@@ -206,3 +206,17 @@ def test_lag_accept_api_permissions_and_stale_fingerprint(app, client, login, ma
         client.post(f"/api/devices/{viewer}/snmp/lag/accept", json={}).status_code
         == 403
     )
+
+
+def test_empty_lag_observation_does_not_confirm_membership(app, map_ids):
+    did, _ = seed(app, map_ids["Own Map"])
+    with app.app_context():
+        row = SnmpDeviceSchedule(device_id=did, next_inventory=0, next_discovery=0)
+        db.session.add(row)
+        snmp_interfaces.reconcile_inventory(did, inventory()[1:])
+        assert comparison.observe(row)["status"] == "unknown"
+        assert "baseline" not in row.alert_state["lag_inventory"]
+        # Existing empty baselines from older versions also cannot confirm a LAG.
+        memo = row.alert_state["lag_inventory"]
+        row.alert_state = {"lag_inventory": {**memo, "baseline": memo["current"]}}
+        assert comparison.describe(row)["status"] == "unknown"
