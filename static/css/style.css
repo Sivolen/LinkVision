@@ -5051,7 +5051,6 @@ polyline.quality-chart-line,
 @media(max-width:1050px) { .snmp-settings-grid { grid-template-columns:minmax(0,1fr); } .snmp-scope-panel { grid-column:auto; } }
 @media(max-width:575px) { .snmp-config-panel { padding:16px; } .snmp-config-fields,.snmp-schedule-panel,.snmp-alert-panel { grid-template-columns:minmax(0,1fr); } }
 
-.snmp-lag-comparison > summary { cursor:pointer; font-weight:600; }
 .snmp-secret-caption { margin:0; }
 .snmp-settings label.snmp-secret-clear { display:flex; flex-direction:row; align-items:flex-start; gap:6px; font-size:.7rem; font-weight:400; }
 .snmp-settings label.snmp-secret-clear input { flex:0 0 auto; margin:2px 0 0 !important; }

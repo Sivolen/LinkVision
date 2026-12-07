@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { initLinkSnmp } from '../../static/js/src/modal/snmpLink.js';
 class Element extends EventTarget {
     constructor(tag='div'){super();this.tag=tag;this.children=[];this.dataset={};this.value='';this.options=[];this.disabled=false;this.checked=false;this.style={};}
+    setAttribute(){}
     append(...items){this.children.push(...items);}
     replaceChildren(...items){this.children=[...items];if(this.tag==='select')this.options=[...items];}
     add(option){this.options.push(option);}
@@ -28,23 +29,24 @@ root.controls={'[data-snmp-endpoints]':endpoints,'[data-snmp-status]':status,'[d
     '[data-snmp-period]':period,'[data-snmp-chart-type]':type,'[data-snmp-save]':save};
 const generalTab=new Element('button'), monitoringTab=new Element('button');
 let selectedTab=null;
+root.classList={contains:()=>selectedTab===monitoringTab};
 globalThis.bootstrap={Tab:{getOrCreateInstance:tab=>({show(){selectedTab=tab;tab.dispatchEvent(new Event('shown.bs.tab'));}})}};
 const ids={linkGeneralTab:generalTab,linkMonitoringTab:monitoringTab,linkModal:modal,linkSnmpSection:root,link_id:{value:'link_1'},link_source:{value:'1'},link_target:{value:'2'}};
 globalThis.document={documentElement:{lang:'en'},getElementById:id=>ids[id],querySelector:()=>null,
     createElement:tag=>new Element(tag),createTextNode:text=>({textContent:text})};
 globalThis.Option=class {constructor(text,value){this.textContent=text;this.value=value;}};
 globalThis.window={canEditMap:true,dragLocked:false};
-globalThis.setTimeout=()=>1;globalThis.clearTimeout=()=>{};
-let stored={},writes=0,fail=false;
+let scheduled=null;globalThis.setTimeout=callback=>{scheduled=callback;return 1;};globalThis.clearTimeout=()=>{};
+let stored={},writes=0,fail=false,operational='up',historyQueries=0;
 globalThis.fetch=async (url,options={})=>{
     let body;
     if(options.method==='PUT'){
         writes++;
         if(fail)return {ok:false,json:async()=>({error:'Save failed'})};
         stored=JSON.parse(options.body);body={endpoints:stored};
-    }else if(url.includes('/history?'))body={points:[]};
+    }else if(url.includes('/history?')){historyQueries++;body={points:[],segments:[],aggregated:false};}
     else if(url.includes('/devices/'))body={interfaces:[{id:url.includes('/1/')?11:22,name:'Ethernet1',active:true,details:{}}]};
-    else body={endpoints:structuredClone(stored)};
+    else body={endpoints:Object.fromEntries(Object.entries(stored).map(([key,value])=>[key,{...value,metrics:{state:operational}}]))};
     return {ok:true,json:async()=>body};
 };
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
@@ -62,6 +64,11 @@ side=endpoints.querySelectorAll('[data-side]')[0];assert.equal(side.querySelecto
 bootstrap.Tab.getOrCreateInstance(monitoringTab).show();
 bootstrap.Tab.getOrCreateInstance(generalTab).show();
 assert.equal(side.querySelector('input').checked,true,'Switching tabs preserves monitoring settings');
+bootstrap.Tab.getOrCreateInstance(monitoringTab).show();type.value='states';type.dispatchEvent(new Event('change'));await settle();
+const beforeTransition=historyQueries;operational='down';scheduled();await settle();
+assert.ok(historyQueries>beforeTransition,'UP/DOWN changes refresh the visible state history');
+const unchanged=historyQueries;scheduled();await settle();
+assert.equal(historyQueries,unchanged,'Unchanged states do not repeatedly query history');
 fail=true;side.querySelector('input').checked=false;side.querySelector('input').dispatchEvent(new Event('change'));await settle();
 assert.equal(side.querySelector('input').checked,true,'Failed save restores the last persisted checkbox state');
 assert.equal(status.textContent,'Save failed');assert.ok(writes>=3);

@@ -66,6 +66,9 @@ def test_device_defaults_are_real_inherited_values_without_secrets(
     html = client.get(f'/map/{map_ids["Own Map"]}').get_data(as_text=True)
     assert 'class="snmp-settings snmp-device-settings"' in html
     assert "data-snmp-interface-search" in html
+    assert "data-snmp-lag-panel" not in html
+    inventory = html.index('<details class="snmp-inventory">')
+    assert html.rfind('</form>', 0, inventory) > html.rfind('<form', 0, inventory), "Port monitoring is separate from the access form"
 
 
 def test_save_secret_then_update_without_deleting_it(app, client, login, map_ids):

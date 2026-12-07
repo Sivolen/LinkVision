@@ -31,13 +31,19 @@ export function initDeviceInspector(cy) {
             tab.setAttribute('aria-selected', String(active));
         });
     };
-    const onTabClick = event => selectTab(event.currentTarget.dataset.inspectorTab);
+    const onTabClick = event => {
+        const name=event.currentTarget.dataset.inspectorTab;
+        selectTab(name);
+        if(name==='history')loadHistory(1);
+    };
     tabs.forEach(tab => tab.addEventListener('click', onTabClick));
     let currentNode = null;
     let request = null;
     let requestId = 0;
     let copyFeedbackTimer = null;
     let linksRefreshTimer = null;
+    let historyRefreshTimer = null;
+    let lastAvailability = null;
     let linksRequestId = 0;
     let settingsReady = false;
     let saving = false;
@@ -145,6 +151,22 @@ export function initDeviceInspector(cy) {
         row.append(input, remove);
         ipFields.append(row);
     };
+    const renderRecentEvents = history => {
+        const events = field('inspectorEvents');
+        events.replaceChildren();
+        field('inspectorEventsSection').hidden = history.length === 0;
+        history.forEach(item => {
+            const row = document.createElement('div');
+            const status = document.createElement('span');
+            status.className = 'map-inspector-event-status';
+            status.dataset.status = item.new_status || 'unknown';
+            status.textContent = statusLabel(item.new_status === 'true' ? 'up' : item.new_status === 'false' ? 'down' : item.new_status);
+            const time = document.createElement('time');
+            time.textContent = formatDate(item.timestamp);
+            row.append(status, time);
+            events.appendChild(row);
+        });
+    };
     const renderHistory = (items, page, pages) => {
         if (!historyBox) return;
         historyBox.replaceChildren();
@@ -180,6 +202,7 @@ export function initDeviceInspector(cy) {
             if (historyId !== historyRequestId || currentNode !== node || panel.hidden) return;
             const items = Array.isArray(data) ? data.slice((page - 1) * 10, page * 10) : (data.items || []);
             const pages = Array.isArray(data) ? Math.max(1, Math.ceil(data.length / 10)) : (data.pages || 1);
+            if(page===1)renderRecentEvents(items.slice(0,3));
             renderHistory(items, Array.isArray(data) ? page : (data.page || page), pages);
         } catch (_) {
             if (historyId === historyRequestId && currentNode === node && !panel.hidden) historyBox.textContent = t('common.loadError');
@@ -329,21 +352,7 @@ export function initDeviceInspector(cy) {
             renderQualityPreview(chart, details.quality_history, details);
             document.dispatchEvent(new CustomEvent('linkvision:inspector-device', {detail:{id:node.id()}}));
             populateSettings(details, node, id);
-            const events = field('inspectorEvents');
-            events.replaceChildren();
-            const history = Array.isArray(details.history?.items) ? details.history.items.slice(0, 3) : [];
-            field('inspectorEventsSection').hidden = history.length === 0;
-            history.forEach(item => {
-                const row = document.createElement('div');
-                const status = document.createElement('span');
-                status.className = 'map-inspector-event-status';
-                status.dataset.status = item.new_status || 'unknown';
-                status.textContent = statusLabel(item.new_status);
-                const time = document.createElement('time');
-                time.textContent = formatDate(item.timestamp);
-                row.append(status, time);
-                events.appendChild(row);
-            });
+            renderRecentEvents(Array.isArray(details.history?.items)?details.history.items.slice(0,3):[]);
             if(linksToken===linksRequestId)renderNeighbors(node,Array.isArray(details.neighbors)?details.neighbors:[]);
         } catch (error) {
             if (error.name === 'AbortError' || id !== requestId) return;
@@ -359,6 +368,8 @@ export function initDeviceInspector(cy) {
             || pointer?.ctrlKey || pointer?.metaKey || pointer?.shiftKey
         ) return;
         currentNode = node;
+        lastAvailability=node.data('status');
+        clearTimeout(historyRefreshTimer);
         selectTab(tab);
         settingsReady = false;
         setSettingsEnabled(false);
@@ -372,6 +383,8 @@ export function initDeviceInspector(cy) {
     const hide = () => {
         requestId++;
         historyRequestId++;
+        clearTimeout(historyRefreshTimer);
+        lastAvailability=null;
         settingsReady = false;
         request?.abort();
         panel.hidden = true;
@@ -471,6 +484,12 @@ export function initDeviceInspector(cy) {
     const onData = event => {
         if (currentNode !== event.target) return;
         renderNode(currentNode);
+        const availability=currentNode.data('status');
+        if(availability!==lastAvailability){
+            lastAvailability=availability;
+            clearTimeout(historyRefreshTimer);
+            historyRefreshTimer=setTimeout(()=>{if(currentNode && !panel.hidden)loadHistory(historyState.page);},100);
+        }
         onQualityMeasurements(event);
     };
     const onModeChange = event => { if (event.detail.mode !== 'pan') hide(); };

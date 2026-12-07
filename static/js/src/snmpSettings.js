@@ -126,7 +126,6 @@ export function initSnmpSettings(root = document) {
                 renderInterfaces(result.interfaces);
                 const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=true;
                 showInventoryState(result.refresh);
-                showLagComparison(result.lag_comparison);
                 output.textContent=text('Список обновлён','Inventory updated');
             } catch(error) {if(device===section.dataset.deviceId) output.textContent=error.message;}
             finally {button.disabled=false;}
@@ -137,31 +136,10 @@ export function initSnmpSettings(root = document) {
             const names={idle:text('Не запускалось','Not started'),queued:text('В очереди','Queued'),running:text('Обновляется…','Refreshing…'),complete:text('Обновлено','Updated'),failed:text('Ошибка обновления','Refresh failed'),cancelled:text('Отменено','Cancelled'),unsupported:text('IF-MIB не поддерживается','IF-MIB unsupported')};
             inventoryState.textContent=`${names[state.status] || state.status}${state.last_success?' · '+new Date(state.last_success*1000).toLocaleString():''}${state.error?' · '+state.error:''}`;
         };
-        const showLagComparison = comparison => {
-            let panel=section.querySelector('[data-lag-comparison]');
-            if(!panel){panel=document.createElement('details');panel.dataset.lagComparison='';panel.className='snmp-lag-comparison small';section.querySelector('[data-snmp-lag-panel]')?.append(panel);}
-            panel.replaceChildren();panel.hidden=!comparison || comparison.status!=='changed';
-            if(panel.hidden)return;
-            const heading=document.createElement('summary');
-            heading.textContent=text('Изменился состав LAG','LAG membership changed');panel.append(heading);
-            for(const change of comparison.changes){
-                const row=document.createElement('div');
-                row.textContent=change.name+(change.created?text(' · новый агрегат',' · new aggregate'):change.missing?text(' · агрегат не обнаружен',' · aggregate not found'):'')+(change.added.length?text(' · добавлены: ',' · added: ')+change.added.join(', '):'')+(change.removed.length?text(' · отсутствуют: ',' · missing: ')+change.removed.join(', '):'');panel.append(row);
-            }
-            if(comparison.observed_at){const time=document.createElement('div');time.textContent=new Date(comparison.observed_at*1000).toLocaleString();panel.append(time);}
-            if(comparison.status==='changed'){
-                const note=document.createElement('p');note.className='mb-1';note.textContent=text('Принятие меняет только эталон сверки. Связи карты и мониторинг не изменятся.','Accepting only changes the comparison baseline. Map links and monitoring are preserved.');
-                const button=document.createElement('button');button.type='button';button.className='btn btn-outline-secondary btn-sm';button.textContent=text('Принять текущий состав','Accept current membership');
-                const device=section.dataset.deviceId;
-                button.addEventListener('click',async()=>{button.disabled=true;try{const result=await request(`/api/devices/${device}/snmp/lag/accept`,{method:'POST',body:JSON.stringify({fingerprint:comparison.fingerprint})});if(device===section.dataset.deviceId)showLagComparison(result.lag_comparison);}catch(error){if(device===section.dataset.deviceId)output.textContent=error.message;}finally{button.disabled=false;}});
-                panel.append(note,button);
-            }
-        };
         const refreshInventory = async (device,token) => {
             const inventory=await request(`/api/devices/${device}/snmp/interfaces`);
             if(token!==sequence || device!==section.dataset.deviceId)return;
             showInventoryState(inventory.refresh);
-            showLagComparison(inventory.lag_comparison);
             const list=section.querySelector('.snmp-interface-list');
             if(!list.contains(document.activeElement))renderInterfaces(inventory.interfaces);
         };
@@ -246,11 +224,11 @@ export function initSnmpSettings(root = document) {
             } catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=error.message;return false;}
         };
         section.addEventListener('toggle', event => { if(event.target===section && isOpen())load(); });
-        section.addEventListener('snmp-device-changed', () => { ++sequence; loadedDevice=null; fields.replaceChildren();inventoryRows=[];interfaceLimit=25;if(search)search.value='';section.querySelector('[data-snmp-lag-panel]')?.replaceChildren();section.querySelector('.snmp-interface-list')?.replaceChildren();const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=false;if(isOpen()) load(); });
+        section.addEventListener('snmp-device-changed', () => { ++sequence; loadedDevice=null; fields.replaceChildren();inventoryRows=[];interfaceLimit=25;if(search)search.value='';section.querySelector('.snmp-interface-list')?.replaceChildren();const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=false;if(isOpen()) load(); });
         fields.addEventListener('change',()=>updateAccessVisibility(fields,!mode || mode.value==='individual'));
         if(section.dataset.snmpScope==='global')load();
         form.addEventListener('input',()=>{if(saveState)saveState.textContent=text('Есть несохранённые изменения','Unsaved changes');});
-        form.addEventListener('keydown',event=>{if(event.key==='Enter' && event.target.closest('.snmp-inventory') && event.target.tagName==='INPUT'){event.preventDefault();if(event.target.type!=='search')event.target.blur();}});
+        section.addEventListener('keydown',event=>{if(event.key==='Enter' && event.target.closest('.snmp-inventory') && event.target.tagName==='INPUT'){event.preventDefault();if(event.target.type!=='search')event.target.blur();}});
         form.addEventListener('submit', async event => {
             event.preventDefault();
             if(submit.disabled)return;

@@ -22,6 +22,8 @@ export function initLinkSnmp() {
     let timer = null;
     let historyRequest = 0;
     let liveRequest = 0;
+    let lastHistoryRefresh = 0;
+    let lastLiveStates = null;
     let saving = false;
     let savedEndpoints = {};
     const fetchJson = async (url,options={}) => {
@@ -36,6 +38,7 @@ export function initLinkSnmp() {
     for (const option of period.options) option.textContent = option.value === '1' ? t('Последний час','Last hour') : option.value === '24' ? t('Последние 24 часа','Last 24 hours') : option.value === '168' ? t('Последние 7 дней','Last 7 days') : option.value === '720' ? t('Последние 30 дней','Last 30 days') : t('Произвольный период','Custom period');
     const renderHistory = async token => {
         const historyGeneration = ++historyRequest;
+        lastHistoryRefresh=Date.now();
         charts.replaceChildren();
         status.textContent='';
         for (const section of endpoints.querySelectorAll('[data-side]')) {
@@ -91,6 +94,7 @@ export function initLinkSnmp() {
         try {
             const data = await fetchJson(`/api/links/${linkId}/snmp`);
             if (token!==generation || liveToken!==liveRequest) return;
+            const liveStates=[];
             for (const section of endpoints.querySelectorAll('[data-side]')) {
                 const side=data.endpoints[section.dataset.side];
                 const selected=section.querySelector('select').value;
@@ -100,6 +104,7 @@ export function initLinkSnmp() {
                     if (token!==generation || liveToken!==liveRequest || section.querySelector('select').value!==selected) continue;
                     metrics=value.metrics;
                 }
+                liveStates.push(`${section.dataset.side}:${selected}:${metrics.state}`);
                 const members=section.querySelector('[data-lag-members]');
                 const lag=metrics.lag;
                 members.hidden=!lag;
@@ -116,12 +121,19 @@ export function initLinkSnmp() {
                 }
                 renderLiveMetrics(section.querySelector('[data-live-metrics]'),metrics,t);
             }
+            const signature=liveStates.join('|');
+            const changed=lastLiveStates!==null && signature!==lastLiveStates;
+            lastLiveStates=signature;
+            if(root.classList?.contains('active') && period.value!=='custom'
+                && (Date.now()-lastHistoryRefresh>=60000 || (type.value==='states' && changed)))renderHistory(token);
         } catch(error) {if(token===generation && liveToken===liveRequest) status.textContent=error.message;}
         if(token===generation && liveToken===liveRequest) timer=setTimeout(()=>updateLive(token),5000);
     };
     modal.addEventListener('show.bs.modal',async () => {
         clearTimeout(timer);
         const token=++generation;
+        lastLiveStates=null;
+        lastHistoryRefresh=0;
         linkId=document.getElementById('link_id').value.replace(/^link_/,'');
         endpoints.replaceChildren(); charts.replaceChildren(); status.textContent='';
         root.hidden=!linkId;
