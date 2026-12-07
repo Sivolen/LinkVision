@@ -424,7 +424,9 @@ def test_lldp_reads_only_neighbor_port_and_management_tables(monkeypatch):
     monkeypatch.setattr(discovery, "request", reply)
     values = asyncio.run(discovery.read_lldp({}))
     assert len(discovery.parse_lldp(values, [])) == 1
-    assert calls == [discovery.LLDP + suffix for suffix in (".1.4.1.1", ".1.3.7.1", ".1.4.2.1")]
+    assert calls == [discovery.LLDP + f".1.4.1.1.{column}" for column in (4, 5, 6, 7, 9)] + [
+        discovery.LLDP + suffix for suffix in (".1.3.7.1", ".1.4.2.1.3", ".1.4.1.1.8", ".1.4.1.1.10")
+    ]
 
 
 def test_missing_lldp_ip_matches_unique_name_and_existing_port_pair(app, map_ids):
@@ -453,3 +455,16 @@ def test_missing_lldp_ip_matches_unique_name_and_existing_port_pair(app, map_ids
         db.session.add(Device(map_id=source.map_id, name="Leaf"))
         db.session.commit()
         assert discovery.match_topology(source, [row])[0]["status"] == "needs_matching"
+
+
+def test_lldp_keeps_management_addresses_read_before_a_timeout(monkeypatch):
+    from services.snmp_client import SnmpWalkError
+    async def reply(config, oids, **kwargs):
+        assert config["_walk_repetitions"] == 2
+        values = {oid: value for oid, value in lldp_values().items() if oid.startswith(oids[0] + ".")}
+        if oids == [discovery.LLDP + ".1.4.2.1.3"]:
+            raise SnmpWalkError("RequestTimedOut", values)
+        return values
+    monkeypatch.setattr(discovery, "request", reply)
+    values = asyncio.run(discovery.read_lldp({}))
+    assert discovery.parse_lldp(values, [])[0]["management_ips"] == ["192.0.2.2"]

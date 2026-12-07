@@ -54,6 +54,12 @@ class SnmpRequestError(ValueError):
         super().__init__("SNMP request failed: timeout, access policy or agent error")
 
 
+class SnmpWalkError(SnmpRequestError):
+    def __init__(self, reason, partial_values):
+        super().__init__(reason)
+        self.partial_values = dict(partial_values)
+
+
 def checked(response, raw=False):
     error, status, index, bindings = response
     if error or status:
@@ -164,7 +170,7 @@ async def _request(config, oids, operation="get", raw=False):
             result = {}
             prefix = oids[0]
             cursor = prefix
-            repetitions = 10
+            repetitions = config.get("_walk_repetitions", 10)
             use_next = False
             for _ in range(10001):
                 variable = snmp.ObjectType(snmp.ObjectIdentity(cursor))
@@ -177,6 +183,8 @@ async def _request(config, oids, operation="get", raw=False):
                     values = checked(response, raw)
                 except SnmpRequestError as error:
                     if use_next or error.reason not in {"RequestTimedOut", "agent_status_1"}:
+                        if result:
+                            raise SnmpWalkError(error.reason, result) from None
                         raise
                     if repetitions > 1:
                         repetitions = max(1, repetitions // 2)

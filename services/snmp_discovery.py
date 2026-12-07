@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 import hashlib
 import json
-from services.snmp_client import request, SnmpRequestError
+from services.snmp_client import request, SnmpRequestError, SnmpWalkError
 from utils.logger import snmp_logger
 from models import Device, DeviceIP, Link, SnmpInterface, SnmpDiscovery, db
 
@@ -455,17 +455,31 @@ def unconfirmed_links(source, neighbors):
 
 
 async def read_lldp(config):
-    # Read the neighbor table first; avoid walking unrelated LLDP statistics/TLVs.
-    values = await request(config, [LLDP + ".1.4.1.1"], operation="walk", raw=True)
-    if not values:
-        return values
-    for prefix in (LLDP + ".1.3.7.1", LLDP + ".1.4.2.1"):
+    # Long sysDescr/port descriptions can exceed an agent's response budget.
+    # Read individual columns with small packets; management addresses are
+    # encoded in the index of column 3, so columns 4/5 are unnecessary.
+    config = {**config, "_walk_repetitions": 2}
+    values = {}
+    for column in (4, 5, 6, 7, 9):
+        prefix = LLDP + f".1.4.1.1.{column}"
+        current = await request(config, [prefix], operation="walk", raw=True)
+        values.update(current)
+        if column == 4 and not current:
+            return values
+    for prefix in (
+        LLDP + ".1.3.7.1",
+        LLDP + ".1.4.2.1.3",
+        LLDP + ".1.4.1.1.8",
+        LLDP + ".1.4.1.1.10",
+    ):
         try:
             values.update(await request(config, [prefix], operation="walk", raw=True))
         except ValueError as error:
+            partial = error.partial_values if isinstance(error, SnmpWalkError) else {}
+            values.update(partial)
             snmp_logger.warning(
-                "Optional LLDP table unavailable target=%s prefix=%s exception=%s",
-                config.get("target"), prefix, type(error).__name__,
+                "Optional LLDP table incomplete target=%s prefix=%s retained_objects=%s exception=%s",
+                config.get("target"), prefix, len(partial), type(error).__name__,
             )
     return values
 

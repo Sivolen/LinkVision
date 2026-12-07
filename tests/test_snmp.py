@@ -335,3 +335,33 @@ def test_walk_reduces_bulk_size_when_agent_drops_large_replies(accepted_repetiti
             transport.close()
     asyncio.run(run())
     assert received[:len(expected_attempts)] == expected_attempts
+
+
+def test_walk_exposes_received_values_if_the_agent_stops_responding():
+    import asyncio
+    from pyasn1.codec.ber import encoder, decoder
+    from pysnmp.proto.api import v2c
+    from services.snmp_client import request, SnmpWalkError
+    oid = (1, 0, 8802, 1, 1, 2, 1, 4, 2, 1, 3, 0, 1, 1, 1, 4, 192, 0, 2, 2)
+    class Agent(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+        def datagram_received(self, packet, address):
+            message, _ = decoder.decode(packet, asn1Spec=v2c.Message())
+            cursor = tuple(v2c.apiPDU.get_varbinds(v2c.apiMessage.get_pdu(message))[0][0])
+            if cursor >= oid:
+                return
+            response = v2c.apiMessage.get_response(message)
+            v2c.apiPDU.set_varbinds(v2c.apiMessage.get_pdu(response), [(v2c.ObjectIdentifier(oid), v2c.Integer32(2))])
+            self.transport.sendto(encoder.encode(response), address)
+    async def run():
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(Agent, local_addr=("127.0.0.1", 0))
+        try:
+            config = dict(target="127.0.0.1", port=transport.get_extra_info("sockname")[1], version="2c",
+                          community="fixture", timeout=0.1, retries=0, context_name="", _walk_repetitions=2)
+            with pytest.raises(SnmpWalkError) as failure:
+                await request(config, ["1.0.8802.1.1.2.1.4.2.1.3"], operation="walk", raw=True)
+            assert failure.value.partial_values == {".".join(map(str, oid)): "2"}
+        finally:
+            transport.close()
+    asyncio.run(run())
