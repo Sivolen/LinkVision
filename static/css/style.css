@@ -5170,11 +5170,13 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 
 /* SNMP administration uses the shared settings sections and control sizes. */
 .settings-page.snmp-page { max-width:1180px; }
-.snmp-page .snmp-settings-grid { gap:14px; align-items:start; }
+.snmp-page .snmp-settings-grid { grid-template-columns:minmax(0,1fr); gap:14px; align-items:start; }
 .snmp-page .snmp-config-panel { display:block; padding:0; margin:0; border-radius:12px; }
 .snmp-page .snmp-config-panel .settings-section-header h3 { margin:0; font-size:12px; font-weight:650; line-height:1.4; }
 .snmp-page .snmp-section-note { margin:0 0 14px; color:var(--text-secondary); font-size:12px; line-height:1.55; }
 .snmp-page .snmp-config-fields { gap:14px 12px; align-items:start; }
+.snmp-page :is(.snmp-transport-panel,.snmp-polling-panel) .snmp-config-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.snmp-page .snmp-schedule-panel .snmp-config-field.snmp-field-switch { grid-column:auto; align-self:end; min-height:36px; }
 .snmp-page .snmp-config-field { font-size:11px; font-weight:650; line-height:1.5; }
 .snmp-page .snmp-config-field :is(input:not([type="checkbox"]),select) { margin-top:6px; font-size:12px; }
 .snmp-page .snmp-config-field :is(small,.snmp-secret-clear) { font-size:11px; line-height:1.5; font-weight:400; color:var(--text-secondary); }
@@ -5194,17 +5196,17 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 .snmp-page .snmp-actions .snmp-save-state { order:-1; margin-right:auto; font-size:12px; color:var(--text-secondary); }
 .snmp-page .snmp-actions .settings-save-btn { flex:0 0 auto; padding:8px 14px; font-size:12px; }
 .snmp-page .snmp-result:not(:empty) { margin-top:12px; padding:12px 14px; border:1px solid var(--border-color); border-radius:8px; color:var(--text-primary); background:var(--bg-secondary); }
-.snmp-page .snmp-settings .text-danger { color:var(--card-status-danger,#b42332) !important; }
 @media (max-width:1050px) {
-    .snmp-page .snmp-settings-grid { grid-template-columns:minmax(0,1fr); }
+    .snmp-page :is(.snmp-transport-panel,.snmp-polling-panel) .snmp-config-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 @media (max-width:540px) {
-    .snmp-page .snmp-config-fields { grid-template-columns:minmax(0,1fr); }
+    .snmp-page .snmp-config-panel .snmp-config-fields { grid-template-columns:minmax(0,1fr); }
     .snmp-page .snmp-actions.settings-actions { flex-wrap:wrap; bottom:6px; }
     .snmp-page .snmp-actions .snmp-save-state { flex-basis:100%; }
 }
 
 .snmp-page .snmp-device-search { margin-bottom:6px; }
+.snmp-page .form-control::placeholder { color:var(--text-secondary); opacity:1; }
 .snmp-page .snmp-target-field > small { display:block; margin-top:5px; }
 .snmp-page .snmp-target-field > label { margin:0; }
 .snmp-page .snmp-target-field option[hidden] { display:none; }
