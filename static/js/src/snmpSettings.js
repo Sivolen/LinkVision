@@ -265,7 +265,7 @@ export function initSnmpSettings(root = document) {
         }
         fields.addEventListener('change',()=>updateAccessVisibility(fields,!mode || mode.value==='individual'));
         if(section.dataset.snmpScope==='global')load();
-        form.addEventListener('input',()=>{if(saveState)saveState.textContent=text('Есть несохранённые изменения','Unsaved changes');});
+        form.addEventListener('input',event=>{if(saveState && event.target.name)saveState.textContent=text('Есть несохранённые изменения','Unsaved changes');});
         section.addEventListener('keydown',event=>{if(event.key==='Enter' && event.target.closest('.snmp-inventory') && event.target.tagName==='INPUT'){event.preventDefault();if(event.target.type!=='search')event.target.blur();}});
         form.addEventListener('submit', async event => {
             event.preventDefault();

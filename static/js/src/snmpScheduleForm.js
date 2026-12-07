@@ -11,7 +11,12 @@ export function createScheduleFields(body,targets,t,{expanded=false}={}){
     const labels={interface_refresh_enabled:['Автообновление известных интерфейсов','Automatically refresh known interfaces'],interface_refresh:['Интервал обновления интерфейсов, с','Interface refresh interval, seconds'],reconciliation_enabled:['Периодический поиск соседей','Periodic neighbor discovery'],reconciliation_interval:['Интервал поиска соседей, с','Neighbor discovery interval, seconds'],reconciliation_map_ids:['Карты для периодического поиска','Maps for periodic discovery'],reconciliation_device_ids:['Отдельные устройства для поиска','Individual discovery devices']};
     const names=new Map(targets.maps.map(row=>[row.id,row.name]));
     for(const key of SCHEDULE_KEYS){
-        const label=document.createElement('label');label.className='form-label d-block mt-2';label.textContent=t(...labels[key]);
+        const deviceTarget=key==='reconciliation_device_ids';
+        const label=document.createElement(deviceTarget?'div':'label');label.className='form-label d-block mt-2';
+        if(deviceTarget){
+            label.className+=' snmp-config-field snmp-target-field';
+            const caption=document.createElement('label');caption.htmlFor='snmp-schedule-device-ids';caption.textContent=t(...labels[key]);label.append(caption);
+        }else label.textContent=t(...labels[key]);
         const value=body.options[key] ?? body.defaults[key];
         const rows=key==='reconciliation_map_ids'?targets.maps:key==='reconciliation_device_ids'?targets.devices:null;
         const input=document.createElement(rows?'select':'input');input.name=key;
@@ -23,10 +28,38 @@ export function createScheduleFields(body,targets,t,{expanded=false}={}){
         }else{
             input.type='number';input.className='form-control form-control-sm';input.min='300';input.max='604800';input.step='1';input.value=value;
         }
-        label.append(input);root.append(label);
+        if(deviceTarget){
+            input.id='snmp-schedule-device-ids';
+            const search=document.createElement('input');search.type='search';search.className='form-control form-control-sm snmp-device-search';
+            search.placeholder=t('Имя устройства или карта','Device name or map');
+            search.setAttribute('aria-label',t('Поиск отдельных устройств','Search individual devices'));
+            const status=document.createElement('small');status.className='snmp-device-search-status';status.setAttribute('aria-live','polite');
+            const refresh=()=>{
+                const found=filterDeviceOptions(input,search.value);
+                status.textContent=`${t('Найдено','Found')}: ${found} · ${t('Выбрано','Selected')}: ${input.selectedOptions.length}`;
+            };
+            search.addEventListener('input',refresh);
+            search.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault();});
+            input.addEventListener('change',refresh);
+            const hint=document.createElement('small');hint.textContent=t('Для выбора нескольких устройств удерживайте Ctrl / ⌘. Поиск сохраняет выбор.','Hold Ctrl / ⌘ to select multiple devices. Searching preserves the selection.');
+            label.append(search,input,status,hint);refresh();
+        }else label.append(input);
+        root.append(label);
     }
     if(targets.truncated){const hint=document.createElement('p');hint.textContent=t('Список устройств сокращён; выбирайте карты для больших областей.','Device list truncated; choose maps for larger scopes.');root.append(hint);}
     return expanded ? adminPanel(root,'fa-sync-alt') : root;
+}
+
+/** Hide unmatched options without removing saved selections from the select. */
+export function filterDeviceOptions(select,query){
+    const words=String(query || '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    let found=0;
+    for(const option of select.options){
+        const text=option.text.toLocaleLowerCase();
+        option.hidden=!words.every(word=>text.includes(word));
+        if(!option.hidden)found++;
+    }
+    return found;
 }
 
 /** Preserve typed values in settings requests, including numeric scope identifiers. */

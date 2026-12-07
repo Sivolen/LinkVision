@@ -5203,3 +5203,8 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
     .snmp-page .snmp-actions.settings-actions { flex-wrap:wrap; bottom:6px; }
     .snmp-page .snmp-actions .snmp-save-state { flex-basis:100%; }
 }
+
+.snmp-page .snmp-device-search { margin-bottom:6px; }
+.snmp-page .snmp-target-field > small { display:block; margin-top:5px; }
+.snmp-page .snmp-target-field > label { margin:0; }
+.snmp-page .snmp-target-field option[hidden] { display:none; }
