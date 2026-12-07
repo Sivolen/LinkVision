@@ -4939,7 +4939,7 @@ polyline.quality-chart-line,
 .http-error-card .btn-primary { background: var(--accent-color); border-color: var(--accent-color); }
 .http-error-card .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .discovery-result { display: grid; gap: .35rem; padding: .65rem 0; border-bottom: 1px solid var(--border-color, #8b949e33); overflow-wrap: anywhere; font-size: .8rem; }
-.discovery-result > span { color: var(--text-muted); }
+.discovery-result > span { color: var(--text-secondary); }
 .quality-chart-series-2 { color: #d97706; stroke: #d97706; }
 .quality-chart-series-3 { color: #7c3aed; stroke: #7c3aed; }
 
@@ -5059,21 +5059,21 @@ polyline.quality-chart-line,
 .snmp-settings label.snmp-secret-clear input { flex:0 0 auto; margin:2px 0 0 !important; }
 .snmp-settings label.snmp-secret-clear span { min-width:0; line-height:1.4; }
 
-.snmp-discovery-badge { font-size: .72rem; color: var(--text-muted, #6b7280); }
+.snmp-discovery-badge { font-size: .72rem; color: var(--text-secondary); }
 .snmp-link-confirmed { border-inline-start: 3px solid var(--success-color, #22a06b); }
-.snmp-link-confirmed .snmp-discovery-badge { color: var(--success-color, #16824b); }
+.snmp-link-confirmed .snmp-discovery-badge { color: var(--card-status-success, #176c46); }
 .snmp-traffic-summary { width: 100%; font-size: .8rem; font-variant-numeric: tabular-nums; margin-top: .5rem; }
 .snmp-traffic-summary th, .snmp-traffic-summary td { padding: .3rem .4rem; text-align: right; }
 .snmp-traffic-summary th:first-child { text-align: left; }
 
 .snmp-link-discrepancy { border-inline-start: 3px solid var(--warning-color, #b7791f); }
-.snmp-link-discrepancy .snmp-discovery-badge { color: var(--warning-color, #b7791f); }
+.snmp-link-discrepancy .snmp-discovery-badge { color: var(--card-status-warning, #8a5300); }
 
-.snmp-binding-badge { font-size: .72rem; color: var(--accent-color, #2563eb); }
+.snmp-binding-badge { font-size: .72rem; color: var(--card-status-info, #285f8e); }
 
 .snmp-port-pair > span { display: block; overflow-wrap: anywhere; }
 
-.discovery-confirmed > summary { cursor: pointer; font-size: .85rem; padding-block: .5rem; color: var(--text-muted, #6b7280); }
+.discovery-confirmed > summary { cursor: pointer; font-size: .85rem; padding-block: .5rem; color: var(--text-secondary); }
 
 .discovery-bulk-choice { display: flex; align-items: flex-start; gap: .5rem; margin: .2rem 0; color: var(--text-secondary); font-size: .78rem; cursor: pointer; }
 .discovery-bulk-choice .form-check-input { flex: 0 0 auto; margin: .15rem 0 0; }
@@ -5086,3 +5086,51 @@ polyline.quality-chart-line,
 .discovery-actions > .btn-outline-primary:hover, .discovery-actions > .btn-outline-secondary:hover { color: var(--text-primary); border-color: var(--accent-color); background: var(--bg-primary); }
 .discovery-actions > .btn:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
 .discovery-actions > .btn:disabled { opacity: .55; cursor: default; }
+
+/* Map cards share action colors and readable semantic text in both themes. */
+.map-device-inspector, #linkModal {
+  --card-action-bg: color-mix(in srgb, var(--accent-color) 86%, #000);
+  --card-action-hover: color-mix(in srgb, var(--accent-color) 78%, #000);
+  --card-action-text: #fff;
+  --card-status-success: #176c46;
+  --card-status-warning: #8a5300;
+  --card-status-danger: #b42336;
+  --card-status-info: #285f8e;
+  color: var(--text-primary);
+}
+[data-theme="dark"] :is(.map-device-inspector, #linkModal) {
+  --card-action-bg: var(--accent-color);
+  --card-action-hover: var(--accent-hover);
+  --card-action-text: #0f172a;
+  --card-status-success: #78d8a5;
+  --card-status-warning: #f2c56b;
+  --card-status-danger: #ff9da7;
+  --card-status-info: #a9c9f0;
+}
+:is(.map-device-inspector, #linkModal) :is(.btn, .map-inspector-save, .map-inspector-open, .map-inspector-add-ip) {
+  min-height:32px; padding:6px 11px; border-radius:8px; font-size:.78rem; font-weight:600; line-height:1.35; box-shadow:none;
+}
+:is(.map-device-inspector, #linkModal) :is(.btn-primary, .map-inspector-save, .map-inspector-open) {
+  background:var(--card-action-bg); border:1px solid var(--card-action-bg); color:var(--card-action-text);
+}
+:is(.map-device-inspector, #linkModal) :is(.btn-primary, .map-inspector-save, .map-inspector-open):hover:not(:disabled) {
+  background:var(--card-action-hover); border-color:var(--card-action-hover); color:var(--card-action-text);
+}
+:is(.map-device-inspector, #linkModal) :is(.btn-outline-primary, .btn-outline-secondary, .btn-secondary, .map-inspector-add-ip, .map-inspector-remove-ip) {
+  background:var(--bg-secondary); border:1px solid var(--border-color); color:var(--text-primary);
+}
+:is(.map-device-inspector, #linkModal) :is(.btn-outline-primary, .btn-outline-secondary, .btn-secondary, .map-inspector-add-ip, .map-inspector-remove-ip):hover:not(:disabled) {
+  background:var(--bg-primary); border-color:var(--accent-color); color:var(--text-primary);
+}
+:is(.map-device-inspector, #linkModal) :is(.btn, .map-inspector-save, .map-inspector-open, .map-inspector-add-ip):focus-visible {
+  outline:2px solid var(--accent-color); outline-offset:2px; box-shadow:none;
+}
+:is(.map-device-inspector, #linkModal) :is(.btn, .map-inspector-save, .map-inspector-open):disabled { opacity:.6; cursor:default; }
+:is(.map-device-inspector, #linkModal) :is(.text-muted, .form-text) { color:var(--text-secondary) !important; }
+:is(.map-device-inspector, #linkModal) .text-warning { color:var(--card-status-warning) !important; }
+:is(.map-device-inspector, #linkModal) .text-danger { color:var(--card-status-danger) !important; }
+:is(.map-device-inspector, #linkModal) .text-success { color:var(--card-status-success) !important; }
+:is(.map-device-inspector, #linkModal) .form-check-input:checked { background-color:var(--accent-color); border-color:var(--accent-color); }
+:is(.map-device-inspector, #linkModal) input::placeholder { color:var(--text-secondary); opacity:.8; }
+.map-device-inspector .discovery-summary { color:var(--text-primary); background:var(--bg-primary); border:1px solid var(--border-color); border-radius:8px; padding:9px 11px; margin:10px 0; line-height:1.6; overflow-wrap:anywhere; }
+.map-device-inspector .discovery-confirmed > summary { color:var(--text-secondary); }

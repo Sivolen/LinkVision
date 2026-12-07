@@ -44,6 +44,7 @@ listeners.get('snmp_discovery_updated')({map_id:1,device_id:1});
 await reply(requests[1],body(true));
 await reply(requests[0],body(false));
 assert.equal(controls['[data-discovery-create]'].hidden,true,'Old responses must not restore ignored results');
+assert.ok(controls['[data-discovery-results]'].children.some(el=>el.className==='discovery-summary small'),'Discovery counts use the theme-aware summary style');
 const restore=all(controls['[data-discovery-results]']).find(el=>el.textContent==='Restore result');
 assert.ok(restore,'Ignored results remain recoverable');
 assert.ok(!all(controls['[data-discovery-results]']).some(el=>el.textContent?.startsWith('#7')),'Manual links must not be repeated in discovery results');

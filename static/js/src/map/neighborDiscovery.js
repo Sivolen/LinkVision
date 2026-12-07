@@ -90,12 +90,12 @@ export function initNeighborDiscovery(mapId) {
         }
         results.replaceChildren();
         if(body.status==='complete'){
-            const summary=document.createElement('p');summary.className='small text-muted';
+            const summary=document.createElement('p');summary.className='discovery-summary small';
             const count=body.neighbors?.length || 0;
             if(!count && !body.error)status.textContent=t('Нет данных LLDP/CDP для сверки','No LLDP/CDP data for comparison');
             summary.textContent=count
                 ? t(`Найдено: ${count} · Подтверждено на карте: ${matchedCount} · Требуют решения: ${reviewCount}`,`Found: ${count} · Confirmed on map: ${matchedCount} · Need review: ${reviewCount}`)
-                : t('Связи выше заданы на схеме. Оборудование не вернуло соседей LLDP/CDP для сравнения. Доступность портов и трафик смотрите через кнопку SNMP у связи.','The links above are configured on the map. The device returned no LLDP/CDP neighbors for comparison. Use the SNMP button on a link to view port status and traffic.');
+                : t('Связи выше заданы на схеме. Оборудование не вернуло соседей LLDP/CDP для сравнения. Доступность портов и трафик смотрите в карточке связи через кнопку редактирования.','The links above are configured on the map. The device returned no LLDP/CDP neighbors for comparison. Open the link editor to view port status and traffic.');
             results.append(summary);
         }
 
