@@ -1,3 +1,5 @@
+import { createSnmpPanel } from './snmpFormLayout.js';
+
 export const SCHEDULE_KEYS=new Set(['interface_refresh_enabled','interface_refresh','reconciliation_enabled','reconciliation_interval','reconciliation_map_ids','reconciliation_device_ids']);
 export const GLOBAL_ONLY_KEYS=new Set(['allowed_networks','max_workers','retention_days','interface_refresh_enabled','reconciliation_enabled','reconciliation_interval','reconciliation_map_ids','reconciliation_device_ids']);
 
@@ -24,7 +26,7 @@ export function createScheduleFields(body,targets,t,{expanded=false}={}){
         label.append(input);root.append(label);
     }
     if(targets.truncated){const hint=document.createElement('p');hint.textContent=t('Список устройств сокращён; выбирайте карты для больших областей.','Device list truncated; choose maps for larger scopes.');root.append(hint);}
-    return root;
+    return expanded ? adminPanel(root,'fa-sync-alt') : root;
 }
 
 /** Preserve typed values in settings requests, including numeric scope identifiers. */
@@ -67,5 +69,23 @@ export function createAlertFields(body,t,{expanded=false}={}){
         else{input.type='number';input.className='form-control form-control-sm';input.min=String(limits[key][0]);input.max=String(limits[key][1]);input.step='1';input.value=value;}
         label.append(input);root.append(label);
     }
-    return root;
+    return expanded ? adminPanel(root,'fa-bell') : root;
+}
+
+/** Apply the same section chrome as the other administration settings. */
+function adminPanel(root,icon){
+    const heading=root.querySelector('h3'),note=root.querySelector('p');
+    const {panel,grid}=createSnmpPanel(heading.textContent,note.textContent,icon);
+    panel.classList.add(...[...root.classList].filter(name=>name!=='snmp-config-panel'));
+    heading.remove();note.remove();
+    for(const field of [...root.children]){
+        if(field.tagName==='LABEL'){
+            field.classList.add('snmp-config-field');
+            const input=field.querySelector('input,select');
+            if(input?.type==='checkbox')field.classList.add('snmp-field-switch','form-switch');
+            if(input?.multiple)field.classList.add('snmp-target-field');
+        }
+        grid.append(field);
+    }
+    return panel;
 }

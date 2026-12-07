@@ -210,6 +210,7 @@ export function initSnmpSettings(root = document) {
                     if (section.dataset.snmpScope !== 'global') input.dataset.inherited = !(key in body.options);
                     input.addEventListener('change', () => { input.dataset.inherited = 'false'; });
                     if(input.type==='checkbox')label.classList.add('snmp-field-switch');
+                    if(global && input.type==='checkbox')label.classList.add('form-switch');
                     if(key==='allowed_networks'){
                         input.placeholder=text('Сети не заданы','No networks configured');
                         const help=document.createElement('small');help.className='d-block text-muted mt-1';
@@ -273,7 +274,7 @@ export function initSnmpSettings(root = document) {
             const {options,secrets}=profileChanges(fields.querySelectorAll('input,select'));
             submit.disabled=true;
             const device=section.dataset.deviceId, token=sequence, url=endpoint();
-            try {await request(url,{method:'PUT',body:JSON.stringify({mode:form.elements.mode?.value || 'individual',options,secrets})});if(token!==sequence || device!==section.dataset.deviceId)return;const refreshed=await load();if(refreshed && device===section.dataset.deviceId){output.textContent=text('Сохранено','Saved');if(saveState)saveState.textContent=output.textContent;}}
+            try {await request(url,{method:'PUT',body:JSON.stringify({mode:form.elements.mode?.value || 'individual',options,secrets})});if(token!==sequence || device!==section.dataset.deviceId)return;const refreshed=await load();if(refreshed && device===section.dataset.deviceId){const saved=text('Сохранено','Saved');output.textContent=saveState?'':saved;if(saveState)saveState.textContent=saved;}}
             catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=error.message;}
             finally {if(device===section.dataset.deviceId)submit.disabled=false;}
         });

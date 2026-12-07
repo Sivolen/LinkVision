@@ -5,7 +5,7 @@
 <form class="snmp-form" autocomplete="off">
 {% if not snmp_global %}<label class="snmp-mode-field"><span>{{ 'Access mode' if snmp_en else 'Режим доступа' }}</span><select name="mode" class="form-select form-select-sm"><option value="inherit">{{ _('Наследовать') }}</option><option value="individual">{{ _('Индивидуальные настройки') }}</option><option value="disabled">{{ 'Disabled' if snmp_en else 'Отключено' }}</option></select></label>{% endif %}
 <div class="snmp-fields"></div>
-<div class="snmp-actions"><button type="submit" class="btn btn-primary"><i class="fas fa-check" aria-hidden="true"></i> {{ _('Сохранить') if snmp_global else ('Save SNMP' if snmp_en else 'Сохранить SNMP') }}</button>
+<div class="snmp-actions{{ ' settings-actions' if snmp_global else '' }}"><button type="submit" class="btn btn-primary{{ ' settings-save-btn' if snmp_global else '' }}"><i class="fas fa-check" aria-hidden="true"></i> {{ _('Сохранить') if snmp_global else ('Save SNMP' if snmp_en else 'Сохранить SNMP') }}</button>
 {% if not snmp_global %}<button type="button" class="btn btn-outline-secondary snmp-test"><i class="fas fa-plug" aria-hidden="true"></i> {{ _('Проверить SNMP') }}</button>{% else %}<span class="snmp-save-state" data-snmp-save-state aria-live="polite"></span>{% endif %}
 </div>
 <output class="snmp-result" aria-live="polite"></output>
