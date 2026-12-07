@@ -1,12 +1,15 @@
 import threading
 import time
 from collections import OrderedDict, deque
+
 from flask import current_app, has_app_context
+
 from extensions import socketio
 from services.map_service import (
     invalidate_all_sidebar_caches,
     invalidate_map_elements_cache,
 )
+from utils.logger import app_logger
 
 try:
     from eventlet import patcher
@@ -35,8 +38,6 @@ def start_event_dispatcher(app):
     app.extensions["socket_event_dispatcher"] = state
 
     def drain():
-        from utils.logger import app_logger
-
         while not state["stop"].is_set():
             batch = []
             with state["lock"]:
@@ -65,7 +66,6 @@ def emit_background(event, payload, **options):
     if state and _native_threading.get_ident() != state["owner"]:
         with state["lock"]:
             if len(state["queue"]) >= 4096:
-                from utils.logger import app_logger
                 app_logger.error("Socket notification queue full event=%s", event)
                 return
             state["queue"].append((event, payload, options))

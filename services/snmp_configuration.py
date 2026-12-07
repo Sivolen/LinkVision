@@ -3,9 +3,13 @@
 import ipaddress
 import json
 import math
+import time
+
 from cryptography.fernet import Fernet, InvalidToken
 from flask import current_app
-from models import SnmpConfiguration, db
+
+from models import Device, Map, SnmpConfiguration, SnmpDeviceSchedule, db
+from utils.logger import snmp_logger
 
 
 class SnmpDisabled(ValueError):
@@ -173,8 +177,6 @@ def save_profile(data, device_id=None):
             ):
                 raise ValueError("Invalid discovery targets")
             if key in options:
-                from models import Map, Device
-
                 model = Map if key == "reconciliation_map_ids" else Device
                 if {
                     row.id for row in model.query.filter(model.id.in_(value)).all()
@@ -224,8 +226,6 @@ def save_profile(data, device_id=None):
         )
         db.session.add(row)
     row.mode, row.options, row.encrypted_secrets = mode, updated, encrypted
-    from models import SnmpDeviceSchedule
-    import time
 
     changed_options = {key for key in options if merged[key] != previous_options[key]}
     if not device_id and changed_options & {
@@ -261,7 +261,6 @@ def save_profile(data, device_id=None):
             synchronize_session=False,
         )
     db.session.commit()
-    from utils.logger import snmp_logger
 
     snmp_logger.info(
         "SNMP configuration saved scope=%s mode=%s option_keys=%s secret_keys_changed=%s allowed_network_count=%s",

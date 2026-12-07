@@ -1,12 +1,25 @@
 """Standard LLDP/CDP decoding and conservative map-scoped matching."""
 
 import asyncio
-import ipaddress
 import hashlib
+import ipaddress
 import json
-from services.snmp_client import request, SnmpRequestError, SnmpWalkError
+from uuid import uuid4
+
+from models import (
+    Device,
+    DeviceIP,
+    Link,
+    Map,
+    MapLayer,
+    SnmpDiscovery,
+    SnmpInterface,
+    db,
+)
+from services import link_service
+from services.permissions import can_edit_map
+from services.snmp_client import SnmpRequestError, SnmpWalkError, request
 from utils.logger import snmp_logger
-from models import Device, DeviceIP, Link, SnmpInterface, SnmpDiscovery, db
 
 LLDP = "1.0.8802.1.1.2"
 CDP = "1.3.6.1.4.1.9.9.23.1.2.1.1"
@@ -306,8 +319,6 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
 
 def prepare_device_creation(map_id, context, ips):
     """Validate an explicit create action under the existing map transaction lock."""
-    from models import Map, MapLayer, SnmpDiscovery
-    from services.permissions import can_edit_map
 
     if not isinstance(context, dict) or set(context) - {
         "device_id",
@@ -386,12 +397,11 @@ def prepare_device_creation(map_id, context, ips):
 
 def complete_device_creation(state, device):
     """Stage topology and receipt together; the owning API commits once."""
-    from services.link_service import create_link
 
     device.map_layers = state["layers"]
     link = None
     if state["create_link"]:
-        link = create_link(
+        link = link_service.create_link(
             device.map_id,
             state["source"].id,
             device.id,
@@ -408,7 +418,6 @@ def complete_device_creation(state, device):
     }
     # Keep identity on the new device so deleting the source does not erase it.
     # This idle record starts no discovery or polling task.
-    from uuid import uuid4
 
     db.session.add(
         SnmpDiscovery(

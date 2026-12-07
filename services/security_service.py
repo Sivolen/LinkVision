@@ -61,6 +61,7 @@ class RateLimiter:
             redis_url = current_app.config.get("REDIS_URL")
             if redis_url:
                 try:
+                    # Optional dependency: installations without REDIS_URL use local storage.
                     import redis
 
                     self._redis = redis.from_url(redis_url)

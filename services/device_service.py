@@ -7,28 +7,30 @@
 - История изменений
 """
 
-from typing import Optional, List, Dict, Any
 import datetime
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.exc import IntegrityError
 
 from models import (
     Device,
-    DeviceIP,
     DeviceHistory,
-    db,
+    DeviceIP,
     DeviceType,
     Group,
     Map,
     QualityProfile,
+    SnmpLinkInterface,
+    db,
 )
-from utils.logger import api_logger
-from services.validators import validate_ip_list
 from services.db.device_repository import device_repo
+from services.map_service import invalidate_map_elements_cache
 from services.quality_service import (
     get_device_quality_history,
     get_device_quality_snapshot,
 )
+from services.validators import validate_ip_list
+from utils.logger import api_logger
 
 
 def validate_device_type(type_id: int) -> DeviceType:
@@ -174,8 +176,6 @@ def get_device_details(device_id: int) -> Dict[str, Any]:
                 }
             )
 
-    from models import SnmpLinkInterface
-
     bindings = {}
     if neighbors:
         for binding in SnmpLinkInterface.query.filter(
@@ -292,8 +292,6 @@ def create_device(
         )
 
         # Инвалидируем кэш элементов карты
-        from .map_service import invalidate_map_elements_cache
-
         invalidate_map_elements_cache(map_id)
         api_logger.info(f"Invalidated cache for map {map_id}")
 
@@ -405,8 +403,6 @@ def update_device(device_id: int, **kwargs: Any) -> Device:
     api_logger.info(f"Device updated: ID={device_id}")
 
     # Инвалидируем кэш элементов карты
-    from .map_service import invalidate_map_elements_cache
-
     invalidate_map_elements_cache(device.map_id)
     api_logger.info(f"  🗑️ Invalidated cache for map {device.map_id}")
 
@@ -422,8 +418,6 @@ def delete_device(device_id: int) -> None:
     api_logger.info(f"Device deleted: ID={device_id}")
 
     # Инвалидируем кэш элементов карты
-    from .map_service import invalidate_map_elements_cache
-
     invalidate_map_elements_cache(map_id)
     api_logger.info(f"Invalidated cache for map {map_id}")
 
@@ -437,8 +431,6 @@ def update_device_position(device_id: int, x: float, y: float) -> Device:
     api_logger.debug("Device position updated: ID=%s -> (%s, %s)", device_id, x, y)
 
     # Инвалидируем кэш элементов карты
-    from .map_service import invalidate_map_elements_cache
-
     invalidate_map_elements_cache(device.map_id)
 
     return device
@@ -453,7 +445,6 @@ def update_devices_positions(
     updates: List[Dict[str, Any]], map_id: Optional[int] = None
 ) -> int:
     """Массовое обновление позиций."""
-    from .map_service import invalidate_map_elements_cache
 
     if not updates:
         return 0

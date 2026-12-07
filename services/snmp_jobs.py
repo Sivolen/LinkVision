@@ -1,11 +1,23 @@
 """Bounded discovery and inventory jobs, dispatched by the existing host leader."""
 
 import asyncio
-from datetime import datetime, timedelta
 import threading
+import time
+from datetime import datetime, timedelta
 from uuid import uuid4
-from models import SnmpDiscovery, Device, SnmpInterface, db
-from services import snmp_configuration, snmp_discovery
+
+from models import (
+    Device,
+    Map,
+    SnmpDeviceSchedule,
+    SnmpDiscovery,
+    SnmpDiscoveryBatch,
+    SnmpDiscoveryBatchItem,
+    SnmpInterface,
+    db,
+)
+from services import snmp_alerts, snmp_configuration, snmp_discovery, snmp_inventory
+from services.notifications import notify_snmp_discovery_updated
 from services.snmp_logging import failure, snmp_logger
 
 try:
@@ -67,7 +79,6 @@ def reserve(device_id, priority=1, map_id=None, existing_row=_UNLOADED, periodic
 def start(app, device):
     # Only queue on request threads; the existing host leader dispatches all jobs.
     snmp_configuration.resolve(device)
-    from models import Map
 
     map_id, device_id = device.map_id, device.id
     try:
@@ -93,11 +104,7 @@ def start(app, device):
 def dispatch(app):
     """Called exclusively by the existing SNMP scheduler's elected host leader."""
     with app.app_context():
-        import time
-
         if time.time() - app.extensions.get("snmp_batch_cleanup", 0) >= 3600:
-            from models import SnmpDiscoveryBatch, SnmpDiscoveryBatchItem
-
             expired = db.select(SnmpDiscoveryBatch.id).where(
                 SnmpDiscoveryBatch.created_at < datetime.now() - timedelta(days=30),
                 SnmpDiscoveryBatch.status.notin_(["queued", "running"]),
@@ -115,7 +122,7 @@ def dispatch(app):
         options = snmp_configuration.profile()
         limit = min(4, (options.options if options else {}).get("max_workers", 20))
         stale = datetime.now() - timedelta(minutes=5)
-        from models import Map, SnmpDiscoveryBatch
+        # snmp_batches imports this job runner; defer the reverse dependency.
         from services import snmp_batches
 
         expired_jobs = (
@@ -157,8 +164,6 @@ def dispatch(app):
                     SnmpDiscoveryBatch.status.in_(["queued", "running"]),
                 ).all():
                     snmp_batches.cancel(batch)
-        from models import SnmpDeviceSchedule
-        from services import snmp_inventory
 
         now = time.time()
         SnmpDeviceSchedule.query.filter(
@@ -303,9 +308,7 @@ def dispatch(app):
 
 def run_inventory(app, device_id, token, map_id):
     try:
-        from services.snmp_inventory import execute
-
-        execute(app, device_id, token, map_id)
+        snmp_inventory.execute(app, device_id, token, map_id)
     finally:
         _slots.release()
 
@@ -324,10 +327,10 @@ def run(app, device_id, token, map_id=None):
                 db.session.expire_all()
                 current = db.session.get(SnmpDiscovery, device_id)
                 scheduler = app.extensions.get("snmp_scheduler")
-                from models import Map
 
                 source = db.session.get(Device, device_id)
                 map_obj = db.session.get(Map, source.map_id) if source else None
+                # snmp_periodic queues work through this module.
                 from services.snmp_periodic import discovery_allowed
 
                 return (
@@ -394,7 +397,6 @@ def run(app, device_id, token, map_id=None):
                     ),
                     synchronize_session=False,
                 )
-                from services import snmp_alerts
 
                 events = (
                     snmp_alerts.discovery(device_id, results)
@@ -410,8 +412,6 @@ def run(app, device_id, token, map_id=None):
                     len(results["neighbors"]),
                 )
                 try:
-                    from services.notifications import notify_snmp_discovery_updated
-
                     notify_snmp_discovery_updated(device.map_id, device_id)
                 except Exception:
                     app.logger.warning(
@@ -460,6 +460,7 @@ def run(app, device_id, token, map_id=None):
     finally:
         try:
             with app.app_context():
+                # Batch orchestration imports snmp_jobs at module initialization.
                 from services.snmp_batches import record_outcome
 
                 record_outcome(device_id, token, map_id)

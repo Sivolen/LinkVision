@@ -2,16 +2,24 @@
 
 import asyncio
 import os
-import time
 import threading
+import time
 from collections import defaultdict
 from pathlib import Path
-from models import Device, SnmpInterface, SnmpInterfaceMonitor, SnmpConfiguration, db
+
 from sqlalchemy.orm import selectinload
-from services import snmp_configuration, snmp_monitoring
+
+from models import Device, SnmpConfiguration, SnmpInterface, SnmpInterfaceMonitor, db
+from services import (
+    snmp_alerts,
+    snmp_configuration,
+    snmp_jobs,
+    snmp_monitoring,
+    snmp_periodic,
+)
+from services.notifications import emit_background
 from services.snmp_client import PollSession
 from services.snmp_logging import failure
-from services.notifications import emit_background
 
 
 class HostLock:
@@ -22,6 +30,7 @@ class HostLock:
     def acquire(self):
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.file = open(self.path, "a+b")
+        # Each lock implementation is only available on its own OS.
         if os.name == "nt":
             import msvcrt
 
@@ -252,7 +261,6 @@ class SnmpScheduler:
                             room=f"map_{target_map}",
                         )
                 pending_updates.clear()
-                from services import snmp_alerts
 
                 snmp_alerts.publish(pending_events)
                 pending_events.clear()
@@ -366,8 +374,6 @@ class SnmpScheduler:
             self.health["leader"] = False
 
     async def run_cycles(self):
-        from services import snmp_jobs, snmp_periodic
-
         sessions = []
         refresh_at = time.monotonic() + 300
         try:

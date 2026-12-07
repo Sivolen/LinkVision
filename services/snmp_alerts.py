@@ -1,10 +1,17 @@
 """Confirmed SNMP transitions, persisted with the metrics they describe."""
 
+import hashlib
 import math
 import time
 from collections import defaultdict
+
+from flask import current_app
+
 from models import Device, SnmpConfiguration, SnmpDeviceSchedule, SnmpEvent, db
 from services import snmp_configuration as settings
+from services.notifications import _notify
+from services.snmp_discovery import result_key
+from utils.logger import snmp_logger
 
 
 def advance(record, value, now, options, *, normal="normal", interval=60, delay=None):
@@ -219,7 +226,6 @@ def publish(events):
     """After commit, send bounded signals to authorized map rooms, not event bodies."""
     if not events:
         return
-    from utils.logger import snmp_logger
 
     for event in events:
         snmp_logger.info(
@@ -232,8 +238,6 @@ def publish(events):
             event.state,
             event.severity,
         )
-    from flask import current_app
-    from services.notifications import _notify
 
     maps = dict(
         db.session.query(Device.id, Device.map_id)
@@ -257,7 +261,6 @@ def publish(events):
 
 def discovery(device_id, results, now=None):
     """Confirm persistent observation changes; never infer or modify topology."""
-    from services.snmp_discovery import result_key
 
     options_row = settings.profile()
     policy = {**settings.DEFAULTS, **(options_row.options if options_row else {})}
@@ -292,7 +295,6 @@ def discovery(device_id, results, now=None):
     baseline = set(previous["baseline"]) - ignored
     current = set(keys)
     # Hash only topology identities, never names, credentials or full WALK replies.
-    import hashlib
 
     signature = hashlib.sha256("\n".join(keys).encode()).hexdigest()
     memo, changed = advance(

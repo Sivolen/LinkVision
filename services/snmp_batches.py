@@ -2,8 +2,10 @@
 
 from datetime import datetime
 from uuid import uuid4
-from sqlalchemy.orm import selectinload
+
 from sqlalchemy import tuple_
+from sqlalchemy.orm import selectinload
+
 from models import (
     Device,
     Map,
@@ -14,6 +16,7 @@ from models import (
     db,
 )
 from services import snmp_configuration, snmp_discovery, snmp_jobs
+from services.notifications import notify_snmp_discovery_batch_updated
 
 ACTIVE = {"queued", "running"}
 
@@ -298,7 +301,6 @@ def record_outcome(device_id, token, map_id):
             == 0
             else "running"
         )
-        from services.notifications import notify_snmp_discovery_batch_updated
 
         batch_id = batch.id
         final = batch.status == "complete"

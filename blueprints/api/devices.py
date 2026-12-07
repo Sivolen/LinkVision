@@ -4,35 +4,40 @@ API роуты для устройств (Devices).
 
 import math
 
-from flask import Blueprint, request, jsonify, url_for
+from flask import Blueprint, jsonify, request, url_for
 from flask_login import login_required
 
+from models import Device, Map, db
 from services import (
     device_service,
+    log_device_action,
+    log_map_action,
     map_service,
     require_device_access,
     require_device_edit,
+    snmp_discovery,
     validate_ip_list,
     validate_name,
-    log_device_action,
-    log_map_action,
-)
-from services.quality_service import (
-    get_device_quality_history,
-    get_all_quality_profiles,
 )
 from services.notifications import (
-    notify_device_created,
+    notify_bulk_position_updated,
     notify_device_acknowledged,
-    notify_device_updated,
+    notify_device_created,
     notify_device_deleted,
     notify_device_position_updated,
-    notify_bulk_position_updated,
+    notify_device_updated,
+    notify_layers_updated,
+    notify_link_created,
     notify_map_updated,
+    notify_snmp_discovery_updated,
 )
 from services.permissions import can_edit_map
-from models import Device, Map, db
+from services.quality_service import (
+    get_all_quality_profiles,
+    get_device_quality_history,
+)
 from utils.logger import api_logger
+
 
 devices_bp = Blueprint("devices", __name__)
 
@@ -179,8 +184,6 @@ def create_device():
 
         discovery_state = None
         if "discovery" in data:
-            from services import snmp_discovery
-
             discovery_state = snmp_discovery.prepare_device_creation(
                 data["map_id"], data["discovery"], ips
             )
@@ -244,8 +247,6 @@ def create_device():
 
         links = []
         if discovered_link:
-            from services.notifications import notify_link_created
-
             payload = {
                 key: getattr(discovered_link, key)
                 for key in (
@@ -266,12 +267,8 @@ def create_device():
             links.append(payload)
             notify_link_created(data["map_id"], payload)
         if discovery_state and discovery_state["layers"]:
-            from services.notifications import notify_layers_updated
-
             notify_layers_updated(data["map_id"], "assignments")
         if discovery_state:
-            from services.notifications import notify_snmp_discovery_updated
-
             notify_snmp_discovery_updated(data["map_id"], discovery_state["source"].id)
 
         return (

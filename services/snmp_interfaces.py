@@ -1,7 +1,9 @@
 """IF-MIB inventory with conservative interface identity matching."""
 
 from datetime import datetime
+
 from models import SnmpInterface, db
+from services import snmp_lag, snmp_monitoring
 from services.snmp_client import request
 
 COLUMNS = dict(
@@ -60,7 +62,6 @@ async def discover(config):
     # Walk each table once, never once per interface.
     values = await request(config, ["1.3.6.1.2.1.2.2.1"], operation="walk")
     values.update(await request(config, ["1.3.6.1.2.1.31.1.1.1"], operation="walk"))
-    from services import snmp_lag
 
     lag_values = {}
     complete = True
@@ -155,8 +156,6 @@ def reconcile_inventory(device_id, discovered, *, commit=True):
 
 
 def serialize(row, stale_seconds=180):
-    from services import snmp_monitoring
-
     monitor = row.monitor
     return dict(
         monitoring_enabled=bool(monitor and monitor.standalone),

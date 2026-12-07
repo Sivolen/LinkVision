@@ -7,6 +7,7 @@ import sys
 
 from app import create_app
 from extensions import db
+from migrate_db import run_full_migration
 from models import User
 from services.security_service import validate_password_full
 from utils.logger import admin_logger
@@ -91,8 +92,6 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     if args.command == "migrate":
-        from migrate_db import run_full_migration
-
         run_full_migration()
         return 0
 

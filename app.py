@@ -44,14 +44,16 @@ def ensure_env_file():
 
 ensure_env_file()
 
+# Imports intentionally follow .env loading: dependencies and Config/logger
+# can read environment variables during module initialization.
 from flask import Flask, request, render_template, jsonify, send_from_directory, session
+from flask_babel import get_locale
 from flask_login import current_user, login_required
 from flask_socketio import join_room
 from flask_wtf.csrf import CSRFProtect, generate_csrf
-from flask_babel import get_locale
 from sqlalchemy import event, inspect as sa_inspect
-from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from config import Config, INSTANCE_DIR
 from extensions import db, socketio, init_extensions
@@ -61,6 +63,8 @@ from blueprints.admin import admin_bp
 from blueprints.main import main_bp
 from blueprints.api import api_bp
 from blueprints.i18n import i18n_bp
+from services import snmp_scheduler
+from services.notifications import start_event_dispatcher
 from services.monitor import init_monitor, start_monitor, stop_monitor
 from services.permissions import can_view_map
 from services.js_i18n import js_i18n_payload
@@ -242,13 +246,11 @@ def create_app(*, start_background_services=True, allow_unconfigured_admin=False
         app_logger.info("Клиент отключился: %s, причина: %s", request.sid, reason or "unknown")
 
     if start_background_services:
-        from services.notifications import start_event_dispatcher
         stop_dispatcher = start_event_dispatcher(app)
         if stop_dispatcher:
             atexit.register(stop_dispatcher)
         start_monitor()
         atexit.register(stop_monitor)
-        from services import snmp_scheduler
         snmp_scheduler.start(app)
         atexit.register(snmp_scheduler.stop, app)
 

@@ -5,7 +5,10 @@ import ipaddress
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+
 from pysnmp.hlapi.v3arch import asyncio as snmp
+
+from utils.logger import snmp_logger
 
 SYSTEM_OIDS = dict(
     sysDescr="1.3.6.1.2.1.1.1.0",
@@ -165,8 +168,6 @@ async def _request(config, oids, operation="get", raw=False):
         args = await session.arguments(config)
         variables = [snmp.ObjectType(snmp.ObjectIdentity(oid)) for oid in oids]
         if operation == "walk":
-            from utils.logger import snmp_logger
-
             result = {}
             prefix = oids[0]
             cursor = prefix

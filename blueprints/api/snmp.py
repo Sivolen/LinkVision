@@ -1,14 +1,53 @@
 """SNMP configuration endpoints use existing map and administrator permissions."""
 
 import asyncio
+import time
+from datetime import datetime, timedelta
 from threading import BoundedSemaphore
-from datetime import datetime
-from flask import Blueprint, jsonify, request
-from flask_login import login_required, current_user
-from models import Device, SnmpConfiguration, db
-from services.permissions import can_edit_map
-from services import snmp_configuration as settings
+
+from flask import Blueprint, current_app, jsonify, request, url_for
+from flask_login import current_user, login_required
+from sqlalchemy.orm import selectinload
+
+from models import (
+    Device,
+    Link,
+    Map,
+    SnmpConfiguration,
+    SnmpDeviceSchedule,
+    SnmpDiscovery,
+    SnmpDiscoveryBatch,
+    SnmpEvent,
+    SnmpInterface,
+    SnmpInterfaceMonitor,
+    SnmpLinkInterface,
+    db,
+)
+from services import (
+    link_service,
+    snmp_batches,
+    snmp_configuration as settings,
+    snmp_discovery,
+    snmp_interfaces,
+    snmp_inventory,
+    snmp_jobs,
+    snmp_lag_comparison,
+    snmp_monitoring,
+    snmp_topology,
+)
+from services.map_service import invalidate_map_elements_cache
+from services.notifications import (
+    _notify,
+    notify_link_created,
+    notify_snmp_bindings_updated,
+    notify_snmp_discovery_batch_updated,
+    notify_snmp_discovery_updated,
+    notify_snmp_inventory_updated,
+)
+from services.permissions import can_edit_map, can_view_map
+from services.snmp_batches import record_outcome
 from services.snmp_client import test_connection
+from services.snmp_messages import localize_errors
 
 snmp_bp = Blueprint("snmp", __name__)
 _connection_slots = BoundedSemaphore(4)
@@ -16,8 +55,6 @@ _connection_slots = BoundedSemaphore(4)
 
 @snmp_bp.after_request
 def translate_snmp_errors(response):
-    from services.snmp_messages import localize_errors
-
     if response.is_json:
         payload = response.get_json()
         translated = localize_errors(payload)
@@ -27,8 +64,6 @@ def translate_snmp_errors(response):
 
 
 def can_edit_snmp_map(map_id):
-    from models import Map
-
     map_obj = db.session.get(Map, map_id)
     return bool(map_obj and not map_obj.is_locked and can_edit_map(map_id))
 
@@ -39,8 +74,6 @@ def editable_device(device_id):
 
 
 def batch_payload(batch):
-    from services import snmp_batches
-
     return {
         **snmp_batches.snapshot(batch),
         "can_cancel": batch.owner_id == current_user.id or can_edit_map(batch.map_id),
@@ -50,11 +83,6 @@ def batch_payload(batch):
 @snmp_bp.route("/map/<int:map_id>/snmp/discovery-batches", methods=["GET", "POST"])
 @login_required
 def discovery_batches(map_id):
-    from flask import current_app
-    from services.permissions import can_view_map
-    from services import snmp_batches
-    from models import SnmpDiscoveryBatch
-
     if not can_view_map(map_id):
         return jsonify(error="Access denied"), 403
     if request.method == "GET":
@@ -82,7 +110,6 @@ def discovery_batches(map_id):
         return jsonify(error="Invalid selection"), 400
     try:
         batch = snmp_batches.start(map_id, current_user.id, ids)
-        from services.notifications import notify_snmp_discovery_batch_updated
 
         try:
             notify_snmp_discovery_batch_updated(map_id, batch.id, force=True)
@@ -105,10 +132,6 @@ def discovery_batches(map_id):
 )
 @login_required
 def discovery_batch(map_id, batch_id):
-    from models import SnmpDiscoveryBatch
-    from services import snmp_batches
-    from services.permissions import can_view_map
-
     if not can_view_map(map_id):
         return jsonify(error="Access denied"), 403
     batch = db.session.get(SnmpDiscoveryBatch, batch_id)
@@ -122,7 +145,6 @@ def discovery_batch(map_id, batch_id):
         except Exception:
             db.session.rollback()
             return jsonify(error="Could not cancel discovery"), 503
-        from services.notifications import notify_snmp_discovery_batch_updated
 
         try:
             notify_snmp_discovery_batch_updated(map_id, batch.id, force=True)
@@ -244,7 +266,6 @@ def check_connection(device_id):
 def schedule_targets():
     if not current_user.is_admin:
         return jsonify(error="Access denied"), 403
-    from models import Map
 
     maps = Map.query.order_by(Map.name, Map.id).all()
     devices = (
@@ -262,19 +283,11 @@ def schedule_targets():
 @snmp_bp.route("/devices/<int:device_id>/snmp/interfaces", methods=["GET", "POST"])
 @login_required
 def interfaces(device_id):
-    from services.permissions import can_view_map
-    from services import snmp_interfaces, snmp_inventory
-    from sqlalchemy.orm import selectinload
-    from models import SnmpInterface, SnmpDeviceSchedule
-    from flask import current_app
-
     device = db.session.get(Device, device_id)
     if not device or not can_view_map(device.map_id):
         return jsonify(error="Access denied"), 403
 
     def payload():
-        from services import snmp_lag_comparison
-
         profile = settings.profile()
         stale = (profile.options if profile else {}).get("stale_seconds", 180)
         rows = (
@@ -348,11 +361,6 @@ def interfaces(device_id):
 )
 @login_required
 def discovery(device_id):
-    from flask import current_app
-    from models import SnmpDiscovery
-    from services.permissions import can_view_map
-    from services import snmp_jobs, snmp_discovery
-
     device = db.session.get(Device, device_id)
     if not device or not can_view_map(device.map_id):
         return jsonify(error="Access denied"), 403
@@ -369,8 +377,6 @@ def discovery(device_id):
             db.session.rollback()
             return jsonify(error="Cannot start discovery"), 503
     if request.method == "DELETE" and row:
-        from models import Map
-
         Map.query.filter_by(id=device.map_id).update(
             {Map.id: Map.id}, synchronize_session=False
         )
@@ -390,7 +396,6 @@ def discovery(device_id):
             dict(status="cancelled", updated_at=datetime.now()),
             synchronize_session=False,
         )
-        from services.snmp_batches import record_outcome
 
         record_outcome(device_id, data["token"], device.map_id)
         db.session.commit()
@@ -425,9 +430,6 @@ def discovery(device_id):
 @snmp_bp.put("/devices/<int:device_id>/snmp/discovery/ignored")
 @login_required
 def ignore_discovered_neighbor(device_id):
-    from models import SnmpDiscovery, Map
-    from services import snmp_discovery
-
     device = editable_device(device_id)
     if not device:
         return jsonify(error="Access denied"), 403
@@ -475,7 +477,6 @@ def ignore_discovered_neighbor(device_id):
         db.session.rollback()
         return jsonify(error="Discovery has changed; refresh results"), 409
     db.session.commit()
-    from services.notifications import notify_snmp_discovery_updated
 
     notify_snmp_discovery_updated(device.map_id, device_id)
     return jsonify(ignored=data["ignored"], key=key)
@@ -484,11 +485,6 @@ def ignore_discovered_neighbor(device_id):
 @snmp_bp.post("/devices/<int:device_id>/snmp/discovery/links")
 @login_required
 def confirm_discovered_links(device_id):
-    from models import SnmpDiscovery, Map, Link
-    from services import snmp_discovery, link_service
-    from services.map_service import invalidate_map_elements_cache
-    from services.notifications import notify_link_created
-
     device = editable_device(device_id)
     if not device:
         return jsonify(error="Access denied"), 403
@@ -608,11 +604,6 @@ def confirm_discovered_links(device_id):
 @snmp_bp.post("/devices/<int:device_id>/snmp/discovery/topology/<action>")
 @login_required
 def discovered_topology(device_id, action):
-    from services import snmp_topology
-    from flask import url_for, current_app
-    from services.map_service import invalidate_map_elements_cache
-    from services.notifications import _notify
-
     if action not in {"preview", "confirm"}:
         return jsonify(error="Unknown topology action"), 404
     source = editable_device(device_id)
@@ -737,11 +728,6 @@ def discovered_topology(device_id, action):
 @snmp_bp.route("/interfaces/<int:interface_id>/snmp/monitor", methods=["GET", "PUT"])
 @login_required
 def interface_monitor(interface_id):
-    import time
-    from models import SnmpInterface, SnmpInterfaceMonitor
-    from services.permissions import can_view_map
-    from services import snmp_monitoring
-
     interface = db.session.get(SnmpInterface, interface_id)
     if not interface or not can_view_map(interface.device.map_id):
         return jsonify(error="Access denied"), 403
@@ -749,7 +735,6 @@ def interface_monitor(interface_id):
     if request.method == "PUT":
         if not can_edit_snmp_map(interface.device.map_id):
             return jsonify(error="Access denied"), 403
-        from models import Map
 
         expected_map = interface.device.map_id
         changed = Map.query.filter_by(id=expected_map, is_locked=False).update(
@@ -810,18 +795,12 @@ def interface_monitor(interface_id):
 @snmp_bp.route("/links/<int:link_id>/snmp", methods=["GET", "PUT"])
 @login_required
 def link_monitor(link_id):
-    import time
-    from models import Link, SnmpInterface, SnmpInterfaceMonitor, SnmpLinkInterface
-    from services.permissions import can_view_map
-    from services import snmp_monitoring
-
     link = db.session.get(Link, link_id)
     if not link or not can_view_map(link.map_id):
         return jsonify(error="Access denied"), 403
     if request.method == "PUT":
         if not can_edit_snmp_map(link.map_id):
             return jsonify(error="Access denied"), 403
-        from models import Map
 
         expected_map = link.map_id
         changed = Map.query.filter_by(id=expected_map, is_locked=False).update(
@@ -889,7 +868,6 @@ def link_monitor(link_id):
                     )
                 )
         db.session.commit()
-        from services.notifications import notify_snmp_bindings_updated
 
         notify_snmp_bindings_updated(link.map_id)
     global_profile = settings.profile()
@@ -914,10 +892,6 @@ def link_monitor(link_id):
 @snmp_bp.post("/devices/<int:device_id>/snmp/lag/accept")
 @login_required
 def accept_lag_inventory(device_id):
-    from models import Map, SnmpDeviceSchedule
-    from services import snmp_lag_comparison
-    from services.notifications import notify_snmp_inventory_updated
-
     device = editable_device(device_id)
     if not device:
         return jsonify(error="Access denied"), 403
@@ -954,11 +928,6 @@ def accept_lag_inventory(device_id):
 @snmp_bp.get("/interfaces/<int:interface_id>/snmp/history")
 @login_required
 def interface_history(interface_id):
-    from datetime import timedelta
-    from models import SnmpInterface
-    from services.permissions import can_view_map
-    from services import snmp_monitoring
-
     interface = db.session.get(SnmpInterface, interface_id)
     if not interface or not can_view_map(interface.device.map_id):
         return jsonify(error="Access denied"), 403
@@ -1014,8 +983,6 @@ def interface_history(interface_id):
 @snmp_bp.get("/snmp/diagnostics")
 @login_required
 def snmp_diagnostics():
-    from flask import current_app
-
     if not current_user.is_admin:
         return jsonify(error="Access denied"), 403
     scheduler = current_app.extensions.get("snmp_scheduler")
@@ -1028,9 +995,6 @@ def snmp_diagnostics():
 @snmp_bp.get("/map/<int:map_id>/snmp/events")
 @login_required
 def snmp_events(map_id):
-    from models import Map, SnmpEvent, SnmpInterface
-    from services.permissions import can_view_map
-
     if not db.session.get(Map, map_id) or not can_view_map(map_id):
         return jsonify(error="Access denied"), 403
     try:
@@ -1080,11 +1044,6 @@ def snmp_events(map_id):
 @snmp_bp.get("/map/<int:map_id>/snmp")
 @login_required
 def map_metrics(map_id):
-    from models import Map, Link, SnmpLinkInterface, SnmpInterface
-    from sqlalchemy.orm import selectinload
-    from services.permissions import can_view_map
-    from services import snmp_monitoring
-
     if not db.session.get(Map, map_id) or not can_view_map(map_id):
         return jsonify(error="Access denied"), 403
     global_profile = settings.profile()

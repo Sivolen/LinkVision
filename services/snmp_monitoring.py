@@ -3,16 +3,19 @@
 import asyncio
 import time
 from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import Integer, cast, func
+
 from models import (
     SnmpInterface,
+    SnmpInterfaceHistory,
     SnmpInterfaceMonitor,
     SnmpLinkInterface,
-    SnmpInterfaceHistory,
     db,
 )
+from services import snmp_alerts, snmp_lag
 from services.snmp_client import request
 from services.snmp_metrics import integer, process_sample
-from services import snmp_lag
 
 COUNTERS = dict(
     admin_status="1.3.6.1.2.1.2.2.1.7",
@@ -234,7 +237,6 @@ def persist(monitors, samples, interval, error_state=None, *, notify=True, commi
                 metrics=metrics,
             )
         )
-    from services import snmp_alerts
 
     events = snmp_alerts.evaluate(monitors, samples, interval, error_state)
     # One transaction for metrics and the notification state they confirm.
@@ -247,7 +249,6 @@ def persist(monitors, samples, interval, error_state=None, *, notify=True, commi
 
 def history(interface_id, start, end, max_points=500):
     # SQL time buckets bound both the response and Python memory usage.
-    from sqlalchemy import func, cast, Integer
 
     width = max(1, (end - start).total_seconds() / max_points)
     dialect = db.session.get_bind().dialect.name
@@ -339,7 +340,6 @@ def state_history(interface_id, start, end, max_points=500, stale_seconds=180):
     Missing intervals remain missing. If the run budget is exceeded, return
     labelled observation buckets rather than silently dropping later transitions.
     """
-    from sqlalchemy import func, cast, Integer
 
     table = SnmpInterfaceHistory
     state = func.coalesce(table.metrics["state"].as_string(), "unknown")
@@ -475,8 +475,6 @@ def state_history(interface_id, start, end, max_points=500, stale_seconds=180):
 
 
 def cleanup(retention_days):
-    from services import snmp_alerts
-
     snmp_alerts.cleanup(retention_days)
     cutoff = datetime.now() - timedelta(days=retention_days)
     # Bound cleanup transactions, leaving subsequent passes to finish a large backlog.

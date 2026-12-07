@@ -3,8 +3,14 @@
 import asyncio
 import time
 from uuid import uuid4
+
 from models import Device, Map, SnmpDeviceSchedule, SnmpInterface, db
-from services import snmp_configuration as settings, snmp_interfaces
+from services import (
+    snmp_configuration as settings,
+    snmp_interfaces,
+    snmp_lag_comparison,
+)
+from services.notifications import notify_snmp_inventory_updated
 from services.snmp_logging import failure, snmp_logger
 
 ACTIVE = {"queued", "running"}
@@ -154,7 +160,6 @@ def execute(app, device_id, token, map_id):
                     "No supported interfaces returned; inventory preserved"
                 )
             snmp_interfaces.reconcile_inventory(device_id, found, commit=False)
-            from services import snmp_lag_comparison
 
             # The schedule JSON is also used by alert confirmation. Lock and
             # reload it before merging so concurrent metrics cannot be lost.
@@ -218,8 +223,6 @@ def execute(app, device_id, token, map_id):
             )
             success = False
         try:
-            from services.notifications import notify_snmp_inventory_updated
-
             notify_snmp_inventory_updated(map_id, device_id)
         except Exception:
             app.logger.warning("SNMP inventory notification delivery failed")
