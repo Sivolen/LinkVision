@@ -245,6 +245,9 @@ export function initNeighborDiscovery(mapId) {
             if (token === generation && requestId === fetchGeneration) status.textContent = error.message;
         }
     };
+    document.addEventListener('linkvision:inspector-topology-changed',event=>{
+        if(String(event.detail.id)===String(deviceId))refresh(generation);
+    },listenerOptions);
     document.addEventListener('linkvision:inspector-links-rendered',()=>{if(job)render(job);},listenerOptions);
     document.addEventListener('linkvision:inspector-device', event => {
         clearTimeout(timer);

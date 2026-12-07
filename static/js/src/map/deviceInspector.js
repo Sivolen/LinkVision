@@ -37,6 +37,8 @@ export function initDeviceInspector(cy) {
     let request = null;
     let requestId = 0;
     let copyFeedbackTimer = null;
+    let linksRefreshTimer = null;
+    let linksRequestId = 0;
     let settingsReady = false;
     let saving = false;
     let historyRequestId = 0;
@@ -229,10 +231,66 @@ export function initDeviceInspector(cy) {
         ackButton.textContent = t(acknowledged ? 'contextMenu.clearAcknowledgment' : 'contextMenu.acknowledgeDevice');
         panel.hidden = false;
     };
+    const renderNeighbors = (node,links) => {
+        const neighbors = field('inspectorNeighbors');
+        neighbors.replaceChildren();
+        field('inspectorNeighborCount').textContent = `(${links.length})`;
+        if (!links.length) neighbors.textContent = t('modal.device.noLinks');
+        links.forEach(link => {
+            const row = document.createElement('button');
+            row.type = 'button';
+            const name = document.createElement('strong');
+            const ports = document.createElement('span');
+            name.textContent = link.device_name || String(link.device_id);
+            ports.className='snmp-port-pair';
+            for(const [deviceName,port] of [[node.data('name'),link.interface],[link.device_name,link.neighbor_interface]]){
+                const endpoint=document.createElement('span');endpoint.textContent=`${deviceName || '—'} · ${port || '—'}`;ports.append(endpoint);
+            }
+            row.append(name, ports);
+            if(link.snmp_interfaces_bound){
+                const snmpState=document.createElement('span');snmpState.className='snmp-binding-badge';
+                const english=document.documentElement.lang.startsWith('en');
+                snmpState.textContent=link.snmp_monitoring_enabled
+                    ? (english?'SNMP monitoring enabled':'Контроль SNMP включён')
+                    : (english?'SNMP interfaces assigned · monitoring disabled':'Интерфейсы SNMP привязаны · контроль выключен');
+                row.append(snmpState);
+            }
+
+            row.addEventListener('click', () => {
+                const neighbor = cy.getElementById(String(link.device_id));
+                if (neighbor.nonempty()) show({ target: neighbor }, 'links');
+            });
+            const card = document.createElement('div');
+            card.className = 'snmp-neighbor-row';
+            card.dataset.linkId=String(link.link_id || '');
+            card.dataset.localPort=link.interface || '';
+            card.dataset.remotePort=link.neighbor_interface || '';
+            card.dataset.neighborId=String(link.device_id);
+            row.className = 'snmp-neighbor-open';
+            card.appendChild(row);
+            neighbors.appendChild(card);
+            if (link.link_id) {
+                const snmpButton = document.createElement('button');
+                snmpButton.type = 'button';
+                snmpButton.textContent = 'SNMP';
+                snmpButton.className = 'btn btn-outline-secondary btn-sm';
+                snmpButton.addEventListener('click', () => {
+                    const edge = cy.getElementById(`link_${link.link_id}`);
+                    if (edge.nonempty()) {
+                        if (window.canEditMap === true && !window.dragLocked) window.openLinkModalForEdit?.(edge);
+                        else window.openLinkSnmpStatistics?.(edge);
+                    }
+                });
+                card.appendChild(snmpButton);
+            }
+        });
+        document.dispatchEvent(new CustomEvent('linkvision:inspector-links-rendered'));
+    };
     const loadDetails = async node => {
         request?.abort();
         request = new AbortController();
         const id = ++requestId;
+        const linksToken=++linksRequestId;
         const chart = field('inspectorQualityChart');
         chart.textContent = '…';
         field('inspectorType').textContent = '—';
@@ -276,57 +334,7 @@ export function initDeviceInspector(cy) {
                 row.append(status, time);
                 events.appendChild(row);
             });
-            const neighbors = field('inspectorNeighbors');
-            neighbors.replaceChildren();
-            const links = Array.isArray(details.neighbors) ? details.neighbors : [];
-            field('inspectorNeighborCount').textContent = `(${links.length})`;
-            if (!links.length) neighbors.textContent = t('modal.device.noLinks');
-            links.forEach(link => {
-                const row = document.createElement('button');
-                row.type = 'button';
-                const name = document.createElement('strong');
-                const ports = document.createElement('span');
-                name.textContent = link.device_name || String(link.device_id);
-                ports.className='snmp-port-pair';
-                for(const [deviceName,port] of [[node.data('name'),link.interface],[link.device_name,link.neighbor_interface]]){
-                    const endpoint=document.createElement('span');endpoint.textContent=`${deviceName || '—'} · ${port || '—'}`;ports.append(endpoint);
-                }
-                row.append(name, ports);
-                if(link.snmp_interfaces_bound){
-                    const snmpState=document.createElement('span');snmpState.className='snmp-binding-badge';
-                    const english=document.documentElement.lang.startsWith('en');
-                    snmpState.textContent=link.snmp_monitoring_enabled
-                        ? (english?'SNMP monitoring enabled':'Контроль SNMP включён')
-                        : (english?'SNMP interfaces assigned · monitoring disabled':'Интерфейсы SNMP привязаны · контроль выключен');
-                    row.append(snmpState);
-                }
-
-                row.addEventListener('click', () => {
-                    const neighbor = cy.getElementById(String(link.device_id));
-                    if (neighbor.nonempty()) show({ target: neighbor }, 'links');
-                });
-                const card = document.createElement('div');
-                card.className = 'snmp-neighbor-row';
-                card.dataset.linkId=String(link.link_id || '');
-                row.className = 'snmp-neighbor-open';
-                card.appendChild(row);
-                neighbors.appendChild(card);
-                if (link.link_id) {
-                    const snmpButton = document.createElement('button');
-                    snmpButton.type = 'button';
-                    snmpButton.textContent = 'SNMP';
-                    snmpButton.className = 'btn btn-outline-secondary btn-sm';
-                    snmpButton.addEventListener('click', () => {
-                        const edge = cy.getElementById(`link_${link.link_id}`);
-                        if (edge.nonempty()) {
-                            if (window.canEditMap === true && !window.dragLocked) window.openLinkModalForEdit?.(edge);
-                            else window.openLinkSnmpStatistics?.(edge);
-                        }
-                    });
-                    card.appendChild(snmpButton);
-                }
-            });
-            document.dispatchEvent(new CustomEvent('linkvision:inspector-links-rendered'));
+            if(linksToken===linksRequestId)renderNeighbors(node,Array.isArray(details.neighbors)?details.neighbors:[]);
         } catch (error) {
             if (error.name === 'AbortError' || id !== requestId) return;
             chart.textContent = t('common.loadError');
@@ -469,6 +477,34 @@ export function initDeviceInspector(cy) {
         if (!node?.nonempty?.()) return;
         show({ target: node }, event.detail?.tab === 'settings' && !settingsForm ? 'overview' : (event.detail?.tab || 'overview'), true);
     };
+    const onEdgeChanged = event => {
+        if(!currentNode || panel.hidden)return;
+        const edge=event.target;
+        const id=edge.id().replace(/^link_/,'');
+        const card=field('inspectorNeighbors').querySelector(`[data-link-id="${id}"]`);
+        const source=String(edge.data('source')),target=String(edge.data('target'));
+        const nodeId=String(currentNode.id());
+        if(source!==nodeId && target!==nodeId && !card)return;
+        const forward=source===nodeId;
+        if(event.type==='data' && card && card.dataset.neighborId===(forward?target:source)
+            && card.dataset.localPort===(edge.data(forward?'srcIface':'tgtIface') || '')
+            && card.dataset.remotePort===(edge.data(forward?'tgtIface':'srcIface') || ''))return;
+        clearTimeout(linksRefreshTimer);
+        linksRefreshTimer=setTimeout(async()=>{
+            if(!currentNode || panel.hidden)return;
+            const node=currentNode,token=++linksRequestId;
+            try{
+                const response=await fetch(`/api/device/${encodeURIComponent(node.id())}/details`);
+                if(!response.ok)throw new Error('Device links refresh failed');
+                const details=await response.json();
+                if(token!==linksRequestId || currentNode!==node || panel.hidden)return;
+                renderNeighbors(node,Array.isArray(details.neighbors)?details.neighbors:[]);
+                document.dispatchEvent(new CustomEvent('linkvision:inspector-topology-changed',{detail:{id:node.id()}}));
+            }catch(error){
+                if(token===linksRequestId && currentNode===node && !panel.hidden)showToast(t('toast.errorTitle'),t('common.loadError'),'error');
+            }
+        },100);
+    };
     const onSnmpBindings = payload => {
         if(currentNode && !panel.hidden && Number(payload.map_id)===Number(window.currentMapId))loadDetails(currentNode);
     };
@@ -480,6 +516,7 @@ export function initDeviceInspector(cy) {
     cy.on('tap', 'node', show);
     cy.on('tap', onCanvasTap);
     cy.on('data', 'node', onData);
+    cy.on('data add remove','edge',onEdgeChanged);
     cy.on(QUALITY_MEASUREMENTS_EVENT, 'node', onQualityMeasurements);
     cy.on('remove', 'node', onRemove);
     close.addEventListener('click', hide);
@@ -498,6 +535,8 @@ export function initDeviceInspector(cy) {
         cy.off('tap', 'node', show);
         cy.off('tap', onCanvasTap);
         cy.off('data', 'node', onData);
+        cy.off('data add remove','edge',onEdgeChanged);
+        clearTimeout(linksRefreshTimer);
         cy.off(QUALITY_MEASUREMENTS_EVENT, 'node', onQualityMeasurements);
         cy.off('remove', 'node', onRemove);
         close.removeEventListener('click', hide);
