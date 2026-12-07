@@ -159,14 +159,48 @@ async def _request(config, oids, operation="get", raw=False):
         args = await session.arguments(config)
         variables = [snmp.ObjectType(snmp.ObjectIdentity(oid)) for oid in oids]
         if operation == "walk":
+            from utils.logger import snmp_logger
+
             result = {}
-            async for response in snmp.bulk_walk_cmd(
-                *args, 0, 25, *variables, lexicographicMode=False, maxRows=10000
-            ):
-                result.update(checked(response, raw))
-                if len(result) >= 10000:
-                    raise ValueError("SNMP walk exceeded row limit")
-            return result
+            prefix = oids[0]
+            cursor = prefix
+            repetitions = 10
+            use_next = False
+            for _ in range(10001):
+                variable = snmp.ObjectType(snmp.ObjectIdentity(cursor))
+                try:
+                    response = (
+                        await snmp.next_cmd(*args, variable)
+                        if use_next
+                        else await snmp.bulk_cmd(*args, 0, repetitions, variable)
+                    )
+                    values = checked(response, raw)
+                except SnmpRequestError as error:
+                    if use_next or error.reason not in {"RequestTimedOut", "agent_status_1"}:
+                        raise
+                    if repetitions > 1:
+                        repetitions = max(1, repetitions // 2)
+                    else:
+                        use_next = True
+                    snmp_logger.warning(
+                        "SNMP walk retry target=%s prefix=%s cursor=%s repetitions=%s getnext=%s reason=%s",
+                        config["target"], prefix, cursor, repetitions, use_next, error.reason,
+                    )
+                    continue
+                if not values:
+                    return result
+                for oid, value in values.items():
+                    if value is None or not oid.startswith(prefix + "."):
+                        return result
+                    current_oid = tuple(map(int, oid.split(".")))
+                    previous_oid = tuple(map(int, cursor.split(".")))
+                    if current_oid <= previous_oid:
+                        raise ValueError("SNMP walk returned a non-increasing OID")
+                    result[oid] = value
+                    cursor = oid
+                    if len(result) >= 10000:
+                        raise ValueError("SNMP walk exceeded row limit")
+            raise ValueError("SNMP walk exceeded row limit")
         if operation == "bulk":
             return checked(await snmp.bulk_cmd(*args, 0, 25, *variables), raw)
         command = snmp.get_cmd if operation == "get" else snmp.next_cmd

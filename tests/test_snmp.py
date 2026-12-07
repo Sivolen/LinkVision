@@ -296,3 +296,42 @@ def test_snmp_failure_logging_keeps_context_without_exception_secrets(monkeypatc
     assert "device_id=42" in entries[0] and "fixture-token" in entries[0]
     assert "ValueError" in entries[0] and "test_snmp.py" in entries[0]
     assert credential not in entries[0]
+
+
+@pytest.mark.parametrize("accepted_repetitions,expected_attempts", [(2, [10, 5, 2]), (0, [10, 5, 2, 1, 0])])
+def test_walk_reduces_bulk_size_when_agent_drops_large_replies(accepted_repetitions, expected_attempts):
+    import asyncio
+    from pyasn1.codec.ber import encoder, decoder
+    from pysnmp.proto.api import v2c
+    from services.snmp_client import request
+
+    received = []
+    class Agent(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+        def datagram_received(self, packet, address):
+            message, _ = decoder.decode(packet, asn1Spec=v2c.Message())
+            pdu = v2c.apiMessage.get_pdu(message)
+            repetitions = int(v2c.apiBulkPDU.get_max_repetitions(pdu))
+            received.append(repetitions)
+            if repetitions > accepted_repetitions:
+                return
+            response = v2c.apiMessage.get_response(message)
+            cursor = tuple(v2c.apiPDU.get_varbinds(pdu)[0][0])
+            oid = (1, 0, 8802, 1, 1, 2, 1, 4, 1, 1, 9, 0, 1, 1)
+            bindings = [(v2c.ObjectIdentifier(oid), v2c.OctetString("fixture-neighbor"))] if cursor < oid else [
+                (v2c.ObjectIdentifier(oid), v2c.EndOfMibView(""))
+            ]
+            v2c.apiPDU.set_varbinds(v2c.apiMessage.get_pdu(response), bindings)
+            self.transport.sendto(encoder.encode(response), address)
+    async def run():
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(Agent, local_addr=("127.0.0.1", 0))
+        try:
+            config = dict(target="127.0.0.1", port=transport.get_extra_info("sockname")[1], version="2c",
+                          community="fixture", timeout=0.1, retries=0, context_name="")
+            result = await request(config, ["1.0.8802.1.1.2.1.4.1.1"], operation="walk", raw=True)
+            assert list(result.values()) == [b"fixture-neighbor"]
+        finally:
+            transport.close()
+    asyncio.run(run())
+    assert received[:len(expected_attempts)] == expected_attempts

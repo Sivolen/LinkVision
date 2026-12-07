@@ -440,6 +440,7 @@ def run(app, device_id, token, map_id=None):
                     return
                 message = "Discovery failed; check SNMP access and protocol support"
                 if isinstance(error, ValueError) and str(error) in {
+                    "Neighbor discovery incomplete; no neighbors obtained",
                     "LLDP and CDP requests timed out",
                     "LLDP and CDP could not be read; previous results preserved",
                 }:

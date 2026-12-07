@@ -403,3 +403,25 @@ def test_protocol_timeouts_are_reported_without_credentials(monkeypatch):
         asyncio.run(discovery.discover(config, []))
     assert len(messages) == 2
     assert all("reason=RequestTimedOut" in message and "hidden-fixture" not in message for message in messages)
+
+
+def test_failed_lldp_and_empty_cdp_is_not_successful_empty_discovery(monkeypatch):
+    async def reply(config, oids, **kwargs):
+        if oids == [discovery.CDP]:
+            return {}
+        from services.snmp_client import SnmpRequestError
+        raise SnmpRequestError("RequestTimedOut")
+    monkeypatch.setattr(discovery, "request", reply)
+    with pytest.raises(ValueError, match="discovery incomplete"):
+        asyncio.run(discovery.discover({}, []))
+
+
+def test_lldp_reads_only_neighbor_port_and_management_tables(monkeypatch):
+    calls = []
+    async def reply(config, oids, **kwargs):
+        calls.extend(oids)
+        return {oid: value for oid, value in lldp_values().items() if oid.startswith(oids[0] + ".")}
+    monkeypatch.setattr(discovery, "request", reply)
+    values = asyncio.run(discovery.read_lldp({}))
+    assert len(discovery.parse_lldp(values, [])) == 1
+    assert calls == [discovery.LLDP + suffix for suffix in (".1.4.1.1", ".1.3.7.1", ".1.4.2.1")]

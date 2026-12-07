@@ -436,6 +436,22 @@ def unconfirmed_links(source, neighbors):
     ]
 
 
+async def read_lldp(config):
+    # Read the neighbor table first; avoid walking unrelated LLDP statistics/TLVs.
+    values = await request(config, [LLDP + ".1.4.1.1"], operation="walk", raw=True)
+    if not values:
+        return values
+    for prefix in (LLDP + ".1.3.7.1", LLDP + ".1.4.2.1"):
+        try:
+            values.update(await request(config, [prefix], operation="walk", raw=True))
+        except ValueError as error:
+            snmp_logger.warning(
+                "Optional LLDP table unavailable target=%s prefix=%s exception=%s",
+                config.get("target"), prefix, type(error).__name__,
+            )
+    return values
+
+
 async def discover(config, interfaces, cancelled=lambda: False):
     rows, protocols, errors = [], [], []
     failures = []
@@ -444,7 +460,9 @@ async def discover(config, interfaces, cancelled=lambda: False):
             raise asyncio.CancelledError()
         try:
             task = asyncio.create_task(
-                request(config, [prefix], operation="walk", raw=True)
+                read_lldp(config)
+                if name == "LLDP"
+                else request(config, [prefix], operation="walk", raw=True)
             )
             try:
                 while not task.done():
@@ -475,6 +493,8 @@ async def discover(config, interfaces, cancelled=lambda: False):
             )
     if cancelled():
         raise asyncio.CancelledError()
+    if not rows and protocols and failures:
+        raise ValueError("Neighbor discovery incomplete; no neighbors obtained")
     if not protocols:
         if failures and all(reason == "RequestTimedOut" for reason in failures):
             raise ValueError("LLDP and CDP requests timed out")
