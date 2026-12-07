@@ -287,6 +287,7 @@ def interfaces(device_id):
         )
         return jsonify(
             interfaces=[snmp_interfaces.serialize(row, stale) for row in rows],
+            can_edit=can_edit_snmp_map(device.map_id),
             lag_comparison=snmp_lag_comparison.describe(
                 db.session.get(SnmpDeviceSchedule, device_id)
             ),

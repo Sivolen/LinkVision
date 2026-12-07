@@ -135,3 +135,50 @@ def test_missing_key_returns_specific_error_and_no_secret_is_written(
     assert "must-not-leak" not in response.get_data(as_text=True)
     with app.app_context():
         assert settings.profile(did) is None
+
+
+def test_locked_map_keeps_inventory_readable_without_exposing_configuration(app, client, login, map_ids):
+    from models import Map, SnmpInterface
+
+    with app.app_context():
+        device = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        did = device.id
+        port = SnmpInterface(device_id=did, if_index=1, name="100GE1/0/1", active=True, details={})
+        db.session.add(port)
+        db.session.get(Map, device.map_id).is_locked = True
+        db.session.commit()
+        iid = port.id
+    login("testuser")
+    assert client.get(f"/api/devices/{did}/snmp").status_code == 403
+    response = client.get(f"/api/devices/{did}/snmp/interfaces")
+    assert response.status_code == 200
+    assert response.json["can_edit"] is False
+    assert any(port["id"] == iid for port in response.json["interfaces"])
+    assert client.post(f"/api/devices/{did}/snmp/interfaces").status_code == 403
+    assert client.put(f"/api/interfaces/{iid}/snmp/monitor", json={"enabled": True}).status_code == 403
+    with app.app_context():
+        db.session.get(Map, map_ids["Own Map"]).is_locked = False
+        db.session.commit()
+    assert client.get(f"/api/devices/{did}/snmp/interfaces").json["can_edit"] is True
+
+
+def test_viewer_can_read_ports_but_not_poll_or_edit_them(app, client, login, map_ids):
+    from models import SnmpInterface
+
+    with app.app_context():
+        device = Device.query.filter_by(map_id=map_ids["Shared Viewer Map"]).first()
+        if device is None:
+            device = Device(map_id=map_ids["Shared Viewer Map"], name="Read-only SNMP fixture")
+            db.session.add(device)
+            db.session.flush()
+        did = device.id
+        db.session.add(SnmpInterface(device_id=did, if_index=1, name="Eth1", active=True, details={}))
+        db.session.commit()
+        foreign = Device.query.filter_by(map_id=map_ids["Foreign Map"]).first().id
+    login("testuser")
+    response = client.get(f"/api/devices/{did}/snmp/interfaces")
+    assert response.status_code == 200
+    assert response.json["can_edit"] is False
+    assert len(response.json["interfaces"]) == 1
+    assert client.post(f"/api/devices/{did}/snmp/interfaces").status_code == 403
+    assert client.get(f"/api/devices/{foreign}/snmp/interfaces").status_code == 403

@@ -55,23 +55,33 @@ export function initSnmpSettings(root = document) {
         labels.interface_refresh=['Интервал обновления интерфейсов, с','Interface refresh interval, seconds'];
         const labelFor = key => labels[key] ? text(...labels[key]) : key;
         let inventoryRows=[], interfaceLimit=25;
+        let inventoryCanEdit=false;
+        const canChangeInventory=()=>inventoryCanEdit && window.canEditMap!==false && window.dragLocked!==true;
+        const refreshButton=section.querySelector('.snmp-interfaces');
+        const searchLabel=section.querySelector('[data-snmp-interface-search-label]');
+        const inventoryHelp=section.querySelector('#snmpInventoryHelp');
         const search=section.querySelector('[data-snmp-interface-search]');
         const more=section.querySelector('.snmp-interface-more');
         const paintInterfaces = () => {
             const device=section.dataset.deviceId;
             const list=section.querySelector('.snmp-interface-list');
             if(!list)return;
+            const hasRows=inventoryRows.length>0;
+            if(search)search.hidden=!hasRows;
+            if(searchLabel)searchLabel.hidden=!hasRows;
+            if(inventoryHelp)inventoryHelp.hidden=!hasRows;
+            if(refreshButton){refreshButton.disabled=!canChangeInventory();refreshButton.title=canChangeInventory()?text('Получить актуальный список с устройства','Retrieve the current inventory from the device'):text('Для обновления нужны права редактирования и разблокированная карта','Refreshing requires edit access and an unlocked map');}
             const namesById=new Map(inventoryRows.map(row=>[row.id,row.name]));
             const term=(search?.value || '').trim().toLocaleLowerCase();
             const rows=inventoryRows.filter(row=>`${row.name} ${row.description} ${row.details.alias || ''} ${row.mac}`.toLocaleLowerCase().includes(term)).sort((a,b)=>Number(!!b.details.lag?.is_aggregate)-Number(!!a.details.lag?.is_aggregate));
             list.replaceChildren();
-            const count=section.querySelector('[data-snmp-interface-count]');if(count)count.textContent=String(inventoryRows.length);
-            if(!rows.length){const empty=document.createElement('p');empty.className='snmp-section-note';empty.textContent=term?text('Интерфейсы не найдены','No matching interfaces'):text('Список ещё не получен. Нажмите «Обновить».','No inventory yet. Select Refresh.');list.append(empty);}
+            const count=section.querySelector('[data-snmp-interface-count]');if(count){count.textContent=String(inventoryRows.length);count.hidden=!hasRows;}
+            if(!rows.length){const empty=document.createElement('p');empty.className='snmp-section-note';empty.textContent=term?text('Интерфейсы не найдены','No matching interfaces'):text('Список интерфейсов пока пуст.','No interfaces have been retrieved yet.');list.append(empty);}
             if(more)more.hidden=rows.length<=interfaceLimit;
             for(const row of rows.slice(0,interfaceLimit)){
                 const line=document.createElement('details');line.className='snmp-port-row';
                 const summary=document.createElement('summary');
-                const toggle=document.createElement('input');toggle.type='checkbox';toggle.className='form-check-input';toggle.checked=row.monitoring_enabled;toggle.disabled=!row.active;
+                const toggle=document.createElement('input');toggle.type='checkbox';toggle.className='form-check-input';toggle.checked=row.monitoring_enabled;toggle.disabled=!row.active || !canChangeInventory();
                 toggle.setAttribute('aria-label',text('Отдельный мониторинг: ','Standalone monitoring: ')+(row.name || row.description));
                 toggle.title=text('Отдельный опрос порта. Статистика связей карты использует собственные привязки.','Standalone polling. Map links use their own monitoring bindings.');
                 const caption=document.createElement('span');caption.className='snmp-port-name';caption.textContent=(row.name || row.description)+(row.details.lag?.is_aggregate?' · LAG':'');caption.title=row.description || row.name;
@@ -87,9 +97,10 @@ export function initSnmpSettings(root = document) {
                 if(row.details.alias && row.details.alias!==row.description){const alias=document.createElement('p');alias.textContent=row.details.alias;body.append(alias);}
                 if(row.details.lag?.is_aggregate){const membership=document.createElement('p');const members=(row.details.lag.member_ids || []).map(id=>namesById.get(id) || String(id));membership.textContent=members.length?text('Участники: ','Members: ')+members.join(', '):text('Состав портов не получен по SNMP','Port membership was not retrieved via SNMP');body.append(membership);}
                 const speedLabel=document.createElement('label');speedLabel.className='form-label small';speedLabel.textContent=text('Скорость вручную, бит/с','Speed override, bps');
-                const speed=document.createElement('input');speed.type='number';speed.min='1';speed.max='10000000000000';speed.className='form-control form-control-sm';speed.value=row.speed_override ?? '';speed.placeholder=String(row.details.speed_bps || 'N/A');
+                const speed=document.createElement('input');speed.type='number';speed.min='1';speed.max='10000000000000';speed.className='form-control form-control-sm';speed.value=row.speed_override ?? '';speed.placeholder=String(row.details.speed_bps || 'N/A');speed.disabled=!canChangeInventory();
                 speedLabel.append(speed);body.append(speedLabel);line.append(summary,body);
                 speed.addEventListener('change', async () => {
+                    if(!canChangeInventory())return;
                     const value = speed.value === '' ? null : Number(speed.value);
                     try {
                         await request(`/api/interfaces/${row.id}/snmp/monitor`, {method:'PUT',body:JSON.stringify({speed_override:value})});
@@ -100,6 +111,7 @@ export function initSnmpSettings(root = document) {
                     }
                 });
                 toggle.addEventListener('change', async () => {
+                    if(!canChangeInventory())return;
                     const enabled = toggle.checked;
                     toggle.disabled = true;
                     try {
@@ -108,7 +120,7 @@ export function initSnmpSettings(root = document) {
                     } catch(error) {
                         toggle.checked = !enabled;
                         if (device === section.dataset.deviceId) output.textContent = error.message;
-                    } finally { toggle.disabled = !row.active; }
+                    } finally { toggle.disabled = !row.active || !canChangeInventory(); }
                 });
                 list.append(line);
             }
@@ -117,6 +129,7 @@ export function initSnmpSettings(root = document) {
         search?.addEventListener('input',()=>{interfaceLimit=25;paintInterfaces();});
         more?.addEventListener('click',()=>{interfaceLimit+=25;paintInterfaces();});
         section.querySelector('.snmp-interfaces')?.addEventListener('click', async event => {
+            if(!canChangeInventory())return;
             const device=section.dataset.deviceId, button=event.currentTarget;
             button.disabled=true;
             output.textContent=text('Обнаружение интерфейсов…','Discovering interfaces…');
@@ -128,7 +141,7 @@ export function initSnmpSettings(root = document) {
                 showInventoryState(result.refresh);
                 output.textContent=text('Список обновлён','Inventory updated');
             } catch(error) {if(device===section.dataset.deviceId) output.textContent=error.message;}
-            finally {button.disabled=false;}
+            finally {button.disabled=!canChangeInventory();}
         });
         const inventoryState=section.querySelector('.snmp-inventory-state');
         const showInventoryState = state => {
@@ -139,9 +152,11 @@ export function initSnmpSettings(root = document) {
         const refreshInventory = async (device,token) => {
             const inventory=await request(`/api/devices/${device}/snmp/interfaces`);
             if(token!==sequence || device!==section.dataset.deviceId)return;
+            inventoryCanEdit=inventory.can_edit!==false;
             showInventoryState(inventory.refresh);
             const list=section.querySelector('.snmp-interface-list');
-            if(!list.contains(document.activeElement))renderInterfaces(inventory.interfaces);
+            if(!canChangeInventory() || !list.contains(document.activeElement))renderInterfaces(inventory.interfaces);
+            return inventory;
         };
         if(section.dataset.snmpScope!=='global')window.socket?.on('snmp_inventory_updated',data=>{
             if(isOpen() && Number(data.device_id)===Number(section.dataset.deviceId))refreshInventory(section.dataset.deviceId,sequence).catch(()=>{});
@@ -152,6 +167,19 @@ export function initSnmpSettings(root = document) {
             if (section.dataset.snmpScope !== 'global' && !device) return;
             const token = ++sequence;
             submit.disabled=true;
+            if(section.dataset.snmpScope!=='global'){
+                try{
+                    const inventory=await refreshInventory(device,token);
+                    if(!inventory || token!==sequence)return false;
+                    form.hidden=!canChangeInventory();
+                    if(form.hidden){const badge=section.querySelector('[data-snmp-profile-state]');if(badge)badge.textContent=text('Только просмотр','Read only');output.textContent='';return true;}
+                }catch(error){
+                    if(token===sequence && device===section.dataset.deviceId){
+                        if(inventoryState)inventoryState.textContent=error.message;
+                        paintInterfaces();
+                    }
+                }
+            }
             try {
                 const body = await request(endpoint());
                 if (token !== sequence || device !== section.dataset.deviceId) return;
@@ -217,14 +245,16 @@ export function initSnmpSettings(root = document) {
                 submit.disabled=false;
                 if(saveState)saveState.textContent='';
                 output.textContent = '';
-                if (section.dataset.snmpScope !== 'global') {
-                    await refreshInventory(device,token);
-                }
                 return true;
             } catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=error.message;return false;}
         };
         section.addEventListener('toggle', event => { if(event.target===section && isOpen())load(); });
-        section.addEventListener('snmp-device-changed', () => { ++sequence; loadedDevice=null; fields.replaceChildren();inventoryRows=[];interfaceLimit=25;if(search)search.value='';section.querySelector('.snmp-interface-list')?.replaceChildren();const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=false;if(isOpen()) load(); });
+        section.addEventListener('snmp-device-changed', () => { ++sequence; loadedDevice=null; fields.replaceChildren();inventoryRows=[];inventoryCanEdit=false;interfaceLimit=25;if(search)search.value='';paintInterfaces();if(inventoryState)inventoryState.textContent='';const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=false;if(isOpen()) load(); });
+        if(section.dataset.snmpScope!=='global'){
+            const reloadPermissions=()=>{if(section.dataset.deviceId && isOpen())load();};
+            window.addEventListener?.('linkvision:drag-lock-changed',reloadPermissions);
+            window.addEventListener?.('linkvision:edit-permission-changed',reloadPermissions);
+        }
         fields.addEventListener('change',()=>updateAccessVisibility(fields,!mode || mode.value==='individual'));
         if(section.dataset.snmpScope==='global')load();
         form.addEventListener('input',()=>{if(saveState)saveState.textContent=text('Есть несохранённые изменения','Unsaved changes');});
