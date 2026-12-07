@@ -468,3 +468,29 @@ def test_lldp_keeps_management_addresses_read_before_a_timeout(monkeypatch):
     monkeypatch.setattr(discovery, "request", reply)
     values = asyncio.run(discovery.read_lldp({}))
     assert discovery.parse_lldp(values, [])[0]["management_ips"] == ["192.0.2.2"]
+
+
+def test_link_orientation_is_separate_from_reversed_port_assignments(app, map_ids):
+    with app.app_context():
+        source = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
+        target = Device(map_id=source.map_id, name="Leaf")
+        db.session.add(target)
+        db.session.flush()
+        db.session.add(DeviceIP(device_id=target.id, ip_address="192.0.2.2"))
+        link = Link(map_id=source.map_id, source_device_id=target.id, target_device_id=source.id,
+                    source_interface="Ethernet49", target_interface="Ethernet1")
+        db.session.add(link)
+        db.session.commit()
+        result = discovery.match_topology(source, [neighbor()])[0]
+        assert result["status"] == "confirmed"
+        assert result["reversed_port_link_ids"] == []
+        link.source_interface, link.target_interface = "Ethernet1", "Ethernet49"
+        db.session.commit()
+        result = discovery.match_topology(source, [neighbor()])[0]
+        assert result["link_ids"] == []
+        assert result["reversed_port_link_ids"] == [link.id]
+        from services.snmp_reconciliation import prepare
+        observed = neighbor()
+        plan = prepare(source, target.id, observed, link, False, {}, {}, set())
+        assert plan["after"] == dict(source_interface="Ethernet49", target_interface="Ethernet1")
+        assert link.source_device_id == target.id and link.target_device_id == source.id

@@ -5067,3 +5067,5 @@ polyline.quality-chart-line,
 .snmp-link-discrepancy .snmp-discovery-badge { color: var(--warning-color, #b7791f); }
 
 .snmp-binding-badge { font-size: .72rem; color: var(--accent-color, #2563eb); }
+
+.snmp-port-pair > span { display: block; overflow-wrap: anywhere; }

@@ -251,13 +251,14 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
                     if endpoints[0] == source.id
                     else (link.target_interface, link.source_interface)
                 )
-                if row["local_port"] and row["remote_port"] and ports == (row["local_port"], row["remote_port"]):
+                if row["local_port"] and row["remote_port"] and ports in {(row["local_port"], row["remote_port"]), (row["remote_port"], row["local_port"])}:
                     candidates.add(suggested)
                     break
         target = next(iter(candidates)) if len(candidates) == 1 else None
         exact = []
         related = []
         related_ports = []
+        reversed_ports = []
         for link in links:
             endpoints = (link.source_device_id, link.target_device_id)
             if target is None or set(endpoints) != {source.id, target}:
@@ -275,6 +276,8 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
                 and (local, remote) == (row["local_port"], row["remote_port"])
             ):
                 exact.append(link.id)
+            elif row["local_port"] and row["remote_port"] and (remote, local) == (row["local_port"], row["remote_port"]):
+                reversed_ports.append(link.id)
         status = (
             "confirmed"
             if exact
@@ -295,6 +298,7 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
                 link_ids=exact,
                 related_link_ids=related,
                 related_links=related_ports,
+                reversed_port_link_ids=reversed_ports,
             )
         )
     return result

@@ -287,7 +287,10 @@ export function initDeviceInspector(cy) {
                 const name = document.createElement('strong');
                 const ports = document.createElement('span');
                 name.textContent = link.device_name || String(link.device_id);
-                ports.textContent = [link.interface, link.neighbor_interface].filter(Boolean).join(' ↔ ');
+                ports.className='snmp-port-pair';
+                for(const [deviceName,port] of [[node.data('name'),link.interface],[link.device_name,link.neighbor_interface]]){
+                    const endpoint=document.createElement('span');endpoint.textContent=`${deviceName || '—'} · ${port || '—'}`;ports.append(endpoint);
+                }
                 row.append(name, ports);
                 if(link.snmp_interfaces_bound){
                     const snmpState=document.createElement('span');snmpState.className='snmp-binding-badge';

@@ -108,6 +108,11 @@ listeners.get('snmp_discovery_updated')({map_id:1,device_id:1});
 await reply(requests.at(-1),{...body(false),status:'running',unavailable_protocols:['LLDP'],error:'Old failure'});
 assert.equal(controls['[role="status"]'].textContent,'Discovering neighbors…','A running job must not display errors from the previous result');
 assert.equal(controls['[data-discovery-results]'].children.length,0);
+listeners.get('snmp_discovery_updated')({map_id:1,device_id:1});
+await reply(requests.at(-1),{...body(false),neighbors:[{...row,related_link_ids:[7],reversed_port_link_ids:[7],
+    related_links:[{id:7,local_port:'p2',remote_port:'p1'}]}]});
+assert.equal(manualButton.children.at(-1).textContent,'Ports assigned to opposite devices');
+assert.ok(all(controls['[data-discovery-results]']).some(el=>el.textContent==='Correct port assignments'));
 stopReconciliation();
 
 const stopSuggested=initNeighborDiscovery(1);

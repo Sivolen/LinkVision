@@ -72,13 +72,15 @@ export function initNeighborDiscovery(mapId) {
         if (body.unavailable_protocols?.length) status.textContent += ` · ${body.unavailable_protocols.join(', ')} ${t('недоступен','unavailable')}`;
         const confirmed=new Set((body.neighbors || []).filter(row=>row.status==='confirmed').flatMap(row=>row.link_ids).map(String));
         const differentPorts=new Set((body.neighbors || []).filter(row=>!row.link_ids.length).flatMap(row=>row.related_link_ids || []).map(String));
+        const reversedPorts=new Set((body.neighbors || []).flatMap(row=>row.reversed_port_link_ids || []).map(String));
         for(const card of document.getElementById('inspectorNeighbors')?.querySelectorAll('[data-link-id]') || []){
             card.querySelector('[data-discovery-badge]')?.remove();
             card.classList.toggle('snmp-link-confirmed',confirmed.has(card.dataset.linkId));
-            card.classList.toggle('snmp-link-discrepancy',differentPorts.has(card.dataset.linkId));
+            card.classList.toggle('snmp-link-discrepancy',!confirmed.has(card.dataset.linkId) && differentPorts.has(card.dataset.linkId));
             if(body.status==='complete' && (confirmed.has(card.dataset.linkId) || differentPorts.has(card.dataset.linkId))){
                 const badge=document.createElement('span');badge.dataset.discoveryBadge='';badge.className='snmp-discovery-badge';
                 badge.textContent=confirmed.has(card.dataset.linkId)?t('Связь подтверждена LLDP/CDP','Link confirmed by LLDP/CDP')
+                    :reversedPorts.has(card.dataset.linkId)?t('Порты привязаны к устройствам наоборот','Ports assigned to opposite devices')
                     :differentPorts.has(card.dataset.linkId)?t('LLDP/CDP: отличаются порты','LLDP/CDP: different ports')
                     :t('Нет данных LLDP/CDP для сверки','No LLDP/CDP data for comparison');
                 card.querySelector('.snmp-neighbor-open')?.append(badge);
@@ -117,12 +119,13 @@ export function initNeighborDiscovery(mapId) {
             const ports = document.createElement('span');
             ports.textContent = `${row.local_port || '?'} ↔ ${row.remote_port || '?'} · ${row.protocols.join(' + ')}`;
             const info = document.createElement('span');
-            info.textContent = `${labels[row.status]} · ${row.management_ips.join(', ') || t('LLDP не передал адрес управления','LLDP did not advertise a management address')}`;
+            const matchLabel=row.reversed_port_link_ids?.length?t('Нужно исправить привязку портов','Port assignments need correction'):labels[row.status];
+            info.textContent = `${matchLabel} · ${row.management_ips.join(', ') || t('LLDP не передал адрес управления','LLDP did not advertise a management address')}`;
             item.append(heading,ports,info);
             if (row.related_link_ids.length && !row.link_ids.length) {
                 const warning = document.createElement('span');
                 warning.className = 'text-warning';
-                warning.textContent = t('Между устройствами уже есть связь с другими портами','An existing link uses different ports');
+                warning.textContent = row.reversed_port_link_ids?.length?t('В существующей связи порты указаны наоборот. Можно исправить привязку по LLDP/CDP.','The existing link has reversed port assignments. Update its endpoints from LLDP/CDP.'):t('Между устройствами уже есть связь с другими портами','An existing link uses different ports');
                 item.append(warning);
             }
             if (window.canEditMap === true && !row.link_ids.length && !row.ignored && body.status === 'complete') {
@@ -175,8 +178,11 @@ export function initNeighborDiscovery(mapId) {
                 updateLabel.append(update);item.append(updateLabel,rebindLabel);
                 select.addEventListener('input',updateChoices);update.addEventListener('change',()=>{checkbox.checked=false;rebind.checked=false;rebindLabel.hidden=!update.value;});updateChoices();
                 const apply=document.createElement('button');apply.type='button';apply.className='btn btn-primary btn-sm align-self-start';
-                apply.textContent=t('Создать связь','Create link');
+                const reversed=row.reversed_port_link_ids || [];
+                if(reversed.length===1){update.value=String(reversed[0]);rebindLabel.hidden=false;}
+                apply.textContent=update.value?t('Исправить привязку портов','Correct port assignments'):t('Создать связь','Create link');
                 update.addEventListener('change',()=>{apply.textContent=update.value?t('Обновить связь','Update link'):t('Создать связь','Create link');});
+                select.addEventListener('input',()=>{apply.textContent=update.value?t('Обновить связь','Update link'):t('Создать связь','Create link');});
                 apply.addEventListener('click',async()=>{
                     const target=Number(select.value);
                     if(!nodeIds.has(String(target))){status.textContent=t('Выберите существующее устройство или нажмите «Создать устройство».','Choose an existing device or select Create device.');return;}

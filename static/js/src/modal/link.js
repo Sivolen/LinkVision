@@ -23,6 +23,11 @@ function updateLinkPreview() {
     const tgt = document.getElementById('link_tgt_iface')?.value || 'eth0';
     const preview = document.getElementById('link_preview');
     if (preview) preview.textContent = `${src} ↔ ${tgt}`;
+    for(const [side,field] of [['source','link_src_device_name'],['target','link_tgt_device_name']]){
+        const caption=document.getElementById(field);
+        const id=document.getElementById('link_'+side)?.value;
+        if(caption)caption.textContent=window.cy?.getElementById?.(String(id))?.data?.('name') || id || '';
+    }
 }
 
 /**
