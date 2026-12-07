@@ -140,7 +140,7 @@
         <button type="button" class="toolbar-btn" id="linkUtilizationToggle" aria-describedby="linkUtilizationStatus" aria-pressed="false" title="{{ _('Загрузка соединений') }}" aria-label="{{ _('Загрузка соединений') }}"><i class="fas fa-chart-line" aria-hidden="true"></i></button>
         <span id="linkUtilizationStatus" class="visually-hidden" role="status"></span>
         <select id="linkUtilizationLabels" class="form-select form-select-sm" aria-label="{{ _('Подписи загрузки') }}" hidden>
-            <option value="traffic" selected>TX / RX</option><option value="percent">%</option><option value="state">{{ _('Состояние') }}</option><option value="none">{{ _('Без дополнительных подписей') }}</option>
+            <option value="traffic" selected>TX / RX</option><option value="percent">%</option><option value="state">{{ _('Состояние') }}</option><option value="none">{{ 'No labels' if current_locale == 'en' else 'Без подписей' }}</option>
         </select>
     </div>
     <div class="dropdown map-more-menu">

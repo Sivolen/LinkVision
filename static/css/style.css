@@ -4950,7 +4950,9 @@ polyline.quality-chart-line,
 .map-inspector-neighbors > .snmp-neighbor-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .snmp-neighbor-open { display: grid; min-width: 0; gap: 3px; border: 0; padding: 0; background: transparent; color: var(--text-secondary); text-align: left; overflow-wrap: anywhere; }
 
-.map-view-layout #linkUtilizationLabels { flex:0 0 auto; width:108px; max-width:108px; height:34px; min-height:34px; padding:4px 26px 4px 9px; border:1px solid var(--border-color); border-radius:8px; background-color:var(--bg-primary); background-position:right 7px center; background-size:12px 9px; color:var(--text-primary); font-size:.75rem; line-height:1.2; box-shadow:none; }
+.map-view-layout #linkUtilizationLabels { flex:0 0 auto; width:auto; min-width:48px; max-width:160px; height:34px; min-height:34px; padding:0 25px 0 9px; border:1px solid var(--border-color); border-radius:8px; background-color:var(--bg-primary); background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%23818b98' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-position:right 8px center; background-repeat:no-repeat; background-size:12px 8px; color:var(--text-primary); font-size:.82rem; font-weight:500; line-height:1; box-shadow:none; appearance:none; cursor:pointer; }
+.map-view-layout .toolbar-section-utilization { align-items:center; gap:4px; }
+.map-view-layout #linkUtilizationLabels:hover { border-color:var(--accent-color); }
 .map-view-layout #linkUtilizationLabels:focus { border-color:var(--accent-color); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent-color) 18%,transparent); }
 .toolbar-section-utilization { order: 7; }
 .snmp-map-tooltip { position: absolute; z-index: 100; max-width: 280px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-primary); color: var(--text-primary); box-shadow: 0 5px 20px #0002; white-space: pre-line; font-size: .75rem; pointer-events: none; overflow-wrap: anywhere; }

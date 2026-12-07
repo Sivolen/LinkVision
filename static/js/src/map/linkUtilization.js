@@ -66,6 +66,12 @@ export function initLinkUtilization(cy,mapId) {
     let saved={};
     try {saved=JSON.parse(localStorage.getItem(storageKey) || '{}') || {};} catch { /* Optional display preference. */ }
     if(labelModes.has(saved.labels))labels.value=saved.labels;
+    const fitLabelControl=()=>{
+        const captions={traffic:'TX / RX',percent:'%',state:text('Состояние','State'),none:text('Без подписей','No labels')};
+        const caption=labels.selectedOptions?.[0]?.textContent || captions[labels.value] || '';
+        labels.style.width=`calc(${Array.from(caption.trim()).length}ch + 34px)`;
+    };
+    fitLabelControl();
     const remember=()=>{
         try {localStorage.setItem(storageKey,JSON.stringify({enabled,labels:labels.value}));} catch { /* Keep controls usable without storage. */ }
     };
@@ -220,7 +226,7 @@ export function initLinkUtilization(cy,mapId) {
         }
     };
     const onToggle=()=>setEnabled(!enabled);
-    const onLabels=()=>{remember();redrawAll();};
+    const onLabels=()=>{fitLabelControl();remember();redrawAll();};
     const onEdge = event => {
         if (!enabled || !event.target.isEdge?.()) return;
         schedule([event.target.id()]);
