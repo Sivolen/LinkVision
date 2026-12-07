@@ -50,6 +50,8 @@ export function initNeighborDiscovery(mapId) {
     });
     const render = body => {
         job = body;
+        const matchedCount=(body.neighbors || []).filter(row=>row.status==='confirmed' && !row.ignored).length;
+        const reviewCount=(body.neighbors || []).filter(row=>row.status!=='confirmed' && !row.ignored).length;
         const running = ['queued','running'].includes(body.status);
         if (start) start.disabled = running || window.canEditMap !== true;
         if (cancel) cancel.hidden = !running;
@@ -92,7 +94,7 @@ export function initNeighborDiscovery(mapId) {
             const count=body.neighbors?.length || 0;
             if(!count && !body.error)status.textContent=t('Нет данных LLDP/CDP для сверки','No LLDP/CDP data for comparison');
             summary.textContent=count
-                ? t(`Найдено соседей: ${count}. Найденные связи показаны ниже. Совпадения отмечены в текущем списке связей. Для статистики существующей связи нажмите SNMP, обновите интерфейсы и включите контроль нужного порта.`,`Neighbors found: ${count}. Discovered links are shown below. Matches are marked in the existing link list. For an existing link, select SNMP, refresh interfaces and enable monitoring for the desired port.`)
+                ? t(`Найдено: ${count} · Подтверждено на карте: ${matchedCount} · Требуют решения: ${reviewCount}`,`Found: ${count} · Confirmed on map: ${matchedCount} · Need review: ${reviewCount}`)
                 : t('Связи выше заданы на схеме. Оборудование не вернуло соседей LLDP/CDP для сравнения. Доступность портов и трафик смотрите через кнопку SNMP у связи.','The links above are configured on the map. The device returned no LLDP/CDP neighbors for comparison. Use the SNMP button on a link to view port status and traffic.');
             results.append(summary);
         }
@@ -105,6 +107,10 @@ export function initNeighborDiscovery(mapId) {
         choices.id = 'discovery-device-choices';
         nodes?.forEach(node => choices.append(new Option(node.data('name') || node.id(),node.id())));
         results.append(choices);
+        const matched=document.createElement('details');matched.className='discovery-confirmed';
+        const matchedSummary=document.createElement('summary');
+        matchedSummary.textContent=t(`Подтверждены на карте (${matchedCount})`,`Confirmed on map (${matchedCount})`);
+        matched.append(matchedSummary);
         const ignored = document.createElement('details');
         const ignoredSummary = document.createElement('summary');
         const ignoredCount = (body.neighbors || []).filter(row => row.ignored).length;
@@ -196,7 +202,7 @@ export function initNeighborDiscovery(mapId) {
                 item.append(apply);
 
             }
-            if (window.canEditMap === true && body.status === 'complete') {
+            if (window.canEditMap === true && body.status === 'complete' && (row.status!=='confirmed' || row.ignored)) {
                 if (!row.ignored && !row.target_device_id && (row.candidates || []).length < 2) {
                     const addDevice=document.createElement('button');
                     addDevice.type='button';addDevice.className='btn btn-sm btn-outline-primary';
@@ -228,8 +234,9 @@ export function initNeighborDiscovery(mapId) {
                 });
                 item.append(toggle);
             }
-            (row.ignored?ignored:results).append(item);
+            (row.ignored?ignored:row.status==='confirmed'?matched:results).append(item);
         }
+        if(matchedCount)results.append(matched);
         if (ignoredCount) results.append(ignored);
 
     };
