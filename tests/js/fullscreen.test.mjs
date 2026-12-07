@@ -11,11 +11,13 @@ const root = {
         document.dispatchEvent(new Event('fullscreenchange'));
     }
 };
+const exitButton=Object.assign(new EventTarget(),{style:{}});
+const mouseExit=()=>exitButton.dispatchEvent(new Event('click'));
 const shell = new EventTarget();
 Object.assign(shell, {
     documentElement: root,
     fullscreenElement: null,
-    getElementById: () => null,
+    getElementById: id => id==='exitFullscreenBtn'?exitButton:null,
     querySelector: () => null,
     querySelectorAll: () => [],
     async exitFullscreen() {
@@ -67,6 +69,12 @@ assert.equal(presenting(), false, 'native Escape behavior clears the saved prese
 cleanup();
 initFullscreen();
 assert.equal(presenting(), false);
+key();await Promise.resolve();
+assert.equal(document.fullscreenElement,root);
+mouseExit();await Promise.resolve();
+assert.equal(presenting(),false,'Mouse exit clears the map layout in native fullscreen');
+assert.equal(document.fullscreenElement,null);
+assert.equal(storage.has('linkvision:map-presentation'),false);
 
 rejectNative = true;
 key();
@@ -80,9 +88,23 @@ cleanup();
 window.location.pathname = '/map/7';
 initFullscreen();
 assert.equal(presenting(), true);
+mouseExit();await Promise.resolve();
+assert.equal(presenting(),false,'Mouse exits a restored presentation without native fullscreen');
+assert.equal(exitButton.style.display,'none');
+assert.equal(storage.has('linkvision:map-presentation'),false);
+cleanup();
+initFullscreen();
+assert.equal(presenting(),false,'Mouse exit is preserved across subsequent initialization');
+key();await Promise.resolve();
+mouseExit();await Promise.resolve();
+assert.equal(presenting(),false,'Mouse exits even when the browser denied native fullscreen');
+key();await Promise.resolve();
 key({ code: 'Escape', key: 'Escape' });
 assert.equal(presenting(), false);
 cleanup();
 assert.equal(key(), false, 'cleanup removes the shortcut');
+storage.set('linkvision:map-presentation','/map/7');
+mouseExit();
+assert.equal(storage.has('linkvision:map-presentation'),true,'Cleanup removes the mouse listener too');
 
 console.log('Fullscreen: keyboard, auto-reload, native exit and browser fallback passed');

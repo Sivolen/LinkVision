@@ -116,6 +116,7 @@ export function initFullscreen() {
     if (active) resizeMap();
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     document.addEventListener('keydown', handleShortcut);
+    document.getElementById('exitFullscreenBtn')?.addEventListener('click', exitFullscreen);
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('linkvision:before-auto-reload', prepareForReload);
@@ -124,6 +125,7 @@ export function initFullscreen() {
 export function cleanup() {
     document.removeEventListener('fullscreenchange', handleFullscreenChange);
     document.removeEventListener('keydown', handleShortcut);
+    document.getElementById('exitFullscreenBtn')?.removeEventListener('click', exitFullscreen);
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('pageshow', handlePageShow);
     window.removeEventListener('linkvision:before-auto-reload', prepareForReload);
