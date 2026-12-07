@@ -3205,15 +3205,15 @@ polyline.quality-chart-line,
 }
 
 .main-content:has(> .map-view-layout) {
-  padding-top: 16px;
+  padding-top: 8px;
   padding-bottom: 8px;
 }
 
 .map-view-layout {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 24px);
-  height: calc(100dvh - 24px);
+  height: calc(100vh - 16px);
+  height: calc(100dvh - 16px);
   min-height: 440px;
 }
 
@@ -4748,7 +4748,7 @@ polyline.quality-chart-line,
    around the toolbar.  The map controls should read as their own surface,
    rather than as a solid continuation of the canvas. */
 .main-content:has(> .map-view-layout) {
-  padding: 16px 24px 8px 12px;
+  padding: 8px 24px 8px 12px;
 }
 
 .map-view-layout > .toolbar-shell {
