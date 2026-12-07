@@ -12,7 +12,8 @@
 {% if not snmp_global %}
 <details class="snmp-inventory">
 <summary>{{ 'Interfaces' if snmp_en else 'Интерфейсы' }} <span data-snmp-interface-count>0</span></summary>
-<div class="snmp-inventory-toolbar"><input type="search" class="form-control form-control-sm" data-snmp-interface-search aria-label="{{ 'Search interfaces' if snmp_en else 'Поиск интерфейсов' }}" placeholder="{{ 'Name or description' if snmp_en else 'Имя или описание' }}"><button type="button" class="btn btn-outline-secondary btn-sm snmp-interfaces" title="{{ _('Обновить интерфейсы') }}" aria-label="{{ _('Обновить интерфейсы') }}"><i class="fas fa-sync-alt" aria-hidden="true"></i> {{ 'Refresh' if snmp_en else 'Обновить' }}</button></div>
+<div class="snmp-inventory-toolbar"><input type="search" class="form-control form-control-sm" data-snmp-interface-search aria-label="{{ 'Search interfaces' if snmp_en else 'Поиск интерфейсов' }}" placeholder="{{ 'Search by name or description' if snmp_en else 'Поиск по имени или описанию' }}"><button type="button" class="btn btn-outline-secondary btn-sm snmp-interfaces" title="{{ _('Обновить интерфейсы') }}" aria-label="{{ _('Обновить интерфейсы') }}"><i class="fas fa-sync-alt" aria-hidden="true"></i> {{ 'Refresh interfaces' if snmp_en else 'Обновить интерфейсы' }}</button></div>
+<p class="small text-muted mt-2">{{ 'Interfaces are read from the device via SNMP. Refresh to retrieve the current list; use search to filter it.' if snmp_en else 'Список получен с устройства по SNMP. Обновление запрашивает актуальные интерфейсы, поиск фильтрует список.' }}</p>
 <div class="small snmp-inventory-state" aria-live="polite"></div>
 <div data-snmp-lag-panel></div>
 <div class="snmp-interface-list small"></div>

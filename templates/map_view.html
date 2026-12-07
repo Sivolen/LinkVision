@@ -461,6 +461,12 @@
                 <input type="hidden" id="link_source">
                 <input type="hidden" id="link_target">
 
+                <ul class="nav nav-tabs mb-3" role="tablist">
+                    <li class="nav-item" role="presentation"><button type="button" class="nav-link active" id="linkGeneralTab" data-bs-toggle="tab" data-bs-target="#linkGeneralPanel" role="tab" aria-controls="linkGeneralPanel" aria-selected="true">{{ 'Link' if current_locale == 'en' else 'Связь' }}</button></li>
+                    <li class="nav-item" role="presentation"><button type="button" class="nav-link" id="linkMonitoringTab" data-bs-toggle="tab" data-bs-target="#linkSnmpSection" role="tab" aria-controls="linkSnmpSection" aria-selected="false">{{ 'Monitoring' if current_locale == 'en' else 'Мониторинг' }}</button></li>
+                </ul>
+                <div class="tab-content">
+                <div class="tab-pane active" id="linkGeneralPanel" role="tabpanel" aria-labelledby="linkGeneralTab">
                 <!-- Интерфейсы -->
                 <div class="row g-2 mb-3">
                     <div class="col-md-6">
@@ -478,26 +484,7 @@
                     🔗 <span id="link_preview">eth0 ↔ eth0</span>
                 </div>
 
-                <details id="linkSnmpSection" class="settings-section mb-3">
-                    <summary class="settings-section-header">SNMP</summary>
-                    <div class="settings-section-body">
-                        <div role="status" data-snmp-status class="small mt-2"></div>
-                        <select class="form-select form-select-sm mt-2" data-snmp-period aria-label="{{ _('Период') }}">
-                            <option value="1">1 h</option><option value="24" selected>24 h</option><option value="168">7 d</option><option value="720">30 d</option><option value="custom">{{ _('Произвольный период') }}</option>
-                        </select>
-                        <div class="mt-2" data-snmp-custom-period hidden>
-                            <label class="form-label">{{ _('Начало') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-start></label>
-                            <label class="form-label">{{ _('Конец') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-end></label>
-                            <button type="button" class="btn btn-outline-secondary btn-sm" data-snmp-apply-period>{{ _('Применить') }}</button>
-                        </div>
-                        <select class="form-select form-select-sm mt-2" data-snmp-chart-type aria-label="{{ _('Показатель') }}">
-                            <option value="traffic">RX / TX</option><option value="utilization">%</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option><option value="states">{{ _('Состояние') }}</option>
-                        </select>
-                        <div data-snmp-charts></div>
-                        <div data-snmp-endpoints></div>
-                        <button type="button" class="btn btn-primary btn-sm mt-2" data-snmp-save>{{ _('Сохранить мониторинг') }}</button>
-                    </div>
-                </details>
+
 
                 <div data-link-appearance>
                 <!-- Тип линии (предустановки) -->
@@ -569,6 +556,27 @@
                     </div>
                     <div class="col-12">
                         <label class="form-check-label"><input class="form-check-input me-1" type="checkbox" id="link_enabled" checked> <span id="linkEnabledLabel"></span></label>
+                    </div>
+                </div>
+                </div>
+                </div>
+                <div id="linkSnmpSection" class="tab-pane" role="tabpanel" aria-labelledby="linkMonitoringTab">
+                    <div class="settings-section-body">
+                        <div role="status" data-snmp-status class="small mt-2"></div>
+                        <select class="form-select form-select-sm mt-2" data-snmp-period aria-label="{{ _('Период') }}">
+                            <option value="1">1 h</option><option value="24" selected>24 h</option><option value="168">7 d</option><option value="720">30 d</option><option value="custom">{{ _('Произвольный период') }}</option>
+                        </select>
+                        <div class="mt-2" data-snmp-custom-period hidden>
+                            <label class="form-label">{{ _('Начало') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-start></label>
+                            <label class="form-label">{{ _('Конец') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-end></label>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-snmp-apply-period>{{ _('Применить') }}</button>
+                        </div>
+                        <select class="form-select form-select-sm mt-2" data-snmp-chart-type aria-label="{{ _('Показатель') }}">
+                            <option value="traffic">RX / TX</option><option value="utilization">%</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option><option value="states">{{ _('Состояние') }}</option>
+                        </select>
+                        <div data-snmp-charts></div>
+                        <div data-snmp-endpoints></div>
+                        <button type="button" class="btn btn-primary btn-sm mt-2" data-snmp-save>{{ _('Сохранить мониторинг') }}</button>
                     </div>
                 </div>
                 </div>

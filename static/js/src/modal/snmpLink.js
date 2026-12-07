@@ -7,6 +7,8 @@ export function initLinkSnmp() {
     const root = document.getElementById('linkSnmpSection');
     if (!root || root.dataset.initialized) return;
     root.dataset.initialized = 'true';
+    const monitoringTab = document.getElementById('linkMonitoringTab');
+    const generalTab = document.getElementById('linkGeneralTab');
     const endpoints = root.querySelector('[data-snmp-endpoints]');
     const status = root.querySelector('[data-snmp-status]');
     const charts = root.querySelector('[data-snmp-charts]');
@@ -123,6 +125,11 @@ export function initLinkSnmp() {
         linkId=document.getElementById('link_id').value.replace(/^link_/,'');
         endpoints.replaceChildren(); charts.replaceChildren(); status.textContent='';
         root.hidden=!linkId;
+        if (monitoringTab) {
+            monitoringTab.hidden=!linkId;
+            const selected=linkId && modal.dataset.viewOnly === 'true' ? monitoringTab : generalTab;
+            if(selected) bootstrap.Tab.getOrCreateInstance(selected).show();
+        }
         if (!linkId) return;
         const readOnly = window.canEditMap !== true || window.dragLocked === true || modal.dataset.viewOnly === 'true';
         save.hidden = readOnly;
@@ -180,11 +187,11 @@ export function initLinkSnmp() {
             }
             save.disabled=readOnly;
             updateLive(token);
-            if(root.open) renderHistory(token);
+            if(root.classList?.contains('active')) renderHistory(token);
         } catch(error) {if(token===generation) status.textContent=error.message;}
     });
     modal.addEventListener('hidden.bs.modal',()=>{generation++;clearTimeout(timer);});
-    root.addEventListener('toggle',()=>{if(root.open) renderHistory(generation);});
+    monitoringTab?.addEventListener('shown.bs.tab',()=>{if(linkId) renderHistory(generation);});
     period.addEventListener('change',()=>{
         root.querySelector('[data-snmp-custom-period]').hidden = period.value !== 'custom';
         if (period.value !== 'custom') renderHistory(generation);

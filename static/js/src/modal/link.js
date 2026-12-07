@@ -68,8 +68,6 @@ export function openLinkModal(sourceId, targetId) {
 export function openLinkModalForEdit(edge, viewOnly = false) {
     if ((!viewOnly && (window.canEditMap !== true || window.dragLocked === true)) || edge.data('isCollapseProxy')) return;
     document.getElementById('linkModal').dataset.viewOnly = String(viewOnly);
-    const snmpSection = document.getElementById('linkSnmpSection');
-    if (snmpSection) snmpSection.open = viewOnly;
     if (!linkModal) {
         const el = document.getElementById('linkModal');
         if (el) linkModal = new bootstrap.Modal(el);

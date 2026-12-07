@@ -26,7 +26,10 @@ const period=new Element('select');period.value='24';
 const type=new Element('select');type.value='traffic';
 root.controls={'[data-snmp-endpoints]':endpoints,'[data-snmp-status]':status,'[data-snmp-charts]':new Element(),
     '[data-snmp-period]':period,'[data-snmp-chart-type]':type,'[data-snmp-save]':save};
-const ids={linkModal:modal,linkSnmpSection:root,link_id:{value:'link_1'},link_source:{value:'1'},link_target:{value:'2'}};
+const generalTab=new Element('button'), monitoringTab=new Element('button');
+let selectedTab=null;
+globalThis.bootstrap={Tab:{getOrCreateInstance:tab=>({show(){selectedTab=tab;tab.dispatchEvent(new Event('shown.bs.tab'));}})}};
+const ids={linkGeneralTab:generalTab,linkMonitoringTab:monitoringTab,linkModal:modal,linkSnmpSection:root,link_id:{value:'link_1'},link_source:{value:'1'},link_target:{value:'2'}};
 globalThis.document={documentElement:{lang:'en'},getElementById:id=>ids[id],querySelector:()=>null,
     createElement:tag=>new Element(tag),createTextNode:text=>({textContent:text})};
 globalThis.Option=class {constructor(text,value){this.textContent=text;this.value=value;}};
@@ -46,6 +49,7 @@ globalThis.fetch=async (url,options={})=>{
 };
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
 initLinkSnmp();modal.dispatchEvent(new Event('show.bs.modal'));await settle();
+assert.equal(selectedTab,generalTab,'Editing starts with link properties');
 let side=endpoints.querySelectorAll('[data-side]')[0];
 assert.equal(side.querySelector('input').disabled,true,'An interface is required before monitoring');
 side.querySelector('select').value='11';side.querySelector('select').dispatchEvent(new Event('change'));await settle();
@@ -55,8 +59,17 @@ assert.equal(stored.source.enabled,true,'Toggle must save without the separate m
 assert.equal(stored.source.interface_id,11);
 modal.dispatchEvent(new Event('hidden.bs.modal'));modal.dispatchEvent(new Event('show.bs.modal'));await settle();
 side=endpoints.querySelectorAll('[data-side]')[0];assert.equal(side.querySelector('input').checked,true);
+bootstrap.Tab.getOrCreateInstance(monitoringTab).show();
+bootstrap.Tab.getOrCreateInstance(generalTab).show();
+assert.equal(side.querySelector('input').checked,true,'Switching tabs preserves monitoring settings');
 fail=true;side.querySelector('input').checked=false;side.querySelector('input').dispatchEvent(new Event('change'));await settle();
 assert.equal(side.querySelector('input').checked,true,'Failed save restores the last persisted checkbox state');
 assert.equal(status.textContent,'Save failed');assert.ok(writes>=3);
 modal.dispatchEvent(new Event('hidden.bs.modal'));
+modal.dataset.viewOnly='true';modal.dispatchEvent(new Event('show.bs.modal'));await settle();
+assert.equal(selectedTab,monitoringTab,'Statistics opens directly on monitoring');
+modal.dispatchEvent(new Event('hidden.bs.modal'));
+ids.link_id.value='';modal.dispatchEvent(new Event('show.bs.modal'));await settle();
+assert.equal(monitoringTab.hidden,true,'New links have no monitoring tab until created');
+assert.equal(selectedTab,generalTab);
 console.log('Link monitoring: required interface, autosave, reload and failed-save rollback passed');

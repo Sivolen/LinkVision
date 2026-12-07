@@ -137,7 +137,8 @@ export function initSnmpSettings(root = document) {
             panel.replaceChildren();panel.hidden=!comparison || comparison.status==='unknown';
             if(panel.hidden)return;
             const heading=document.createElement('summary');
-            heading.textContent=comparison.status==='incomplete'?text('Состав LAG не подтверждён: неполные данные MIB','LAG membership unconfirmed: incomplete MIB data'):comparison.status==='changed'?text('Изменился состав LAG','LAG membership changed'):text('Состав LAG подтверждён','LAG membership confirmed');panel.append(heading);
+            heading.textContent=comparison.status==='incomplete'?text('Объединённые порты (LAG): неполные данные','Aggregated ports (LAG): incomplete data'):comparison.status==='changed'?text('Объединённые порты (LAG): состав изменился','Aggregated ports (LAG): membership changed'):text('Объединённые порты (LAG): состав подтверждён','Aggregated ports (LAG): membership confirmed');panel.append(heading);
+            const explanation=document.createElement('p');explanation.className='text-muted mb-2';explanation.textContent=text('LAG объединяет несколько физических портов в один логический интерфейс. Здесь показаны изменения состава портов по данным SNMP.','LAG combines physical ports into one logical interface. This section shows membership changes reported by SNMP.');panel.append(explanation);
             for(const change of comparison.changes){
                 const row=document.createElement('div');
                 row.textContent=change.name+(change.created?text(' · новый агрегат',' · new aggregate'):change.missing?text(' · агрегат не обнаружен',' · aggregate not found'):'')+(change.added.length?text(' · добавлены: ',' · added: ')+change.added.join(', '):'')+(change.removed.length?text(' · отсутствуют: ',' · missing: ')+change.removed.join(', '):'');panel.append(row);

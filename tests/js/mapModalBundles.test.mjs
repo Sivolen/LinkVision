@@ -64,7 +64,6 @@ const edgeData={id:'link_9',source:'1',target:'2',srcIface:'E1',tgtIface:'E2',la
 window.openLinkSnmpStatistics({data:key=>key?edgeData[key]:edgeData});
 assert.equal(statisticsOpened,1,'A viewer must be able to open link statistics');
 assert.equal(ids.get('linkModal').dataset.viewOnly,'true');
-assert.equal(ids.get('linkSnmpSection').open,true);
 assert.equal(viewerFields[0].disabled,true,'Link properties must remain read-only');
 window.canEditMap=true;window.dragLocked=true;
 window.openLinkSnmpStatistics({data:key=>key?edgeData[key]:edgeData});
