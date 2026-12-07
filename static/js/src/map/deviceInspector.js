@@ -272,7 +272,17 @@ export function initDeviceInspector(cy) {
             if (link.link_id) {
                 const snmpButton = document.createElement('button');
                 snmpButton.type = 'button';
-                snmpButton.textContent = 'SNMP';
+                const editable=window.canEditMap === true && !window.dragLocked;
+                const english=document.documentElement.lang.startsWith('en');
+                const caption=editable
+                    ? (english?'Edit link and monitoring':'Редактировать связь и мониторинг')
+                    : (english?'View link statistics':'Посмотреть статистику связи');
+                snmpButton.title=caption;
+                snmpButton.setAttribute('aria-label',caption);
+                const icon=document.createElement('i');
+                icon.className=editable?'fas fa-pen':'fas fa-chart-line';
+                icon.setAttribute('aria-hidden','true');
+                snmpButton.append(icon);
                 snmpButton.className = 'btn btn-outline-secondary btn-sm';
                 snmpButton.addEventListener('click', () => {
                     const edge = cy.getElementById(`link_${link.link_id}`);
