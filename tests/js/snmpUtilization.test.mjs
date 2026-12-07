@@ -110,6 +110,7 @@ await new Promise(resolve => setImmediate(resolve));
 runFrame();
 assert.equal(JSON.parse(preferences.get('linkvision:link-utilization:7:1')).enabled,true);
 assert.equal(controls.linkUtilizationStatus.textContent,'Monitored links: 1');
+assert.ok(toggle.title.includes('Monitored links: 1'),'The link count is available in the button tooltip');
 assert.equal(edge.style('line-color'), 'rgb(220,38,38)');
 assert.equal(edge.style('label'), `${before.label} · 90 %`, 'Utilization is appended to the port label');
 expire();

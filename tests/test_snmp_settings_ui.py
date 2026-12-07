@@ -67,6 +67,8 @@ def test_device_defaults_are_real_inherited_values_without_secrets(
     assert 'class="snmp-settings snmp-device-settings"' in html
     assert "data-snmp-interface-search" in html
     assert "data-snmp-lag-panel" not in html
+    assert "data-snmp-save" not in html, "Monitoring is saved automatically without a second Save button"
+    assert 'id="linkUtilizationStatus" class="visually-hidden"' in html
     inventory = html.index('<details class="snmp-inventory">')
     assert html.rfind('</form>', 0, inventory) > html.rfind('<form', 0, inventory), "Port monitoring is separate from the access form"
 

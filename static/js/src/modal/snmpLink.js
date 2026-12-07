@@ -14,7 +14,6 @@ export function initLinkSnmp() {
     const charts = root.querySelector('[data-snmp-charts]');
     const period = root.querySelector('[data-snmp-period]');
     const type = root.querySelector('[data-snmp-chart-type]');
-    const save = root.querySelector('[data-snmp-save]');
     const en = document.documentElement.lang.startsWith('en');
     const t = (ru, english) => en ? english : ru;
     let generation = 0;
@@ -25,6 +24,7 @@ export function initLinkSnmp() {
     let lastHistoryRefresh = 0;
     let lastLiveStates = null;
     let saving = false;
+    let readOnly = true;
     let savedEndpoints = {};
     const fetchJson = async (url,options={}) => {
         const response = await fetch(url,{...options,headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content || ''}});
@@ -143,13 +143,11 @@ export function initLinkSnmp() {
             if(selected) bootstrap.Tab.getOrCreateInstance(selected).show();
         }
         if (!linkId) return;
-        const readOnly = window.canEditMap !== true || window.dragLocked === true || modal.dataset.viewOnly === 'true';
-        save.hidden = readOnly;
+        readOnly = window.canEditMap !== true || window.dragLocked === true || modal.dataset.viewOnly === 'true';
         period.disabled = false;
         type.disabled = false;
         // History filters are read-only queries, including a custom date range.
         for(const input of root.querySelectorAll('[data-snmp-custom-period] input')) input.disabled=false;
-        save.disabled=true;
         try {
             const data=await fetchJson(`/api/links/${linkId}/snmp`);
             if(token!==generation)return;
@@ -194,10 +192,9 @@ export function initLinkSnmp() {
                 });
                 guide();
                 label.append(select);section.append(label,refresh,hint,toggle,output,members);endpoints.append(section);
-                enabled.addEventListener('change',()=>save.click());
-                select.addEventListener('change',()=>{ if(!select.value)enabled.checked=false; guide(); clearTimeout(timer); updateLive(generation); renderHistory(generation); save.click(); });
+                enabled.addEventListener('change',saveMonitoring);
+                select.addEventListener('change',()=>{ if(!select.value)enabled.checked=false; guide(); clearTimeout(timer); updateLive(generation); renderHistory(generation); saveMonitoring(); });
             }
-            save.disabled=readOnly;
             updateLive(token);
             if(root.classList?.contains('active')) renderHistory(token);
         } catch(error) {if(token===generation) status.textContent=error.message;}
@@ -210,8 +207,8 @@ export function initLinkSnmp() {
     });
     root.querySelector('[data-snmp-apply-period]').addEventListener('click',()=>renderHistory(generation));
     type.addEventListener('change',()=>renderHistory(generation));
-    save.addEventListener('click',async()=>{
-        if(saving)return;
+    async function saveMonitoring(){
+        if(saving || readOnly || !linkId)return;
         const token=generation;
         const data={};
         for(const section of endpoints.querySelectorAll('[data-side]')) {
@@ -220,7 +217,7 @@ export function initLinkSnmp() {
             if(!selected && enabled) {status.textContent=t('Выберите интерфейс','Choose interface');return;}
             data[section.dataset.side]={interface_id:selected?Number(selected):null,enabled};
         }
-        saving=true;save.disabled=true;
+        saving=true;
         const controls=[...endpoints.querySelectorAll('select,input,button')];
         const disabled=controls.map(input=>input.disabled);
         controls.forEach(input=>input.disabled=true);
@@ -239,6 +236,6 @@ export function initLinkSnmp() {
                 }
             }
         }
-        finally {saving=false;if(token===generation){save.disabled=false;controls.forEach((input,index)=>input.disabled=disabled[index]);}}
-    });
+        finally {saving=false;if(token===generation){controls.forEach((input,index)=>input.disabled=disabled[index]);}}
+    }
 }

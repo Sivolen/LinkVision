@@ -70,11 +70,15 @@ export function initLinkUtilization(cy,mapId) {
     const remember=()=>{
         try {localStorage.setItem(storageKey,JSON.stringify({enabled,labels:labels.value}));} catch { /* Keep controls usable without storage. */ }
     };
+    const setStatus=message=>{
+        status.textContent=message;
+        toggle.title=text('Загрузка соединений','Link utilization')+(message?'\n'+message:'');
+    };
     const updateStatus=()=>{
         if(!enabled)return;
         let count=0;
         for(const endpoints of links.values())if(Object.values(endpoints).some(side=>side.enabled))count++;
-        status.textContent=count?`${text('Связей с мониторингом','Monitored links')}: ${count}`:text('Нет связей с включённым SNMP-мониторингом. Включите его в карточке связи.','No links have SNMP monitoring enabled. Enable it in the link editor.');
+        setStatus(count?`${text('Связей с мониторингом','Monitored links')}: ${count}`:text('Нет связей с включённым SNMP-мониторингом. Включите его в карточке связи.','No links have SNMP monitoring enabled. Enable it in the link editor.'));
     };
     const number = value => new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(value);
     const rate = value => rateLabel(value,text);
@@ -152,7 +156,7 @@ export function initLinkUtilization(cy,mapId) {
         if (!enabled || disposed) return;
         const token = ++requestId;
         try {
-            status.textContent=text('Загрузка показаний…','Loading metrics…');
+            setStatus(text('Загрузка показаний…','Loading metrics…'));
             const response = await fetch(`/api/map/${mapId}/snmp`);
             if (!response.ok) throw new Error();
             const snapshot = await response.json();
@@ -176,7 +180,7 @@ export function initLinkUtilization(cy,mapId) {
             updateStatus();
             redrawAll();
         } catch(error) {
-            if (!disposed && enabled && token===requestId) status.textContent=text('Не удалось получить SNMP-метрики','Could not load SNMP metrics');
+            if (!disposed && enabled && token===requestId) setStatus(text('Не удалось получить SNMP-метрики','Could not load SNMP metrics'));
         }
     };
     const update = payload => {
@@ -204,7 +208,7 @@ export function initLinkUtilization(cy,mapId) {
         labels.hidden=!enabled;
         if(persist)remember();
         if(!changed)return;
-        status.textContent='';
+        setStatus('');
         if(enabled){
             refresh();
             staleTimer=setInterval(expireMetrics,5000);

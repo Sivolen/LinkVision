@@ -22,11 +22,11 @@ class Element extends EventTarget {
         return this.querySelectorAll(selector)[0] || new Element();
     }
 }
-const modal=new Element(), root=new Element(), endpoints=new Element(), save=new Element('button'), status=new Element();
+const modal=new Element(), root=new Element(), endpoints=new Element(), status=new Element();
 const period=new Element('select');period.value='24';
 const type=new Element('select');type.value='traffic';
 root.controls={'[data-snmp-endpoints]':endpoints,'[data-snmp-status]':status,'[data-snmp-charts]':new Element(),
-    '[data-snmp-period]':period,'[data-snmp-chart-type]':type,'[data-snmp-save]':save};
+    '[data-snmp-period]':period,'[data-snmp-chart-type]':type};
 const generalTab=new Element('button'), monitoringTab=new Element('button');
 let selectedTab=null;
 root.classList={contains:()=>selectedTab===monitoringTab};
