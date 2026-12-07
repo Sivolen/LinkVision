@@ -120,6 +120,7 @@ export function initNeighborDiscovery(mapId) {
             const item = document.createElement('div');
             item.dataset.result = '';
             item.className = 'discovery-result';
+            const actions=document.createElement('div');actions.className='discovery-actions';
             const heading = document.createElement('strong');
             heading.textContent = row.system_name || row.chassis_id || row.management_ips.join(', ');
             const ports = document.createElement('span');
@@ -158,7 +159,11 @@ export function initNeighborDiscovery(mapId) {
                     checkbox.checked = false;
                     checkbox.disabled=!selectable();
                 });
-                item.append(select,checkbox);
+                const bulkChoice=document.createElement('label');bulkChoice.className='discovery-bulk-choice';
+                bulkChoice.title=t('Используется кнопкой «Применить выбранное» над результатами.','Used by Apply selected above the results.');
+                const bulkCaption=document.createElement('span');bulkCaption.textContent=t('Выбрать для массового применения','Select for bulk apply');
+                bulkChoice.append(checkbox,bulkCaption);
+                item.append(select,bulkChoice);
                 const updateLabel=document.createElement('label');updateLabel.className='form-label small mt-1';
                 updateLabel.textContent=t('Действие со связью','Connection action');
                 const update=document.createElement('select');update.dataset.discoveryUpdate='';update.className='form-select form-select-sm';
@@ -199,7 +204,7 @@ export function initNeighborDiscovery(mapId) {
                     }catch(error){status.textContent=error.message;}
                     finally{apply.disabled=false;}
                 });
-                item.append(apply);
+                actions.append(apply);
 
             }
             if (window.canEditMap === true && body.status === 'complete' && (row.status!=='confirmed' || row.ignored)) {
@@ -218,7 +223,7 @@ export function initNeighborDiscovery(mapId) {
                             discovery:{device_id:Number(sourceId),token:body.token,index}
                         });
                     });
-                    item.append(addDevice);
+                    actions.append(addDevice);
                 }
                 const toggle = document.createElement('button');
                 toggle.type='button';toggle.className='btn btn-sm btn-outline-secondary align-self-start';
@@ -232,8 +237,9 @@ export function initNeighborDiscovery(mapId) {
                         if(token===generation) refresh(token);
                     } catch(error) {if(token===generation) {status.textContent=error.message;toggle.disabled=false;}}
                 });
-                item.append(toggle);
+                actions.append(toggle);
             }
+            if(actions.children.length)item.append(actions);
             (row.ignored?ignored:row.status==='confirmed'?matched:results).append(item);
         }
         if(matchedCount)results.append(matched);
