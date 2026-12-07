@@ -5062,3 +5062,6 @@ polyline.quality-chart-line,
 .snmp-traffic-summary { width: 100%; font-size: .8rem; font-variant-numeric: tabular-nums; margin-top: .5rem; }
 .snmp-traffic-summary th, .snmp-traffic-summary td { padding: .3rem .4rem; text-align: right; }
 .snmp-traffic-summary th:first-child { text-align: left; }
+
+.snmp-link-discrepancy { border-inline-start: 3px solid var(--warning-color, #b7791f); }
+.snmp-link-discrepancy .snmp-discovery-badge { color: var(--warning-color, #b7791f); }
