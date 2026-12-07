@@ -1,6 +1,6 @@
 import { stateLabel as describeState, rateLabel, renderStateTimeline, renderLiveMetrics } from './snmpPresentation.js';
 import { metricHistoryItems } from './snmpHistory.js';
-import { renderMetricChart } from './quality.js';
+import { renderMetricChart, renderTrafficChart } from './quality.js';
 
 export function initLinkSnmp() {
     const modal = document.getElementById('linkModal');
@@ -67,7 +67,20 @@ export function initLinkSnmp() {
                     suffix = divisor === 1e9 ? t(' Гбит/с',' Gbps') : divisor === 1e6 ? t(' Мбит/с',' Mbps') : divisor === 1e3 ? t(' Кбит/с',' Kbps') : t(' бит/с',' bps');
                     for (const item of items) for (const entry of series) if (item[entry.key] != null) item[entry.key] /= divisor;
                 }
-                renderMetricChart(chart,items,series,chartTitle(),suffix,1);
+                if(type.value==='traffic'){
+                    renderTrafficChart(chart,items,chartTitle(),suffix);
+                    const table=document.createElement('table');table.className='snmp-traffic-summary';
+                    const header=document.createElement('tr');
+                    for(const name of ['',t('Среднее','Average'),t('Максимум','Maximum')]){const cell=document.createElement('th');cell.textContent=name;header.append(cell);}table.append(header);
+                    fields.forEach((field,index)=>{
+                        const valid=data.points.map(point=>point.metrics[field]).filter(metric=>metric?.count>0);
+                        const count=valid.reduce((sum,metric)=>sum+metric.count,0);
+                        const average=count?valid.reduce((sum,metric)=>sum+metric.avg*metric.count,0)/count:null;
+                        const maximum=valid.length?Math.max(...valid.map(metric=>metric.max)):null;
+                        const row=document.createElement('tr');
+                        for(const text of [index===0?'RX':'TX',rate(average),rate(maximum)]){const cell=document.createElement('td');cell.textContent=text;row.append(cell);}table.append(row);
+                    });chart.append(table);
+                }else renderMetricChart(chart,items,series,chartTitle(),suffix,1);
             } catch(error) {if(token===generation) status.textContent=error.message;}
         }
     };

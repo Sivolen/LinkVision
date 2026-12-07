@@ -65,12 +65,24 @@ export function initNeighborDiscovery(mapId) {
             if(body.changes?.baseline)status.textContent+=t(` · новых наблюдений: ${body.changes.added}, не обнаружено: ${body.changes.missing}`,` · new observations: ${body.changes.added}, not observed: ${body.changes.missing}`);
         }
         if (body.unavailable_protocols?.length) status.textContent += ` · ${body.unavailable_protocols.join(', ')} ${t('недоступен','unavailable')}`;
+        const confirmed=new Set((body.neighbors || []).filter(row=>row.status==='confirmed').flatMap(row=>row.link_ids).map(String));
+        const unconfirmed=new Set((body.unconfirmed_links || []).map(row=>String(row.id)));
+        for(const card of document.getElementById('inspectorNeighbors')?.querySelectorAll('[data-link-id]') || []){
+            card.querySelector('[data-discovery-badge]')?.remove();
+            card.classList.toggle('snmp-link-confirmed',confirmed.has(card.dataset.linkId));
+            if(body.status==='complete'){
+                const badge=document.createElement('span');badge.dataset.discoveryBadge='';badge.className='snmp-discovery-badge';
+                badge.textContent=confirmed.has(card.dataset.linkId)?t('Подтверждена LLDP/CDP','LLDP/CDP confirmed')
+                    :unconfirmed.has(card.dataset.linkId)?t('Не подтверждена поиском','Unconfirmed by discovery'):t('Нет результата сверки','No reconciliation result');
+                card.querySelector('.snmp-neighbor-open')?.append(badge);
+            }
+        }
         results.replaceChildren();
         if(body.status==='complete'){
             const summary=document.createElement('p');summary.className='small text-muted';
             const count=body.neighbors?.length || 0;
             summary.textContent=count
-                ? t(`Найдено соседей: ${count}. Проверьте сопоставления ниже. Для статистики существующей связи нажмите SNMP, обновите интерфейсы и включите контроль нужного порта.`,`Neighbors found: ${count}. Review matches below. For an existing link, select SNMP, refresh interfaces and enable monitoring for the desired port.`)
+                ? t(`Найдено соседей: ${count}. Совпадения отмечены в связях выше. Новые связи и расхождения показаны ниже. Для статистики существующей связи нажмите SNMP, обновите интерфейсы и включите контроль нужного порта.`,`Neighbors found: ${count}. Matches are marked in the links above. New links and discrepancies appear below. For an existing link, select SNMP, refresh interfaces and enable monitoring for the desired port.`)
                 : t('Соседей LLDP/CDP не найдено. Проверьте, включены ли протоколы на оборудовании и доступно ли чтение их MIB. Для мониторинга существующей связи нажмите SNMP, обновите интерфейсы и выберите порт.','No LLDP/CDP neighbors found. Check protocol configuration and MIB read permissions. To monitor an existing link, select SNMP, refresh interfaces and choose a port.');
             results.append(summary);
         }
@@ -89,6 +101,7 @@ export function initNeighborDiscovery(mapId) {
         ignoredSummary.textContent = t(`Игнорируемые: ${ignoredCount}`,`Ignored: ${ignoredCount}`);
         ignored.append(ignoredSummary);
         for (const [index,row] of (body.neighbors || []).entries()) {
+            if(row.status==='confirmed' && !row.ignored)continue;
             const item = document.createElement('div');
             item.dataset.result = '';
             item.className = 'discovery-result';
@@ -184,20 +197,7 @@ export function initNeighborDiscovery(mapId) {
             (row.ignored?ignored:results).append(item);
         }
         if (ignoredCount) results.append(ignored);
-        if (body.status==='complete' && body.unconfirmed_links?.length) {
-            const warning=document.createElement('details');
-            const summary=document.createElement('summary');
-            summary.textContent=t(`Не подтверждены: ${body.unconfirmed_links.length}`,`Unconfirmed: ${body.unconfirmed_links.length}`);
-            const explanation=document.createElement('p');explanation.className='small text-muted';
-            explanation.textContent=t('Отсутствие LLDP/CDP-записи не доказывает отсутствие связи. Топология не изменена.','A missing LLDP/CDP entry does not prove a link is absent. Topology is unchanged.');
-            warning.append(summary,explanation);
-            for(const link of body.unconfirmed_links) {
-                const line=document.createElement('div');line.className='small';
-                line.textContent=`#${link.id} · ${link.local_port || '?'} ↔ ${link.remote_port || '?'}`;
-                warning.append(line);
-            }
-            results.append(warning);
-        }
+
     };
     const refresh = async token => {
         const requestId = ++fetchGeneration;
@@ -211,6 +211,7 @@ export function initNeighborDiscovery(mapId) {
             if (token === generation && requestId === fetchGeneration) status.textContent = error.message;
         }
     };
+    document.addEventListener('linkvision:inspector-links-rendered',()=>{if(job)render(job);},listenerOptions);
     document.addEventListener('linkvision:inspector-device', event => {
         clearTimeout(timer);
         topology.cancel();

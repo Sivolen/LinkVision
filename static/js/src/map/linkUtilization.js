@@ -85,9 +85,10 @@ export function initLinkUtilization(cy,mapId) {
             edge.removeScratch('_snmpUtilization');
         } else {
             let label = edge.data('label') || '';
-            if (labels.value === 'percent') label = downStates.has(view.state) ? stateLabel(view.state) : view.utilization === null ? 'N/A' : `${number(view.utilization)} %`;
+            if (labels.value === 'percent') label = downStates.has(view.state) ? stateLabel(view.state) : view.utilization === null ? 'N/A' : view.utilization>0 && view.utilization<0.1 ? '<0.1 %' : `${number(view.utilization)} %`;
             if (labels.value === 'traffic') label = downStates.has(view.state) ? stateLabel(view.state) : `RX ${rate(view.rx_bps)} · TX ${rate(view.tx_bps)}`;
             if (labels.value === 'state') label = stateLabel(view.state);
+            if(['percent','traffic','state'].includes(labels.value) && edge.data('label'))label=`${edge.data('label')} · ${label}`;
             if (previous?.color === view.color && previous.label === label) return;
             edge.scratch('_snmpUtilization',{color:view.color,label});
         }

@@ -295,6 +295,7 @@ export function initDeviceInspector(cy) {
                 });
                 const card = document.createElement('div');
                 card.className = 'snmp-neighbor-row';
+                card.dataset.linkId=String(link.link_id || '');
                 row.className = 'snmp-neighbor-open';
                 card.appendChild(row);
                 neighbors.appendChild(card);
@@ -313,6 +314,7 @@ export function initDeviceInspector(cy) {
                     card.appendChild(snmpButton);
                 }
             });
+            document.dispatchEvent(new CustomEvent('linkvision:inspector-links-rendered'));
         } catch (error) {
             if (error.name === 'AbortError' || id !== requestId) return;
             chart.textContent = t('common.loadError');

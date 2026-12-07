@@ -5055,3 +5055,10 @@ polyline.quality-chart-line,
 .snmp-settings label.snmp-secret-clear { display:flex; flex-direction:row; align-items:flex-start; gap:6px; font-size:.7rem; font-weight:400; }
 .snmp-settings label.snmp-secret-clear input { flex:0 0 auto; margin:2px 0 0 !important; }
 .snmp-settings label.snmp-secret-clear span { min-width:0; line-height:1.4; }
+
+.snmp-discovery-badge { font-size: .72rem; color: var(--text-muted, #6b7280); }
+.snmp-link-confirmed { border-inline-start: 3px solid var(--success-color, #22a06b); }
+.snmp-link-confirmed .snmp-discovery-badge { color: var(--success-color, #16824b); }
+.snmp-traffic-summary { width: 100%; font-size: .8rem; font-variant-numeric: tabular-nums; margin-top: .5rem; }
+.snmp-traffic-summary th, .snmp-traffic-summary td { padding: .3rem .4rem; text-align: right; }
+.snmp-traffic-summary th:first-child { text-align: left; }

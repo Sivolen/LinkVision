@@ -46,7 +46,7 @@ await reply(requests[0],body(false));
 assert.equal(controls['[data-discovery-create]'].hidden,true,'Old responses must not restore ignored results');
 const restore=all(controls['[data-discovery-results]']).find(el=>el.textContent==='Restore result');
 assert.ok(restore,'Ignored results remain recoverable');
-assert.ok(all(controls['[data-discovery-results]']).some(el=>el.textContent?.includes('does not prove a link is absent')));
+assert.ok(!all(controls['[data-discovery-results]']).some(el=>el.textContent?.startsWith('#7')),'Manual links must not be repeated in discovery results');
 restore.dispatchEvent(new Event('click'));
 assert.equal(requests[2].options.method,'PUT');
 assert.equal(JSON.parse(requests[2].options.body).ignored,false);
@@ -76,3 +76,24 @@ assert.equal(prefill.initialData.monitoring_enabled,false,'Monitoring needs expl
 assert.equal(requests.length,6,'Opening the form must not create topology');
 cleanupCreation();
 console.log('SNMP discovery request races, map isolation, ignore/restore and listener cleanup passed');
+
+const manualButton=new Element('button');
+const badges=new Set();
+const card={dataset:{linkId:'7'},classList:{toggle(name,on){if(on)badges.add(name);else badges.delete(name);}},
+    querySelector(selector){
+        if(selector==='.snmp-neighbor-open')return manualButton;
+        if(selector==='[data-discovery-badge]')return {remove(){manualButton.replaceChildren();}};
+        return null;
+    }};
+const originalGet=document.getElementById;
+document.getElementById=id=>id==='inspectorNeighbors'?{querySelectorAll:()=>[card]}:originalGet(id);
+const stopReconciliation=initNeighborDiscovery(1);
+document.dispatchEvent(new CustomEvent('linkvision:inspector-device',{detail:{id:1}}));
+await reply(requests.at(-1),body(false));
+assert.equal(manualButton.children.at(-1).textContent,'Unconfirmed by discovery');
+listeners.get('snmp_discovery_updated')({map_id:1,device_id:1});
+await reply(requests.at(-1),{...body(false),unconfirmed_links:[],neighbors:[{...row,status:'confirmed',link_ids:[7]}]});
+assert.ok(badges.has('snmp-link-confirmed'));
+assert.equal(manualButton.children.at(-1).textContent,'LLDP/CDP confirmed');
+assert.ok(!all(controls['[data-discovery-results]']).some(el=>el.dataset.result===''),'Confirmed links use the manual card instead of a duplicate discovery card');
+stopReconciliation();

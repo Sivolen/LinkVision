@@ -1,3 +1,11 @@
+export function renderTrafficChart(container,items,title,suffix){
+    const mirrored=items.map(item=>({...item,v1:item.v1==null?item.v1:-item.v1}));
+    const series=[{key:'v0',label:'RX'},{key:'v1',label:'TX'}];
+    container.innerHTML=makeSeriesChart(mirrored,series,title,title,suffix,0.01,true,true)
+        || '<div class="text-muted py-3">N/A</div>';
+    enableChartTooltips(container);
+}
+
 /** Отображение статистики качества ICMP в карточке устройства. */
 import { t, getLocale } from '../i18n/i18n.js';
 
@@ -62,7 +70,7 @@ function normaliseItems(data) {
         .filter(x => Number.isFinite(x._time)).sort((a,b) => a._time - b._time);
 }
 
-function makeSeriesChart(items, series, title, aria, suffix, step, preserveGaps = false) {
+function makeSeriesChart(items, series, title, aria, suffix, step, preserveGaps = false, mirrored = false) {
     const width=760, height=250, left=58, right=18, top=28, bottom=42;
     const pw=width-left-right, ph=height-top-bottom;
     const points = items.map(item => ({ time:item.timestamp, values:series.map(s => item[s.key] == null ? NaN : Number(item[s.key])) }))
@@ -70,11 +78,11 @@ function makeSeriesChart(items, series, title, aria, suffix, step, preserveGaps 
     if (!points.length) return '';
     const all=points.flatMap(p=>p.values.filter(Number.isFinite));
     if (!all.length) return '';
-    const max=Math.max(...all, 1);
+    const max=Math.max(...all.map(Math.abs), 1);
     const yMax=Math.max(step, Math.ceil(max/step)*step);
     const x=i=>left+(points.length===1?pw/2:preserveGaps ? ((new Date(points[i].time)-new Date(points[0].time))/(new Date(points[points.length-1].time)-new Date(points[0].time) || 1))*pw : i*pw/(points.length-1));
-    const y=v=>top+ph-(v/yMax)*ph;
-    const grid=[0,.25,.5,.75,1].map(r=>`<line x1="${left}" y1="${y(yMax*r)}" x2="${width-right}" y2="${y(yMax*r)}" class="quality-chart-grid"/><text x="${left-8}" y="${y(yMax*r)+4}" text-anchor="end" class="quality-chart-axis">${(yMax*r).toFixed(0)}</text>`).join('');
+    const y=v=>mirrored ? top+ph/2-(v/yMax)*ph/2 : top+ph-(v/yMax)*ph;
+    const grid=(mirrored?[-1,-.5,0,.5,1]:[0,.25,.5,.75,1]).map(r=>`<line x1="${left}" y1="${y(yMax*r)}" x2="${width-right}" y2="${y(yMax*r)}" class="quality-chart-grid"/><text x="${left-8}" y="${y(yMax*r)+4}" text-anchor="end" class="quality-chart-axis">${Math.abs(yMax*r).toLocaleString(undefined,{maximumFractionDigits:2})}</text>`).join('');
     const lines=series.map((s,si)=>{
         if (preserveGaps) {
             let drawing = false;
@@ -84,12 +92,28 @@ function makeSeriesChart(items, series, title, aria, suffix, step, preserveGaps 
                 drawing = true;
                 return `${command}${x(index).toFixed(1)},${y(point.values[si]).toFixed(1)}`;
             }).join(' ');
+            if(mirrored && si<2){
+                const areas=[];
+                let segment=[];
+                const flush=()=>{
+                    if(!segment.length)return;
+                    const coordinates=segment.map(index=>`L${x(index)},${y(points[index].values[si])}`).join(' ');
+                    areas.push(`M${x(segment[0])},${y(0)} ${coordinates} L${x(segment.at(-1))},${y(0)} Z`);
+                    segment=[];
+                };
+                points.forEach((point,index)=>{
+                    if(Number.isFinite(point.values[si]))segment.push(index);
+                    else flush();
+                });
+                flush();
+                return `<path d="${areas.join(' ')}" class="quality-chart-series-${si}" style="fill:currentColor;opacity:.22"/><path d="${path}" class="quality-chart-line quality-chart-series-${si}" fill="none"/>`;
+            }
             return `<path d="${path}" class="quality-chart-line quality-chart-series-${si}" fill="none"/>`;
         }
         const pts=points.map((p,i)=>Number.isFinite(p.values[si])?`${x(i).toFixed(1)},${y(p.values[si]).toFixed(1)}`:null).filter(Boolean).join(' ');
         return pts ? `<polyline points="${pts}" class="quality-chart-line quality-chart-series-${si}" fill="none"/>` : '';
     }).join('');
-    const dots=series.map((s,si)=>points.map((p,i)=>Number.isFinite(p.values[si])?`<circle cx="${x(i)}" cy="${y(p.values[si])}" r="3" class="quality-chart-point quality-chart-series-${si}"><title>${esc(`${s.label}: ${value(p.values[si],suffix)} — ${chartTime(p.time)}`)}</title></circle>`:'').join('')).join('');
+    const dots=mirrored && points.length>1 ? '' : series.map((s,si)=>points.map((p,i)=>Number.isFinite(p.values[si])?`<circle cx="${x(i)}" cy="${y(p.values[si])}" r="3" class="quality-chart-point quality-chart-series-${si}"><title>${esc(`${s.label}: ${value(p.values[si],suffix)} — ${chartTime(p.time)}`)}</title></circle>`:'').join('')).join('');
     const first=points[0], last=points[points.length-1];
     // Промежуточные подписи по оси времени: раньше показывались только первая
     // и последняя точки — для окна в 24 часа (до ~288 точек) этого мало,
@@ -104,7 +128,7 @@ function makeSeriesChart(items, series, title, aria, suffix, step, preserveGaps 
         return `<text x="${x(i).toFixed(1)}" y="${height-12}" text-anchor="${anchor}" class="quality-chart-axis">${esc(chartTime(points[i].time))}</text>`;
     }).join('');
     const legend=series.map((s,i)=>`<span class="quality-chart-legend-item quality-chart-series-${i}"><i></i>${esc(s.label)}</span>`).join('');
-    const hits=interactivePoints(points,x,top,ph,width,left,right,p=>`${chartTime(p.time)}\n${series.map((s,i)=>`${s.label}: ${value(p.values[i],suffix)}`).join('\n')}`);
+    const hits=interactivePoints(points,x,top,ph,width,left,right,p=>`${chartTime(p.time)}\n${series.map((s,i)=>`${s.label}: ${value(mirrored?Math.abs(p.values[i]):p.values[i],suffix)}`).join('\n')}`);
     return `<div class="quality-chart-title">${esc(title)}</div><div class="quality-chart-legend">${legend}</div><div class="quality-chart-frame"><svg viewBox="0 0 ${width} ${height}" class="quality-chart-svg" role="img" aria-label="${esc(aria)}">${grid}${lines}${dots}${labels}<text x="14" y="${top+ph/2}" transform="rotate(-90 14 ${top+ph/2})" text-anchor="middle" class="quality-chart-axis">${esc(suffix.trim())}</text>${hits}</svg><div class="quality-chart-tooltip" role="status" hidden></div></div>`;
 }
 

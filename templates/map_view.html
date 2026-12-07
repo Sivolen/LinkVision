@@ -481,8 +481,6 @@
                 <details id="linkSnmpSection" class="settings-section mb-3">
                     <summary class="settings-section-header">SNMP</summary>
                     <div class="settings-section-body">
-                        <div data-snmp-endpoints></div>
-                        <button type="button" class="btn btn-primary btn-sm mt-2" data-snmp-save>{{ _('Сохранить мониторинг') }}</button>
                         <div role="status" data-snmp-status class="small mt-2"></div>
                         <select class="form-select form-select-sm mt-2" data-snmp-period aria-label="{{ _('Период') }}">
                             <option value="1">1 h</option><option value="24" selected>24 h</option><option value="168">7 d</option><option value="720">30 d</option><option value="custom">{{ _('Произвольный период') }}</option>
@@ -496,6 +494,8 @@
                             <option value="traffic">RX / TX</option><option value="utilization">%</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option><option value="states">{{ _('Состояние') }}</option>
                         </select>
                         <div data-snmp-charts></div>
+                        <div data-snmp-endpoints></div>
+                        <button type="button" class="btn btn-primary btn-sm mt-2" data-snmp-save>{{ _('Сохранить мониторинг') }}</button>
                     </div>
                 </details>
 

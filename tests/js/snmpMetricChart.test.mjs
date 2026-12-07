@@ -25,3 +25,14 @@ const points = [0,1,2].map(index => ({timestamp:`2026-12-05T00:0${index}:00`,end
 const projected = metricHistoryItems(points,['rx_bps'],'traffic',180000);
 assert.equal(projected.filter(point=>point.v0===undefined).length,2,'A partially missing aggregate must have gaps on both sides');
 assert.equal(projected.filter(point=>point.v0===10).length,3,'Valid average values must remain available as points');
+
+const { renderTrafficChart } = await import('../../static/js/src/modal/quality.js');
+renderTrafficChart(container,[
+    {timestamp:'2026-12-05T00:00:00',v0:10,v1:4},
+    {timestamp:'2026-12-05T00:01:00'},
+    {timestamp:'2026-12-05T00:02:00',v0:20,v1:8},
+], 'RX / TX', ' Mbps');
+assert.ok(container.innerHTML.includes('opacity:.22'),'Traffic directions have filled areas');
+assert.ok(container.innerHTML.includes('TX: 4'),'TX tooltip displays the positive traffic rate');
+assert.ok(!container.innerHTML.includes('NaN'));
+assert.ok(!container.innerHTML.includes('<circle'),'Dense traffic charts do not draw individual dots');
