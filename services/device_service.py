@@ -174,6 +174,19 @@ def get_device_details(device_id: int) -> Dict[str, Any]:
                 }
             )
 
+    from models import SnmpLinkInterface
+
+    bindings = {}
+    if neighbors:
+        for binding in SnmpLinkInterface.query.filter(
+            SnmpLinkInterface.link_id.in_({neighbor["link_id"] for neighbor in neighbors})
+        ).all():
+            bindings.setdefault(binding.link_id, []).append(binding)
+    for neighbor in neighbors:
+        linked = bindings.get(neighbor["link_id"], [])
+        neighbor["snmp_interfaces_bound"] = bool(linked)
+        neighbor["snmp_monitoring_enabled"] = any(binding.enabled for binding in linked)
+
     group = db.session.get(Group, device.group_id) if device.group_id else None
     return {
         "id": device.id,

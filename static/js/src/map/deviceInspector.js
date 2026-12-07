@@ -289,6 +289,15 @@ export function initDeviceInspector(cy) {
                 name.textContent = link.device_name || String(link.device_id);
                 ports.textContent = [link.interface, link.neighbor_interface].filter(Boolean).join(' ↔ ');
                 row.append(name, ports);
+                if(link.snmp_interfaces_bound){
+                    const snmpState=document.createElement('span');snmpState.className='snmp-binding-badge';
+                    const english=document.documentElement.lang.startsWith('en');
+                    snmpState.textContent=link.snmp_monitoring_enabled
+                        ? (english?'SNMP monitoring enabled':'Контроль SNMP включён')
+                        : (english?'SNMP interfaces assigned · monitoring disabled':'Интерфейсы SNMP привязаны · контроль выключен');
+                    row.append(snmpState);
+                }
+
                 row.addEventListener('click', () => {
                     const neighbor = cy.getElementById(String(link.device_id));
                     if (neighbor.nonempty()) show({ target: neighbor }, 'links');
@@ -457,6 +466,10 @@ export function initDeviceInspector(cy) {
         if (!node?.nonempty?.()) return;
         show({ target: node }, event.detail?.tab === 'settings' && !settingsForm ? 'overview' : (event.detail?.tab || 'overview'), true);
     };
+    const onSnmpBindings = payload => {
+        if(currentNode && !panel.hidden && Number(payload.map_id)===Number(window.currentMapId))loadDetails(currentNode);
+    };
+    window.socket?.on('snmp_bindings_updated',onSnmpBindings);
     const onAddIp = () => addIpField();
     const onCanvasTap = event => {
         if (event.target === cy && !panel.hidden && window.currentMode === 'pan' && !isLinkMode()) hide();
@@ -495,6 +508,7 @@ export function initDeviceInspector(cy) {
         window.removeEventListener('linkvision:link-mode-changed', onLinkModeChange);
         window.removeEventListener('linkvision:edit-permission-changed', onEditPermissionChange);
         window.removeEventListener('linkvision:inspect-device', onInspectRequest);
+        window.socket?.off('snmp_bindings_updated',onSnmpBindings);
         clearTimeout(copyFeedbackTimer);
         hide();
     };

@@ -457,7 +457,12 @@ async def discover(config, interfaces, cancelled=lambda: False):
                 if not task.done():
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-            rows.extend(parser(values, interfaces))
+            parsed = parser(values, interfaces)
+            snmp_logger.info(
+                "Neighbor table read protocol=%s target=%s objects=%s decoded_neighbors=%s",
+                name, config.get("target"), len(values), len(parsed),
+            )
+            rows.extend(parsed)
             protocols.append(name)
         except ValueError as error:
             errors.append(name)

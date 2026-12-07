@@ -90,7 +90,7 @@ document.getElementById=id=>id==='inspectorNeighbors'?{querySelectorAll:()=>[car
 const stopReconciliation=initNeighborDiscovery(1);
 document.dispatchEvent(new CustomEvent('linkvision:inspector-device',{detail:{id:1}}));
 await reply(requests.at(-1),body(false));
-assert.equal(manualButton.children.at(-1).textContent,'No LLDP/CDP data for comparison');
+assert.equal(manualButton.children.length,0,'Missing LLDP/CDP data must not mark the manual link as unconfirmed');
 listeners.get('snmp_discovery_updated')({map_id:1,device_id:1});
 await reply(requests.at(-1),{...body(false),unconfirmed_links:[],neighbors:[{...row,status:'confirmed',link_ids:[7]}]});
 assert.ok(badges.has('snmp-link-confirmed'));
@@ -101,5 +101,5 @@ await reply(requests.at(-1),{...body(false),neighbors:[]});
 assert.equal(controls['[role="status"]'].textContent,'No LLDP/CDP data for comparison');
 assert.ok(!badges.has('snmp-link-confirmed'));
 assert.ok(!badges.has('snmp-link-discrepancy'),'Missing neighbor data must remain a neutral state');
-assert.equal(manualButton.children.at(-1).textContent,'No LLDP/CDP data for comparison');
+assert.equal(manualButton.children.length,0,'Missing LLDP/CDP data must not mark the manual link as unconfirmed');
 stopReconciliation();

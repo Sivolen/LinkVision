@@ -71,7 +71,7 @@ export function initNeighborDiscovery(mapId) {
             card.querySelector('[data-discovery-badge]')?.remove();
             card.classList.toggle('snmp-link-confirmed',confirmed.has(card.dataset.linkId));
             card.classList.toggle('snmp-link-discrepancy',differentPorts.has(card.dataset.linkId));
-            if(body.status==='complete'){
+            if(body.status==='complete' && (confirmed.has(card.dataset.linkId) || differentPorts.has(card.dataset.linkId))){
                 const badge=document.createElement('span');badge.dataset.discoveryBadge='';badge.className='snmp-discovery-badge';
                 badge.textContent=confirmed.has(card.dataset.linkId)?t('Совпадает с LLDP/CDP','Matches LLDP/CDP')
                     :differentPorts.has(card.dataset.linkId)?t('LLDP/CDP: отличаются порты','LLDP/CDP: different ports')

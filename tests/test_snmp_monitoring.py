@@ -144,6 +144,11 @@ def test_selective_consumer_reuse_and_permissions(
             json={"source": {"interface_id": iid, "enabled": True}},
         )
         assert response.status_code == 200
+    details = client.get(f"/api/device/{did}/details")
+    assert details.status_code == 200
+    related = [neighbor for neighbor in details.json["neighbors"] if neighbor["link_id"] in ids]
+    assert len(related) == 2
+    assert all(neighbor["snmp_interfaces_bound"] and neighbor["snmp_monitoring_enabled"] for neighbor in related)
     with app.app_context():
         assert monitoring.active_monitors().count() == 1
     assert (
