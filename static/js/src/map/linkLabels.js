@@ -67,7 +67,32 @@ export function initLinkLabels(cy) {
         const extent = cy.extent();
         const padding = 100 / cy.zoom();
         const active = new Set();
-        const occupied = new Set();
+        const occupied = new Map();
+        const cellSize = 120;
+        function cells(rect) {
+            const keys = [];
+            for (let x = Math.floor(rect.left / cellSize); x <= Math.floor(rect.right / cellSize); x++) {
+                for (let y = Math.floor(rect.top / cellSize); y <= Math.floor(rect.bottom / cellSize); y++) {
+                    keys.push(`${x}:${y}`);
+                }
+            }
+            return keys;
+        }
+        function intersects(rect) {
+            return cells(rect).some(key => (occupied.get(key) || []).some(other =>
+                rect.left < other.right && rect.right > other.left
+                && rect.top < other.bottom && rect.bottom > other.top));
+        }
+        function reserve(rect) {
+            for (const key of cells(rect)) {
+                if (!occupied.has(key)) occupied.set(key, []);
+                occupied.get(key).push(rect);
+            }
+        }
+        for (const element of container.querySelectorAll('.lv-dev-label:not([hidden])')) {
+            reserve(element.getBoundingClientRect());
+        }
+        const containerRect = container.getBoundingClientRect();
         const edges = cy.edges().filter(edge => edge.visible());
         edges.sort((a, b) => Number(b.selected()) - Number(a.selected()));
         for (const edge of edges) {
@@ -79,9 +104,6 @@ export function initLinkLabels(cy) {
             if (!content) continue;
             const rendered = { x: point.x * cy.zoom() + cy.pan().x,
                 y: point.y * cy.zoom() + cy.pan().y };
-            const cell = `${Math.round(rendered.x / 90)},${Math.round(rendered.y / 35)}`;
-            if (occupied.has(cell) && !edge.selected()) continue;
-            occupied.add(cell);
             let card = cards.get(edge.id()) || spare.pop();
             if (!card) {
                 const element = document.createElement('button');
@@ -121,6 +143,19 @@ export function initLinkLabels(cy) {
                 else if (angle < -90) angle += 180;
             }
             card.element.style.transform = `translate(${Math.round(rendered.x)}px, ${Math.round(rendered.y)}px) translate(-50%, -50%) rotate(${angle}deg)`;
+            const width = card.element.offsetWidth, height = card.element.offsetHeight;
+            const rect = {
+                left: rendered.x + containerRect.left - width / 2,
+                right: rendered.x + containerRect.left + width / 2,
+                top: rendered.y + containerRect.top - height / 2,
+                bottom: rendered.y + containerRect.top + height / 2,
+            };
+            if (!edge.selected() && intersects(rect)) {
+                card.element.hidden = true;
+                continue;
+            }
+            card.element.hidden = false;
+            reserve(rect);
             active.add(edge.id());
         }
         for (const [id, card] of cards) if (!active.has(id)) {
