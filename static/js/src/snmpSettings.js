@@ -227,9 +227,13 @@ export function initSnmpSettings(root = document) {
                 }
                 for (const key of ['community','auth_password','priv_password']) {
                     const label=document.createElement('div');label.className='form-label d-block mt-2';
-                    const caption=document.createElement('label');caption.textContent=labelFor(key);caption.className='snmp-secret-caption';
+                    const saved = body.configured_secrets.includes(key);
+                    const caption = document.createElement('label');
+                    caption.textContent = saved ? `${labelFor(key)} · ${text('Сохранено','Saved')}` : labelFor(key);
+                    caption.className = 'snmp-secret-caption';
                     const input=document.createElement('input');input.type='password';input.autocomplete='new-password';input.name=key;input.className='form-control';input.id=`snmp-${section.dataset.snmpScope}-${key}`;caption.htmlFor=input.id;
-                    input.placeholder=body.configured_secrets.includes(key)?text('Сохранено','Saved'):mode?text('Наследовать, если не задано','Inherit when empty'):'';
+                    // This is a fixed display mask. The empty value preserves the saved secret on submit.
+                    input.placeholder = saved ? '••••••••' : mode ? text('Наследовать, если не задано','Inherit when empty') : '';
                     const clear=document.createElement('input');clear.type='checkbox';clear.name=`clear_${key}`;clear.className='form-check-input';clear.setAttribute('aria-label',text('Удалить сохранённое: ','Delete saved value: ')+labelFor(key));
                     const clearLabel=document.createElement('label');clearLabel.className='snmp-secret-clear';const clearText=document.createElement('span');clearText.textContent=text('Удалить сохранённое','Delete saved value');clearLabel.append(clear,clearText);
                     label.append(caption,input,clearLabel);layout.append(key,label);
