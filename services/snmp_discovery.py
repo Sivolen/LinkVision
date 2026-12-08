@@ -6,6 +6,8 @@ import ipaddress
 import json
 from uuid import uuid4
 
+from sqlalchemy.orm import load_only
+
 from models import (
     Device,
     DeviceIP,
@@ -196,7 +198,9 @@ def result_key(row):
 def match_topology(source, rows, ignored_keys=(), created_devices=None):
     if not rows:
         return []
-    devices = Device.query.filter_by(map_id=source.map_id).all()
+    devices = Device.query.filter_by(map_id=source.map_id).options(
+        load_only(Device.id, Device.name)
+    ).all()
     ids = {device.id: device for device in devices if device.id != source.id}
     ips = {}
     addresses_by_device = {}
@@ -233,7 +237,10 @@ def match_topology(source, rows, ignored_keys=(), created_devices=None):
         )
         if normalized:
             macs.setdefault(normalized, set()).add(interface.device_id)
-    links = Link.query.filter_by(map_id=source.map_id).all()
+    links = Link.query.filter(
+        Link.map_id == source.map_id,
+        db.or_(Link.source_device_id == source.id, Link.target_device_id == source.id),
+    ).all()
     result = []
     for row in rows:
         candidates = set()

@@ -276,3 +276,36 @@ def test_eventlet_worker_owns_separate_asyncio_loop():
     result = subprocess.run([sys.executable, '-W', 'error::RuntimeWarning', '-c', script],
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+def test_all_skipped_preserves_diagnostics(app, map_ids, workers, monkeypatch):
+    ids = devices(app, map_ids["Own Map"], 2)
+    def disabled(*args, **kwargs):
+        raise ValueError("Invalid SNMP configuration")
+    monkeypatch.setattr(jobs.snmp_configuration, "resolve", disabled)
+    with app.app_context():
+        batch = batches.start(map_ids["Own Map"], None, ids)
+        result = batches.snapshot(batch)
+        assert result["status"] == "complete"
+        assert result["total"] == 0
+        assert len(result["skipped"]) == 2
+        assert all(row["error"] == "Invalid SNMP configuration" for row in result["skipped"])
+
+
+def test_port_difference_counted_once(app, map_ids, workers, monkeypatch):
+    ids = devices(app, map_ids["Own Map"], 2)
+    with app.app_context():
+        source = db.session.get(Device, ids[0])
+        link = Link(map_id=source.map_id, source_device_id=ids[0],
+                    target_device_id=ids[1], source_interface="p1", target_interface="p2")
+        db.session.add(link)
+        db.session.flush()
+        neighbor = dict(ignored=False, status="new_link", related_link_ids=[link.id], link_ids=[])
+        monkeypatch.setattr(batches.snmp_discovery, "match_topology", lambda *args: [neighbor])
+        result = batches.outcome(SnmpDiscovery(status="complete", results={}), source)
+        assert result["discrepancies"] == 1
+        assert result["new_links"] == 0
+        assert result["unconfirmed"] == 0
+        monkeypatch.setattr(batches.snmp_discovery, "match_topology", lambda *args: [])
+        result = batches.outcome(SnmpDiscovery(status="complete", results={}), source)
+        assert result["discrepancies"] == 0 and result["unconfirmed"] == 1

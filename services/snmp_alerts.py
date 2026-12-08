@@ -279,21 +279,36 @@ def discovery(device_id, results, now=None):
         row.alert_state = state
         return []
     previous = state.get("discovery") or {}
-    if not results.get("protocols") or results.get("unavailable_protocols"):
-        # A partial scan cannot prove that a previously observed neighbor vanished.
-        previous = {"baseline": previous["baseline"]} if "baseline" in previous else {}
-        state["discovery"] = previous
-        row.alert_state = state
+    if not results.get("protocols"):
         return []
     ignored = set(results.get("ignored_keys", []))
-    keys = sorted({result_key(r) for r in results.get("neighbors", [])} - ignored)
+    observations = {
+        result_key(item): item.get("protocols", results["protocols"])
+        for item in results.get("neighbors", [])
+        if result_key(item) not in ignored
+    }
+    unavailable = set(results.get("unavailable_protocols", []))
+    sources = previous.get("sources", {})
+    baseline = set(previous.get("baseline", [])) - ignored
+    current = set(observations)
+    # Retain absent observations whose owning protocol could not be read.
+    # Older baselines have no provenance, so retain them during partial scans.
+    current.update(
+        key for key in baseline - current
+        if unavailable and (
+            key not in sources or unavailable.intersection(sources[key])
+        )
+    )
+    keys = sorted(current)
+    sources = {
+        key: sorted(set(observations.get(key, [])) | set(sources.get(key, [])))
+        for key in current | baseline
+    }
     now = time.time() if now is None else now
     if "baseline" not in previous:
-        state["discovery"] = {"baseline": keys}
+        state["discovery"] = {"baseline": keys, "sources": sources}
         row.alert_state = state
         return []
-    baseline = set(previous["baseline"]) - ignored
-    current = set(keys)
     # Hash only topology identities, never names, credentials or full WALK replies.
 
     signature = hashlib.sha256("\n".join(keys).encode()).hexdigest()
@@ -304,7 +319,7 @@ def discovery(device_id, results, now=None):
         policy,
         interval=policy["reconciliation_interval"],
     )
-    state["discovery"] = dict(baseline=sorted(baseline), confirmation=memo)
+    state["discovery"] = dict(baseline=sorted(baseline), confirmation=memo, sources=sources)
     events = []
     if changed:
         events.append(
@@ -317,7 +332,7 @@ def discovery(device_id, results, now=None):
                 {"added": len(current - baseline), "missing": len(baseline - current)},
             )
         )
-        state["discovery"] = {"baseline": keys}
+        state["discovery"] = {"baseline": keys, "sources": sources}
     row.alert_state = state
     return events
 

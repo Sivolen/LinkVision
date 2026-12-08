@@ -261,3 +261,39 @@ def test_low_threshold_hysteresis_still_allows_zero_load_to_recover():
         alerts.utilization_level(0, "warning", {**POLICY, "warning_percent": 1})
         == "normal"
     )
+
+
+def test_partial_discovery_confirms_additions_and_preserves_missing(app, port):
+    with app.app_context():
+        did = db.session.get(SnmpInterface, port).device_id
+        def scan(names):
+            return dict(
+                protocols=["LLDP"], unavailable_protocols=["CDP"],
+                neighbors=[dict(local_port=n, remote_port=n, chassis_id=n,
+                                protocols=["LLDP"]) for n in names])
+        assert not alerts.discovery(did, scan(["p1"]), 100)
+        db.session.commit()
+        assert not alerts.discovery(did, scan(["p1", "p2"]), 200)
+        db.session.commit()
+        events = alerts.discovery(did, scan(["p1", "p2"]), 300)
+        assert len(events) == 1 and events[0].details == {"added": 1, "missing": 0}
+        db.session.commit()
+        # A missing LLDP observation can be confirmed while unrelated CDP fails.
+        assert not alerts.discovery(did, scan(["p1"]), 400)
+        db.session.commit()
+        events = alerts.discovery(did, scan(["p1"]), 500)
+        assert events[0].details == {"added": 0, "missing": 1}
+
+
+def test_missing_neighbor_from_failed_protocol_is_retained(app, port):
+    with app.app_context():
+        did = db.session.get(SnmpInterface, port).device_id
+        neighbor = dict(local_port="p1", remote_port="p2", chassis_id="fixture",
+                        protocols=["CDP"])
+        assert not alerts.discovery(did, dict(protocols=["CDP"], neighbors=[neighbor]), 100)
+        db.session.commit()
+        for now in (200, 300, 400):
+            assert not alerts.discovery(did, dict(protocols=["LLDP"],
+                unavailable_protocols=["CDP"], neighbors=[]), now)
+            db.session.commit()
+        assert SnmpEvent.query.count() == 0

@@ -16,7 +16,7 @@ from flask import Flask
 from cryptography.fernet import Fernet
 from sqlalchemy import event
 from extensions import db, socketio
-from models import Device, DeviceIP, Map, SnmpDiscoveryBatch, SnmpDiscoveryBatchItem
+from models import Device, DeviceIP, Map, SnmpDiscoveryBatch, SnmpDiscoveryBatchItem, Link
 from services import snmp_batches, snmp_jobs, snmp_configuration
 from benchmark_snmp import peak_process_memory_mib
 
@@ -28,6 +28,7 @@ def main():
         action="store_true",
         help="Enable allocation tracing; this adds substantial runtime overhead",
     )
+    parser.add_argument("--populated", action="store_true", help="Include existing links and one LLDP neighbor per device")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="linkvision-discovery-bench-") as folder:
         path = Path(folder) / "bench.db"
@@ -55,6 +56,15 @@ def main():
                         ip_address=str(ipaddress.ip_address("198.18.0.1") + index),
                     )
                 )
+            db.session.flush()
+            device_ids = [r.id for r in Device.query.order_by(Device.id).all()]
+            if args.populated:
+                db.session.add_all([
+                    Link(map_id=mid, source_device_id=did,
+                         target_device_id=device_ids[(index + 1) % 1000],
+                         source_interface="p1", target_interface="p2")
+                    for index, did in enumerate(device_ids)
+                ])
             db.session.commit()
             snmp_configuration.save_profile(
                 {
@@ -79,7 +89,13 @@ def main():
             try:
                 await asyncio.sleep(0.002)
                 return {
-                    "neighbors": [],
+                    "neighbors": [
+                        dict(local_port="p1", remote_port="p2", chassis_id="",
+                             system_name="", protocols=["LLDP"],
+                             management_ips=[str(ipaddress.ip_address("198.18.0.1") +
+                                 ((int(ipaddress.ip_address(config["target"])) -
+                                   int(ipaddress.ip_address("198.18.0.1")) + 1) % 1000))])
+                    ] if args.populated else [],
                     "protocols": ["LLDP"],
                     "unavailable_protocols": [],
                 }
@@ -127,6 +143,7 @@ def main():
             json.dumps(
                 dict(
                     devices=1000,
+                    populated=args.populated,
                     success=result["success"],
                     queue_seconds=round(queued, 3),
                     total_seconds=round(elapsed, 3),

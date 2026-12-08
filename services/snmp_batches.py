@@ -60,6 +60,7 @@ def freeze_finished(batch, value):
                     "new_links",
                     "new_devices",
                     "discrepancies",
+                    "unconfirmed",
                 )
             }
             if row.get("error"):
@@ -86,14 +87,21 @@ def outcome(job, source=None):
             (job.results or {}).get("created_devices", {}),
         )
         visible = [row for row in neighbors if not row["ignored"]]
+        related = {lid for neighbor in neighbors for lid in neighbor["related_link_ids"]}
         result.update(
             neighbors=len(visible),
-            new_links=sum(row["status"] == "new_link" for row in visible),
+            new_links=sum(
+                row["status"] == "new_link" and not row["related_link_ids"]
+                for row in visible
+            ),
             new_devices=sum(row["status"] == "new_device" for row in visible),
             discrepancies=sum(
                 bool(row["related_link_ids"]) and not row["link_ids"] for row in visible
-            )
-            + len(snmp_discovery.unconfirmed_links(source, neighbors)),
+            ),
+            unconfirmed=sum(
+                link["id"] not in related
+                for link in snmp_discovery.unconfirmed_links(source, neighbors)
+            ),
         )
     return result
 
@@ -181,6 +189,7 @@ def snapshot(batch):
         new_links=sum(item.get("new_links", 0) for item in items),
         new_devices=sum(item.get("new_devices", 0) for item in items),
         discrepancies=sum(item.get("discrepancies", 0) for item in items),
+        unconfirmed=sum(item.get("unconfirmed", 0) for item in items),
         skipped=batch.skipped or [],
         items=items,
         created_at=batch.created_at.isoformat(),
@@ -250,15 +259,11 @@ def start(map_id, owner_id, device_ids=None):
                         error=message if message in MESSAGES else "Invalid SNMP configuration",
                     )
                 )
-        if not tokens:
-            raise ValueError(
-                "No eligible devices: check SNMP settings, address policy and running jobs"
-            )
         batch = SnmpDiscoveryBatch(
             id=str(uuid4()),
             map_id=map_id,
             owner_id=owner_id,
-            status="queued",
+            status="queued" if tokens else "complete",
             device_tokens={},
             outcomes={},
             skipped=skipped,
