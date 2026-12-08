@@ -115,8 +115,10 @@ export function initLinkUtilization(cy,mapId) {
             if (labels.value === 'traffic') label = downStates.has(view.state) ? stateLabel(view.state) : view.rx_bps==null && view.tx_bps==null ? text('Нет данных','No data') : `TX ${rate(view.tx_bps)} · RX ${rate(view.rx_bps)}`;
             if (labels.value === 'state') label = stateLabel(view.state);
             if(['percent','traffic','state'].includes(labels.value) && edge.data('label'))label=`${edge.data('label')}${labels.value==='traffic'?'\n':' · '}${label}`;
-            if (previous?.color === view.color && previous.label === label) return;
-            edge.scratch('_snmpUtilization',{color:view.color,label});
+            if (previous?.color === view.color && previous.label === label
+                && previous.statistics_interface === view.statistics_interface
+                && previous.state === view.state) return;
+            edge.scratch('_snmpUtilization',{...view,color:view.color,label});
         }
         edge.updateStyle();
         return previousLabel !== (edge.scratch('_snmpUtilization')?.label ?? edge.data('label'));
@@ -209,7 +211,7 @@ export function initLinkUtilization(cy,mapId) {
         enabled=value;
         toggle.classList.toggle('active',enabled);
         toggle.setAttribute('aria-pressed',String(enabled));
-        labels.hidden=!enabled;
+        labels.hidden=true;
         if(persist)remember();
         if(!changed)return;
         setStatus('');

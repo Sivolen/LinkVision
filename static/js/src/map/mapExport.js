@@ -119,8 +119,8 @@ export function initMapExport(cy) {
                     bounds.x1 = Math.min(bounds.x1, c.x); bounds.y1 = Math.min(bounds.y1, c.y);
                     bounds.x2 = Math.max(bounds.x2, c.x + c.w); bounds.y2 = Math.max(bounds.y2, c.y + c.h);
                 });
-                bounds = { x: bounds.x1 - 24, y: bounds.y1 - 24,
-                    width: bounds.x2 - bounds.x1 + 48, height: bounds.y2 - bounds.y1 + 48 };
+                bounds = { x: bounds.x1 - 150, y: bounds.y1 - 40,
+                    width: bounds.x2 - bounds.x1 + 300, height: bounds.y2 - bounds.y1 + 80 };
             } else {
                 const zoom = cy.zoom(), pan = cy.pan();
                 bounds = { x: (rect.x - pan.x) / zoom, y: (rect.y - pan.y) / zoom,

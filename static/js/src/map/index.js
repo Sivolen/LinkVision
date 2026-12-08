@@ -55,6 +55,7 @@ import { updateEdgeCurves } from './edgeBundling.js';
 import { initZoomEmphasis, refreshNodeZoomEmphasis } from './zoomEmphasis.js';
 import { updateQualityMeasurements } from './qualityMeasurements.js';
 import { initDeviceLabels } from './deviceLabels.js';
+import { initLinkLabels } from './linkLabels.js';
 import { cleanupLinkEditing } from './linkEditing.js';
 import { refreshCollapsedLinkStates } from './groupCollapse.js';
 import { initMapExport } from './mapExport.js';
@@ -168,6 +169,7 @@ export function initMap(id) {
     // HTML-подписи устройств: слой создаётся до загрузки элементов, чтобы у
     // добавляемых узлов сразу гасилась нативная подпись (без «мигания»).
     initDeviceLabels(cy);
+    registerMapCleanup(initLinkLabels(cy));
     registerMapCleanup(initMapExport(cy));
     window.dispatchEvent(new CustomEvent('linkvision:cy-ready', { detail: { cy } }));
 

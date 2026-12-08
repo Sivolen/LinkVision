@@ -591,6 +591,10 @@ export const CY_STYLE = [
         selector: 'node.lv-html-label',
         style: { 'label': '' }
     },
+    {
+        selector: 'edge.lv-html-link-label',
+        style: { 'label': '' }
+    },
     // Selection must follow status, quality, monitoring and hover rules so
     // every selected device keeps the same visible outline.
     {
