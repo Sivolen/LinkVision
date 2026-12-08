@@ -1,5 +1,5 @@
 import { exportSize } from './exportGeometry.js';
-import { linkLabelContent } from './linkLabels.js';
+import { detailLevel, linkLabelContent, linkLabelTypography } from './linkLabels.js';
 
 // renderTo() uses the live viewport extent and layered texture cache even with
 // a forced transform. png() draws elements directly, including offscreen ones.
@@ -29,8 +29,9 @@ export async function renderExportGraph(ctx, cy, bounds, scale, full) {
     const foreground = colors.getPropertyValue('--text-primary').trim() || '#222';
     const border = colors.getPropertyValue('--border-color').trim() || '#ccc';
     const secondary = colors.getPropertyValue('--text-secondary').trim() || foreground;
+    const fontFamily = colors.getPropertyValue('--bs-font-sans-serif').trim() || 'sans-serif';
     const locale = document.documentElement.lang.startsWith('en') ? 'en' : 'ru';
-    const detail = full ? 3 : undefined;
+    const level = full ? 3 : detailLevel(zoom);
     let mode = 'auto';
     let textSize = 12;
     let orientation = 'horizontal';
@@ -45,17 +46,24 @@ export async function renderExportGraph(ctx, cy, bounds, scale, full) {
         const point = edge.midpoint();
         if (!point || point.x < bounds.x - 150 || point.x > bounds.x + bounds.width + 150
             || point.y < bounds.y - 30 || point.y > bounds.y + bounds.height + 30) continue;
-        const zoom = detail ?? cy.zoom();
-        const level = detail ?? (zoom < .3 ? 0 : zoom < .5 ? 1 : zoom < .8 ? 2 : 3);
         const label = linkLabelContent(edge, level, mode, locale);
         if (!label) continue;
-        const fontSize = Math.max(10, Math.min(15, (Number(edge.data('font_size')) || textSize) * textSize / 12));
-        ctx.font = `600 ${fontSize}px sans-serif`;
-        const width = Math.max(ctx.measureText(label.ports).width,
-            label.detail ? ctx.measureText(label.detail).width : 0) + 14;
-        const height = label.ports && label.detail ? 34 : 20;
+        const { font, detailFont } = linkLabelTypography(edge.data('font_size'), textSize, zoom);
+        const portsFont = `600 ${font}px ${fontFamily}`;
+        const metricFont = label.ports ? detailFont : font;
+        const statsFont = `500 ${metricFont}px ${fontFamily}`;
+        ctx.font = portsFont;
+        const portsWidth = label.ports ? ctx.measureText(label.ports).width : 0;
+        ctx.font = statsFont;
+        const statsWidth = label.detail ? ctx.measureText(label.detail).width : 0;
+        const width = Math.max(portsWidth, statsWidth) + 10;
+        const portsHeight = label.ports ? font * 1.18 : 0;
+        const statsHeight = label.detail ? metricFont * 1.18 : 0;
+        const gap = portsHeight && statsHeight ? 1 : 0;
+        const height = portsHeight + gap + statsHeight + 4;
         ctx.save();
         ctx.translate(point.x, point.y);
+        ctx.scale(1 / zoom, 1 / zoom);
         if (orientation === 'line' && !edge.data('manual_route')) {
             const source = edge.sourceEndpoint(), target = edge.targetEndpoint();
             let angle = Math.atan2(target.y - source.y, target.x - source.x);
@@ -69,19 +77,20 @@ export async function renderExportGraph(ctx, cy, bounds, scale, full) {
         ctx.strokeStyle = border;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(x, y, width, height, 5);
+        ctx.roundRect(x, y, width, height, 4);
         ctx.fill();
         ctx.stroke();
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         if (label.ports) {
+            ctx.font = portsFont;
             ctx.fillStyle = foreground;
-            ctx.fillText(label.ports, 0, label.detail ? -7 : 0);
+            ctx.fillText(label.ports, 0, y + 2 + portsHeight / 2);
         }
         if (label.detail) {
-            ctx.font = '500 10px sans-serif';
+            ctx.font = statsFont;
             ctx.fillStyle = secondary;
-            ctx.fillText(label.detail, 0, label.ports ? 9 : 0);
+            ctx.fillText(label.detail, 0, y + 2 + portsHeight + gap + statsHeight / 2);
         }
         ctx.restore();
     }

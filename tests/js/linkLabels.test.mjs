@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { detailLevel, linkLabelContent } from '../../static/js/src/map/linkLabels.js';
+import { detailLevel, linkLabelContent, linkLabelTypography } from '../../static/js/src/map/linkLabels.js';
 
 assert.deepEqual([.2, .4, .65, .9].map(zoom => detailLevel(zoom)), [0, 1, 2, 3]);
 assert.equal(detailLevel(.79, 3), 3);
@@ -17,8 +17,23 @@ values.label = '';
 assert.equal(linkLabelContent(edge, 2).ports, '100GE1/0/1 ↔ 100GE1/0/49');
 sample = { utilization: 12.4, tx_bps: 12400000, rx_bps: 8200000, state: 'up', level: 'normal' };
 assert.equal(linkLabelContent(edge, 1).detail, '12,4 %');
-assert.match(linkLabelContent(edge, 3).detail, /TX 12,4 Мбит\/с.*RX 8,2 Мбит\/с/);
+assert.equal(linkLabelContent(edge, 3).detail, 'TX 12,4 · RX 8,2 Мбит/с');
+assert.equal(linkLabelContent(edge, 3, 'auto', 'en').detail, 'TX 12.4 · RX 8.2 Mbps');
+sample.rx_bps = 8200;
+assert.equal(linkLabelContent(edge, 3).detail, 'TX 12,4 Мбит/с · RX 8,2 Кбит/с');
+sample.rx_bps = 0;
+assert.equal(linkLabelContent(edge, 3).detail, 'TX 12,4 · RX 0 Мбит/с');
 assert.equal(linkLabelContent(edge, 3, 'hide'), null);
 sample = { utilization: null, tx_bps: null, rx_bps: null, state: 'stale', level: 'unknown' };
 assert.equal(linkLabelContent(edge, 3).detail, 'Данные устарели');
+
+const overview = linkLabelTypography(8, 12, 0.4);
+const standard = linkLabelTypography(8, 12, 0.65);
+const close = linkLabelTypography(8, 12, 1);
+assert.equal(close.font, 10);
+assert.ok(overview.font >= 7 && overview.font < standard.font && standard.font < close.font);
+assert.ok(close.detailFont < close.font);
+assert.ok(linkLabelTypography(8, 15, 1).font > close.font);
+assert.ok(linkLabelTypography(12, 12, 1).font > close.font);
+assert.equal(linkLabelTypography(30, 15, 3).font, 14);
 console.log('Link label detail levels and metric states passed');

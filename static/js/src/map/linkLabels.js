@@ -1,7 +1,36 @@
-import { rateLabel, stateLabel } from '../modal/snmpPresentation.js';
+import { stateLabel } from '../modal/snmpPresentation.js';
 
 const thresholds = [0.3, 0.5, 0.8];
 const margin = 0.025;
+const trafficUnits = {
+    ru: ['бит/с', 'Кбит/с', 'Мбит/с', 'Гбит/с', 'Тбит/с'],
+    en: ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'],
+};
+const numbers = Object.fromEntries(Object.keys(trafficUnits).map(locale =>
+    [locale, new Intl.NumberFormat(locale, { maximumFractionDigits: 1 })]));
+
+export function linkLabelTypography(edgeFont, preference, zoom) {
+    const base = (Number(preference) || 12) - 2;
+    const customScale = (Number(edgeFont) || 8) / 8;
+    const zoomScale = Math.max(0.68, Math.min(1.15, 0.4 + 0.6 * zoom));
+    const font = Math.max(7, Math.min(14, base * customScale * zoomScale));
+    return { font, detailFont: Math.max(7, font * 0.84) };
+}
+
+function compactTraffic(view, locale, number) {
+    const power = value => value >= 1e12 ? 4 : value >= 1e9 ? 3 : value >= 1e6 ? 2 : value >= 1e3 ? 1 : 0;
+    const { tx_bps: tx, rx_bps: rx } = view;
+    const unit = index => trafficUnits[locale][index];
+    const scaled = (value, index) => number.format(value / 1000 ** index);
+    if (Number.isFinite(tx) && Number.isFinite(rx)) {
+        const txPower = power(tx || rx), rxPower = power(rx || tx);
+        if (txPower === rxPower) {
+            return `TX ${scaled(tx, txPower)} · RX ${scaled(rx, rxPower)} ${unit(rxPower)}`;
+        }
+    }
+    const rate = value => Number.isFinite(value) ? `${scaled(value, power(value))} ${unit(power(value))}` : 'N/A';
+    return `TX ${rate(tx)} · RX ${rate(rx)}`;
+}
 
 export function detailLevel(zoom, previous = -1) {
     let level = previous < 0 ? 0 : previous;
@@ -24,11 +53,11 @@ export function linkLabelContent(edge, level, mode = 'auto', locale = 'ru') {
     const ports = stored && stored !== portText && stored !== reversed ? stored : portText || stored;
     const view = edge.scratch('_snmpUtilization');
     if (level === 1 && !view) return null;
-    const number = value => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
-    const percent = Number.isFinite(view?.utilization) ? `${number(view.utilization)} %` : '';
+    const number = numbers[locale];
+    const percent = Number.isFinite(view?.utilization) ? `${number.format(view.utilization)} %` : '';
     const translate = (ru, en) => locale === 'en' ? en : ru;
     const traffic = view && (view.tx_bps != null || view.rx_bps != null)
-        ? `↑ TX ${rateLabel(view.tx_bps, translate)}   ↓ RX ${rateLabel(view.rx_bps, translate)}` : '';
+        ? compactTraffic(view, locale, number) : '';
     const status = view ? stateLabel(view.state, translate) : '';
     const detail = mode === 'ports' ? '' : mode === 'percent' ? percent
         : mode === 'traffic' ? (traffic || status)
@@ -66,9 +95,12 @@ export function initLinkLabels(cy) {
     function render() {
         frame = 0;
         if (disposed || cy.destroyed()) return;
-        level = detailLevel(cy.zoom(), level);
+        const zoom = cy.zoom();
+        const pan = cy.pan();
+        const requestedSize = sizeControl?.value;
+        level = detailLevel(zoom, level);
         const extent = cy.extent();
-        const padding = 100 / cy.zoom();
+        const padding = 100 / zoom;
         const active = new Set();
         const occupied = new Map();
         const cellSize = 120;
@@ -105,8 +137,7 @@ export function initLinkLabels(cy) {
                 || point.y < extent.y1 - padding || point.y > extent.y2 + padding) continue;
             const content = linkLabelContent(edge, level, mode, locale);
             if (!content) continue;
-            const rendered = { x: point.x * cy.zoom() + cy.pan().x,
-                y: point.y * cy.zoom() + cy.pan().y };
+            const rendered = { x: point.x * zoom + pan.x, y: point.y * zoom + pan.y };
             let card = cards.get(edge.id()) || spare.pop();
             if (!card) {
                 const element = document.createElement('button');
@@ -130,9 +161,9 @@ export function initLinkLabels(cy) {
             card.ports.hidden = !content.ports;
             card.detail.hidden = !content.detail;
             card.element.dataset.state = content.state;
-            const requestedSize = Number(sizeControl?.value) || 12;
-            const savedSize = Number(edge.data('font_size')) || requestedSize;
-            card.element.style.fontSize = `${Math.max(10, Math.min(15, savedSize * requestedSize / 12))}px`;
+            const { font, detailFont } = linkLabelTypography(edge.data('font_size'), requestedSize, zoom);
+            card.element.style.fontSize = `${font}px`;
+            card.detail.style.fontSize = `${content.ports ? detailFont : font}px`;
             const view = edge.scratch('_snmpUtilization');
             const origin = view?.statistics_side === 'target' ? edge.target() : edge.source();
             card.element.title = `${edge.source().data('name') || edge.source().id()} ↔ ${edge.target().data('name') || edge.target().id()}`

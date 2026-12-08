@@ -1049,21 +1049,21 @@ body.resizing-sidebar .main-content { transition: none; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   max-width: 290px;
-  padding: 3px 7px;
+  padding: 1px 4px;
   border: 1px solid var(--border-color);
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--bg-primary);
   color: var(--text-primary);
-  font: 600 12px/1.3 var(--bs-font-sans-serif);
+  font: 600 10px/1.18 var(--bs-font-sans-serif);
   white-space: nowrap;
   pointer-events: auto;
   cursor: pointer;
 }
 
 .lv-link-label[hidden], .lv-link-label > [hidden] { display: none; }
-.lv-link-label__detail { font-size: 10px; font-weight: 500; color: var(--text-secondary); }
+.lv-link-label__detail { font-weight: 500; color: var(--text-secondary); }
 .lv-link-label[data-state="critical"], .lv-link-label[data-state="down"] { border-color: var(--bs-danger); }
 .lv-link-label[data-state="warning"] { border-color: var(--bs-warning); }
 
