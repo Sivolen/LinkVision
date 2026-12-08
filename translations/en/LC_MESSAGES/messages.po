@@ -2040,3 +2040,36 @@ msgstr "Utilization labels"
 
 msgid "Без дополнительных подписей"
 msgstr "No additional labels"
+
+msgid "Подписи соединений"
+msgstr "Link labels"
+
+msgid "Режим отображения"
+msgstr "Display mode"
+
+msgid "Автоматическая детализация"
+msgstr "Automatic detail"
+
+msgid "Интерфейсы"
+msgstr "Interfaces"
+
+msgid "Интерфейсы и RX/TX"
+msgstr "Interfaces and RX/TX"
+
+msgid "Интерфейсы и загрузка"
+msgstr "Interfaces and utilization"
+
+msgid "Скрыть подписи"
+msgstr "Hide labels"
+
+msgid "Размер текста"
+msgstr "Text size"
+
+msgid "Ориентация"
+msgstr "Orientation"
+
+msgid "Горизонтально"
+msgstr "Horizontal"
+
+msgid "Вдоль линии"
+msgstr "Along the link"

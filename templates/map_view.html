@@ -144,24 +144,10 @@
         </select>
     </div>
     <div class="dropdown map-more-menu">
-        <button type="button" class="toolbar-btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="{{ _('Дополнительно') }}" aria-label="{{ _('Дополнительно') }}"><i class="fas fa-ellipsis-v" aria-hidden="true"></i></button>
-        <ul class="dropdown-menu dropdown-menu-end">
-            <li class="px-3 py-2"><label for="linkLabelMode" class="form-label small mb-1">{{ _('Подписи соединений') }}</label>
-                <select id="linkLabelMode" class="form-select form-select-sm">
-                    <option value="auto">{{ _('Автоматическая детализация') }}</option>
-                    <option value="ports">{{ _('Интерфейсы') }}</option>
-                    <option value="traffic">{{ _('Интерфейсы и RX/TX') }}</option>
-                    <option value="percent">{{ _('Интерфейсы и загрузка') }}</option>
-                    <option value="hide">{{ _('Скрыть подписи') }}</option>
-                </select>
-                <label for="linkLabelSize" class="form-label small mt-2 mb-1">{{ _('Размер текста') }}</label>
-                <input id="linkLabelSize" class="form-range" type="range" min="10" max="15" value="12">
-                <label for="linkLabelOrientation" class="form-label small mb-1">{{ _('Ориентация') }}</label>
-                <select id="linkLabelOrientation" class="form-select form-select-sm">
-                    <option value="horizontal">{{ _('Горизонтально') }}</option>
-                    <option value="line">{{ _('Вдоль линии') }}</option>
-                </select>
-            </li>
+        <button type="button" class="toolbar-btn dropdown-toggle" id="mapMoreToggle" data-bs-toggle="dropdown" aria-expanded="false" title="{{ _('Дополнительно') }}" aria-label="{{ _('Дополнительно') }}"><i class="fas fa-ellipsis-v" aria-hidden="true"></i></button>
+        <div class="dropdown-menu dropdown-menu-end" aria-labelledby="mapMoreToggle">
+        <ul id="mapMoreActions" class="list-unstyled mb-0">
+            <li><button type="button" class="dropdown-item d-flex align-items-center" id="mapLinkLabelsOpen" aria-controls="mapLinkLabelsPanel" aria-expanded="false"><i class="fas fa-tag fa-fw me-2" aria-hidden="true"></i>{{ _('Подписи соединений') }}<i class="fas fa-chevron-right ms-auto ps-3" aria-hidden="true"></i></button></li>
             <li><button type="button" class="dropdown-item" id="snmpEventsOpen"><i class="fas fa-bell fa-fw me-2" aria-hidden="true"></i><span data-snmp-events-menu></span><span class="badge bg-danger ms-2" data-snmp-events-badge hidden aria-live="polite"></span></button></li>
             <li><button type="button" class="dropdown-item" id="snmpBatchOpen"><i class="fas fa-network-wired fa-fw me-2" aria-hidden="true"></i><span data-snmp-batch-menu></span></button></li>
             <li><button type="button" class="dropdown-item" id="minimapToggle" onclick="toggleMinimap()"><i class="fas fa-map fa-fw me-2" aria-hidden="true"></i>{{ _('Мини-карта (обзор)') }}</button></li>
@@ -188,6 +174,27 @@
             </li>
             {% endif %}
         </ul>
+        <div id="mapLinkLabelsPanel" class="map-link-label-panel" role="group" aria-label="{{ _('Подписи соединений') }}" hidden>
+            <button type="button" class="dropdown-item" id="mapLinkLabelsBack"><i class="fas fa-arrow-left fa-fw me-2" aria-hidden="true"></i>{{ _('Назад') }}</button>
+            <div class="map-link-label-fields">
+                <label for="linkLabelMode" class="form-label">{{ _('Режим отображения') }}</label>
+                <select id="linkLabelMode" class="form-select form-select-sm">
+                    <option value="auto">{{ _('Автоматическая детализация') }}</option>
+                    <option value="ports">{{ _('Интерфейсы') }}</option>
+                    <option value="traffic">{{ _('Интерфейсы и RX/TX') }}</option>
+                    <option value="percent">{{ _('Интерфейсы и загрузка') }}</option>
+                    <option value="hide">{{ _('Скрыть подписи') }}</option>
+                </select>
+                <label for="linkLabelSize" class="form-label">{{ _('Размер текста') }}</label>
+                <input id="linkLabelSize" type="range" min="10" max="15" value="12">
+                <label for="linkLabelOrientation" class="form-label">{{ _('Ориентация') }}</label>
+                <select id="linkLabelOrientation" class="form-select form-select-sm">
+                    <option value="horizontal">{{ _('Горизонтально') }}</option>
+                    <option value="line">{{ _('Вдоль линии') }}</option>
+                </select>
+            </div>
+        </div>
+        </div>
     </div>
 <!--    <div class="toolbar-group">-->
 <!--        <button class="toolbar-btn" onclick="saveLayout()">-->
@@ -1070,6 +1077,32 @@
             }
         });
     }
+
+    const mapMoreToggle = document.getElementById('mapMoreToggle');
+    const mapMoreActions = document.getElementById('mapMoreActions');
+    const linkLabelsOpen = document.getElementById('mapLinkLabelsOpen');
+    const linkLabelsPanel = document.getElementById('mapLinkLabelsPanel');
+    const linkLabelsBack = document.getElementById('mapLinkLabelsBack');
+    const showLinkLabelsPanel = (show, focusTarget) => {
+        mapMoreActions.hidden = show;
+        linkLabelsPanel.hidden = !show;
+        linkLabelsOpen.setAttribute('aria-expanded', String(show));
+        window.bootstrap?.Dropdown.getInstance(mapMoreToggle)?.update();
+        focusTarget?.focus();
+    };
+    linkLabelsOpen.addEventListener('click', event => {
+        event.stopPropagation();
+        showLinkLabelsPanel(true, linkLabelsBack);
+    });
+    linkLabelsBack.addEventListener('click', () => showLinkLabelsPanel(false, linkLabelsOpen));
+    linkLabelsPanel.addEventListener('click', event => event.stopPropagation());
+    mapMoreToggle.addEventListener('hidden.bs.dropdown', () => showLinkLabelsPanel(false));
+    // Bootstrap handles arrows at document capture for menu navigation. Let the
+    // native selects in the submenu receive their usual keyboard navigation.
+    window.addEventListener('keydown', event => {
+        if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+            event.target.matches?.('#mapLinkLabelsPanel select')) event.stopPropagation();
+    }, { capture: true });
 
     if (window.currentMapId && typeof initMap === 'function') {
         initMap(window.currentMapId);
