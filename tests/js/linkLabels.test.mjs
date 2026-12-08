@@ -12,6 +12,8 @@ let sample = null;
 const edge = { data: key => values[key], scratch: () => sample };
 assert.equal(linkLabelContent(edge, 0), null);
 assert.equal(linkLabelContent(edge, 1), null);
+assert.equal(linkLabelContent(edge, 2).ports, 'custom');
+values.label = '';
 assert.equal(linkLabelContent(edge, 2).ports, '100GE1/0/1 ↔ 100GE1/0/49');
 sample = { utilization: 12.4, tx_bps: 12400000, rx_bps: 8200000, state: 'up', level: 'normal' };
 assert.equal(linkLabelContent(edge, 1).detail, '12,4 %');

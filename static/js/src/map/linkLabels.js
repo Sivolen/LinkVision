@@ -18,7 +18,10 @@ export function linkLabelContent(edge, level, mode = 'auto', locale = 'ru') {
     if (mode === 'hide' || level === 0) return null;
     const source = edge.data('srcIface') || '';
     const target = edge.data('tgtIface') || '';
-    const ports = [source, target].filter(Boolean).join(' ↔ ') || edge.data('label') || '';
+    const portText = [source, target].filter(Boolean).join(' ↔ ');
+    const stored = edge.data('label') || '';
+    const reversed = [target, source].filter(Boolean).join(' ↔ ');
+    const ports = stored && stored !== portText && stored !== reversed ? stored : portText || stored;
     const view = edge.scratch('_snmpUtilization');
     if (level === 1 && !view) return null;
     const number = value => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
@@ -122,6 +125,8 @@ export function initLinkLabels(cy) {
             }
             if (card.ports.textContent !== content.ports) card.ports.textContent = content.ports;
             if (card.detail.textContent !== content.detail) card.detail.textContent = content.detail;
+            // A card hidden by an earlier collision still needs its real dimensions.
+            card.element.hidden = false;
             card.ports.hidden = !content.ports;
             card.detail.hidden = !content.detail;
             card.element.dataset.state = content.state;
@@ -132,6 +137,8 @@ export function initLinkLabels(cy) {
             const origin = view?.statistics_side === 'target' ? edge.target() : edge.source();
             card.element.title = `${edge.source().data('name') || edge.source().id()} ↔ ${edge.target().data('name') || edge.target().id()}`
                 + (view ? `\n${locale === 'en' ? 'Statistics source' : 'Источник статистики'}: ${origin.data('name') || origin.id()} · ${view.statistics_interface || ''}`
+                    + `\n${stateLabel(view.state, (ru, en) => locale === 'en' ? en : ru)}`
+                    + (content.detail ? ` · ${content.detail}` : '')
                     + (view.sides?.find(side => side.side === view.statistics_side)?.last_success
                         ? `\n${new Date(view.sides.find(side => side.side === view.statistics_side).last_success * 1000).toLocaleString(locale)}` : '') : '');
             let angle = 0;

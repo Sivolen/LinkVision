@@ -32,8 +32,14 @@ export async function renderExportGraph(ctx, cy, bounds, scale, full) {
     const locale = document.documentElement.lang.startsWith('en') ? 'en' : 'ru';
     const detail = full ? 3 : undefined;
     let mode = 'auto';
+    let textSize = 12;
+    let orientation = 'horizontal';
     try { mode = localStorage.getItem(`linkvision:link-labels:${window.currentUserId ?? 'anonymous'}`) || 'auto'; }
     catch { /* Export uses the default display mode. */ }
+    try {
+        textSize = Number(localStorage.getItem(`linkvision:link-labels:${window.currentUserId ?? 'anonymous'}:size`)) || 12;
+        orientation = localStorage.getItem(`linkvision:link-labels:${window.currentUserId ?? 'anonymous'}:orientation`) || 'horizontal';
+    } catch { /* Export uses the default display settings. */ }
     for (const edge of cy.edges()) {
         if (!edge.visible()) continue;
         const point = edge.midpoint();
@@ -43,11 +49,22 @@ export async function renderExportGraph(ctx, cy, bounds, scale, full) {
         const level = detail ?? (zoom < .3 ? 0 : zoom < .5 ? 1 : zoom < .8 ? 2 : 3);
         const label = linkLabelContent(edge, level, mode, locale);
         if (!label) continue;
-        ctx.font = '600 12px sans-serif';
+        const fontSize = Math.max(10, Math.min(15, (Number(edge.data('font_size')) || textSize) * textSize / 12));
+        ctx.font = `600 ${fontSize}px sans-serif`;
         const width = Math.max(ctx.measureText(label.ports).width,
             label.detail ? ctx.measureText(label.detail).width : 0) + 14;
         const height = label.ports && label.detail ? 34 : 20;
-        const x = point.x - width / 2, y = point.y - height / 2;
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        if (orientation === 'line' && !edge.data('manual_route')) {
+            const source = edge.sourceEndpoint(), target = edge.targetEndpoint();
+            let angle = Math.atan2(target.y - source.y, target.x - source.x);
+            if (Math.abs(angle) > 65 * Math.PI / 180 && Math.abs(angle) < 115 * Math.PI / 180) angle = 0;
+            else if (angle > Math.PI / 2) angle -= Math.PI;
+            else if (angle < -Math.PI / 2) angle += Math.PI;
+            ctx.rotate(angle);
+        }
+        const x = -width / 2, y = -height / 2;
         ctx.fillStyle = background;
         ctx.strokeStyle = border;
         ctx.lineWidth = 1;
@@ -59,13 +76,14 @@ export async function renderExportGraph(ctx, cy, bounds, scale, full) {
         ctx.textBaseline = 'middle';
         if (label.ports) {
             ctx.fillStyle = foreground;
-            ctx.fillText(label.ports, point.x, label.detail ? point.y - 7 : point.y);
+            ctx.fillText(label.ports, 0, label.detail ? -7 : 0);
         }
         if (label.detail) {
             ctx.font = '500 10px sans-serif';
             ctx.fillStyle = secondary;
-            ctx.fillText(label.detail, point.x, label.ports ? point.y + 9 : point.y);
+            ctx.fillText(label.detail, 0, label.ports ? 9 : 0);
         }
+        ctx.restore();
     }
     ctx.restore();
 }

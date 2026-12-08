@@ -105,7 +105,6 @@ export function initLinkUtilization(cy,mapId) {
     const draw = edge => {
         const view = edge.data('enabled') === false ? null : edgeView(edge);
         const previous = edge.scratch('_snmpUtilization');
-        const previousLabel = previous?.label ?? edge.data('label');
         if (!enabled || !view) {
             if (!previous) return;
             edge.removeScratch('_snmpUtilization');
@@ -117,11 +116,13 @@ export function initLinkUtilization(cy,mapId) {
             if(['percent','traffic','state'].includes(labels.value) && edge.data('label'))label=`${edge.data('label')}${labels.value==='traffic'?'\n':' · '}${label}`;
             if (previous?.color === view.color && previous.label === label
                 && previous.statistics_interface === view.statistics_interface
-                && previous.state === view.state) return;
+                && previous.state === view.state
+                && previous.rx_bps === view.rx_bps && previous.tx_bps === view.tx_bps
+                && previous.utilization === view.utilization) return;
             edge.scratch('_snmpUtilization',{...view,color:view.color,label});
         }
         edge.updateStyle();
-        return previousLabel !== (edge.scratch('_snmpUtilization')?.label ?? edge.data('label'));
+        return true;
     };
     const drawDirty = () => {
         drawFrame = null;
