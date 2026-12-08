@@ -78,6 +78,7 @@ export function initLinkLabels(cy) {
     let level = -1;
     let frame = 0;
     let disposed = false;
+    let tooltipCard = null;
     const locale = document.documentElement.lang.startsWith('en') ? 'en' : 'ru';
     const key = `linkvision:link-labels:${window.currentUserId ?? 'anonymous'}`;
     let mode = 'auto';
@@ -91,6 +92,17 @@ export function initLinkLabels(cy) {
         if (sizeControl) sizeControl.value = localStorage.getItem(sizeKey) || '12';
         if (orientationControl) orientationControl.value = localStorage.getItem(orientationKey) || 'horizontal';
     } catch { /* Preferences are optional. */ }
+
+    function showTooltip(card, edge, event) {
+        tooltipCard = card;
+        cy.emit('linklabel:show', [edge, card.element, event]);
+    }
+
+    function hideTooltip(card) {
+        if (tooltipCard !== card) return;
+        tooltipCard = null;
+        cy.emit('linklabel:hide', [card.element]);
+    }
 
     function render() {
         frame = 0;
@@ -150,7 +162,18 @@ export function initLinkLabels(cy) {
                 card = { element, ports, detail };
             }
             if (!cards.has(edge.id())) {
-                card.element.onclick = () => window.openLinkModalForEdit?.(edge);
+                card.element.onpointerenter = event => {
+                    if (event.pointerType !== 'touch') showTooltip(card, edge, event);
+                };
+                card.element.onpointerleave = () => hideTooltip(card);
+                card.element.onfocus = () => {
+                    if (card.element.matches(':focus-visible')) showTooltip(card, edge);
+                };
+                card.element.onblur = () => hideTooltip(card);
+                card.element.onclick = () => {
+                    hideTooltip(card);
+                    window.openLinkModalForEdit?.(edge);
+                };
                 layer.append(card.element);
                 cards.set(edge.id(), card);
             }
@@ -164,14 +187,6 @@ export function initLinkLabels(cy) {
             const { font, detailFont } = linkLabelTypography(edge.data('font_size'), requestedSize, zoom);
             card.element.style.fontSize = `${font}px`;
             card.detail.style.fontSize = `${content.ports ? detailFont : font}px`;
-            const view = edge.scratch('_snmpUtilization');
-            const origin = view?.statistics_side === 'target' ? edge.target() : edge.source();
-            card.element.title = `${edge.source().data('name') || edge.source().id()} ↔ ${edge.target().data('name') || edge.target().id()}`
-                + (view ? `\n${locale === 'en' ? 'Statistics source' : 'Источник статистики'}: ${origin.data('name') || origin.id()} · ${view.statistics_interface || ''}`
-                    + `\n${stateLabel(view.state, (ru, en) => locale === 'en' ? en : ru)}`
-                    + (content.detail ? ` · ${content.detail}` : '')
-                    + (view.sides?.find(side => side.side === view.statistics_side)?.last_success
-                        ? `\n${new Date(view.sides.find(side => side.side === view.statistics_side).last_success * 1000).toLocaleString(locale)}` : '') : '');
             let angle = 0;
             if (orientationControl?.value === 'line' && !edge.data('manual_route')) {
                 const source = edge.sourceEndpoint(), target = edge.targetEndpoint();
@@ -197,6 +212,7 @@ export function initLinkLabels(cy) {
             active.add(edge.id());
         }
         for (const [id, card] of cards) if (!active.has(id)) {
+            hideTooltip(card);
             card.element.remove();
             if (spare.length < 100) spare.push(card);
             cards.delete(id);
@@ -234,6 +250,7 @@ export function initLinkLabels(cy) {
     schedule();
     return () => {
         disposed = true;
+        if (tooltipCard) hideTooltip(tooltipCard);
         cancelAnimationFrame(frame);
         cy.off('add', onAdd);
         cy.off('pan zoom remove data position snmp:display-changed', schedule);

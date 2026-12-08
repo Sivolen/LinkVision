@@ -93,9 +93,11 @@ export function initLinkUtilization(cy,mapId) {
         monitoring_disabled:text('Отключено','Disabled'),unsupported:'N/A',unknown:'N/A',dormant:'Dormant'})[state] || state;
     const tooltip = document.createElement('div');
     tooltip.className = 'snmp-map-tooltip';
+    tooltip.id = `${cy.container().id || 'cy'}-link-tooltip`;
     tooltip.hidden = true;
     tooltip.setAttribute('role','tooltip');
     cy.container().append(tooltip);
+    let tooltipAnchor = null;
     const edgeView = edge => {
         const ids = edge.data('isCollapseProxy') ? edge.data('originalEdgeIds') || [] : [edge.id()];
         const views = ids.filter(id => cy.getElementById(id).data('enabled') !== false).map(id => {const view=utilizationView(links.get(String(id).replace(/^link_/,'')),metrics,thresholds);return view?{...view,statistics_edge_id:id}:null;}).filter(Boolean);
@@ -222,7 +224,7 @@ export function initLinkUtilization(cy,mapId) {
         }else{
             ++requestId;
             clearInterval(staleTimer);clearTimeout(refreshTimer);
-            tooltip.hidden=true;
+            hideTooltip();
             metrics.clear();expirations.clear();links.clear();byInterface.clear();dirty.clear();
             cy.batch(()=>cy.edges().forEach(draw));
             cy.emit('snmp:display-changed');
@@ -234,29 +236,55 @@ export function initLinkUtilization(cy,mapId) {
         if (!enabled || !event.target.isEdge?.()) return;
         schedule([event.target.id()]);
     };
-    const onHover = event => {
-        if (!enabled) return;
-        const view = edgeView(event.target);
-        if (!view) return;
-        const original=cy.getElementById(view.statistics_edge_id);
-        const source=original.source(), target=original.target();
-        const reference=source.data('name') || source.id();
-        const origin=view.statistics_side==='target'?target:source;
-        const heading=`${text('TX / RX относительно','TX / RX relative to')}: ${reference}\n${text('Источник данных','Statistics source')}: ${origin.data('name') || origin.id()} · ${view.statistics_interface || 'N/A'}`;
-        tooltip.textContent = heading+'\n\n'+view.sides.map(side => `${side.interface_name || side.side} · ${stateLabel(side.state)}\nRX ${rate(side.rx_bps)} · TX ${rate(side.tx_bps)} · ${Number.isFinite(side.utilization)?number(side.utilization)+' %':'N/A'}\n${side.last_success?new Date(side.last_success*1000).toLocaleString():text('Нет успешных опросов','No successful polls')}`).join('\n\n');
-        const rect=cy.container().getBoundingClientRect();
-        const x=event.originalEvent?.clientX-rect.left || event.renderedPosition?.x || 20;
-        const y=event.originalEvent?.clientY-rect.top || event.renderedPosition?.y || 20;
-        tooltip.style.left=`${Math.max(8,Math.min(x+12,rect.width-280))}px`;
-        tooltip.style.top=`${Math.max(8,Math.min(y+12,rect.height-160))}px`;
-        tooltip.hidden=false;
+    const hideTooltip = () => {
+        tooltipAnchor?.removeAttribute('aria-describedby');
+        tooltipAnchor = null;
+        tooltip.hidden = true;
     };
-    const hideTooltip = () => { tooltip.hidden=true; };
+    const showTooltip = (edge, pointer, position, anchor = null) => {
+        const view = enabled ? edgeView(edge) : null;
+        if (!view && !anchor) return;
+
+        const original = view ? cy.getElementById(view.statistics_edge_id) : edge;
+        const source = original.source(), target = original.target();
+        const deviceName = node => node.data('name') || node.id();
+        const endpoint = (node, port) => [deviceName(node), port].filter(Boolean).join(' · ');
+        const endpoints = `${endpoint(source, original.data('srcIface'))}\n↔ ${endpoint(target, original.data('tgtIface'))}`;
+        if (tooltipAnchor && tooltipAnchor !== anchor) tooltipAnchor.removeAttribute('aria-describedby');
+        tooltipAnchor = anchor;
+        tooltip.textContent = endpoints;
+        if (view) {
+            const origin = view.statistics_side === 'target' ? target : source;
+            const heading = `${text('TX / RX относительно','TX / RX relative to')}: ${deviceName(source)}\n${text('Источник данных','Statistics source')}: ${deviceName(origin)} · ${view.statistics_interface || 'N/A'}`;
+            const sides = view.sides.map(side => `${side.interface_name || side.side} · ${stateLabel(side.state)}\nRX ${rate(side.rx_bps)} · TX ${rate(side.tx_bps)} · ${Number.isFinite(side.utilization)?number(side.utilization)+' %':'N/A'}\n${side.last_success?new Date(side.last_success*1000).toLocaleString():text('Нет успешных опросов','No successful polls')}`);
+            tooltip.textContent += `\n\n${heading}\n\n${sides.join('\n\n')}`;
+        }
+
+        const rect = cy.container().getBoundingClientRect();
+        const anchorRect = anchor?.getBoundingClientRect();
+        const x = (pointer?.clientX ?? anchorRect?.left ?? (rect.left + (position?.x ?? 20))) - rect.left;
+        const y = (pointer?.clientY ?? anchorRect?.bottom ?? (rect.top + (position?.y ?? 20))) - rect.top;
+        tooltip.hidden = false;
+        const width = tooltip.offsetWidth, height = tooltip.offsetHeight;
+        const top = y + 12 + height <= rect.height - 8 ? y + 12 : (anchorRect ? anchorRect.top - rect.top : y) - height - 12;
+        tooltip.style.left = `${Math.max(8, Math.min(x + 12, rect.width - width - 8))}px`;
+        tooltip.style.top = `${Math.max(8, top)}px`;
+        anchor?.setAttribute('aria-describedby', tooltip.id);
+    };
+    const onHover = event => {
+        if (!tooltipAnchor) showTooltip(event.target, event.originalEvent, event.renderedPosition);
+    };
+    const onCanvasLeave = () => { if (!tooltipAnchor) hideTooltip(); };
+    const onLabelShow = (_event, edge, anchor, pointer) => showTooltip(edge, pointer, null, anchor);
+    const onLabelHide = (_event, anchor) => { if (anchor === tooltipAnchor) hideTooltip(); };
     toggle.addEventListener('click',onToggle);
     labels.addEventListener('change',onLabels);
     cy.on('add data','edge',onEdge);
     cy.on('mouseover','edge',onHover);
-    cy.on('mouseout pan zoom',hideTooltip);
+    cy.on('mouseout',onCanvasLeave);
+    cy.on('pan zoom',hideTooltip);
+    cy.on('linklabel:show',onLabelShow);
+    cy.on('linklabel:hide',onLabelHide);
     cy.on('remove','edge',queueRefresh);
     const socket=window.socket;
     socket?.on('snmp_metrics',update);
@@ -273,11 +301,15 @@ export function initLinkUtilization(cy,mapId) {
         labels.removeEventListener('change',onLabels);
         cy.off('add data','edge',onEdge);
         cy.off('mouseover','edge',onHover);
-        cy.off('mouseout pan zoom',hideTooltip);
+        cy.off('mouseout',onCanvasLeave);
+        cy.off('pan zoom',hideTooltip);
+        cy.off('linklabel:show',onLabelShow);
+        cy.off('linklabel:hide',onLabelHide);
         cy.off('remove','edge',queueRefresh);
         socket?.off('snmp_metrics',update);
         socket?.off('snmp_bindings_updated',onBindings);
         socket?.off('connect',queueRefresh);
+        hideTooltip();
         tooltip.remove();
     };
 }

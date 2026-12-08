@@ -79,7 +79,7 @@ const controls = {linkUtilizationToggle: toggle, linkUtilizationLabels: labels, 
 document.getElementById = id => controls[id];
 document.documentElement.lang = 'en';
 let tooltip;
-document.createElement = () => (tooltip={style:{},setAttribute() {}, remove() {}});
+document.createElement = () => (tooltip={style:{},offsetWidth:260,offsetHeight:180,setAttribute() {}, remove() {}});
 const originalContainer = cy.container;
 cy.container = () => ({append() {},getBoundingClientRect:()=>({left:0,top:0,width:900,height:600})});
 const handlers = new Map();
@@ -147,6 +147,23 @@ assert.equal(edge.style('text-wrap'),'wrap','The traffic caption is a separate l
 edge.emit({type:'mouseover',originalEvent:{clientX:100,clientY:100}});
 assert.ok(tooltip.textContent.includes('TX / RX relative to: Spine'));
 assert.ok(tooltip.textContent.includes('Statistics source: Spine · Ethernet1'));
+const canvasTooltip = tooltip.textContent;
+const attributes = new Map();
+const anchor = {
+    setAttribute: (name, value) => attributes.set(name, value),
+    removeAttribute: name => attributes.delete(name),
+    getBoundingClientRect: () => ({left:760, top:550, bottom:570}),
+};
+cy.emit('linklabel:show', [edge, anchor]);
+assert.equal(tooltip.textContent, canvasTooltip, 'The same tooltip serves the edge and its HTML label');
+assert.equal(attributes.get('aria-describedby'), tooltip.id);
+assert.equal(tooltip.style.left, '632px');
+assert.equal(tooltip.style.top, '358px');
+edge.emit('mouseout');
+assert.equal(tooltip.hidden, false, 'A canvas mouseout must not dismiss the label tooltip');
+cy.emit('linklabel:hide', [anchor]);
+assert.equal(tooltip.hidden, true);
+assert.equal(attributes.has('aria-describedby'), false);
 handlers.get('snmp_metrics')({map_id:1,interfaces:[{interface_id:1,metrics:{state:'down',rx_bps:12e6,tx_bps:84e6,observed_at:now}}]});runFrame();
 assert.equal(edge.style('label'),`${before.label}\nDOWN`,'A down port never retains its old traffic label');
 now+=181;expire();runFrame();
@@ -179,7 +196,12 @@ await new Promise(resolve=>setImmediate(resolve));runFrame();
 assert.ok(controls.linkUtilizationStatus.textContent.includes('No links have SNMP monitoring enabled'),'An empty response is explained rather than silently ignored');
 toggle.dispatchEvent(new Event('click'));
 assert.equal(JSON.parse(preferences.get('linkvision:link-utilization:7:1')).enabled,false,'Explicit disabling is saved');
+cy.emit('linklabel:show', [edge, anchor]);
+assert.equal(tooltip.hidden, false);
+assert.ok(tooltip.textContent.includes('Spine'));
+assert.ok(!tooltip.textContent.includes('Statistics source'), 'Unmonitored links show only their endpoints');
 emptyDispose();
+assert.equal(attributes.has('aria-describedby'), false, 'Cleanup removes the tooltip association');
 cy.container = originalContainer;
 cy.destroy();
 console.log('SNMP utilization thresholds, stale data, reverse direction, themes and appearance restoration passed');
