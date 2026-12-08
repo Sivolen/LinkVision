@@ -4,6 +4,9 @@ from flask_babel import get_locale
 
 
 MESSAGES = {
+    "Discovery already running": "Поиск соседей на этом устройстве уже выполняется.",
+    "No eligible devices: check SNMP settings, address policy and running jobs": "Нет устройств, доступных для поиска. Проверьте SNMP-доступ и разрешённые сети или дождитесь завершения уже запущенного поиска.",
+    "A discovery batch is already running on this map": "На этой карте уже выполняется поиск топологии.",
     "Neighbor discovery incomplete; no neighbors obtained": "Не удалось завершить поиск: один из протоколов LLDP/CDP вернул ошибку, а другой не вернул соседей. Причина отказа записана в snmp.log.",
     "LLDP and CDP requests timed out": "Устройство не ответило на SNMP-запросы LLDP и CDP. Проверьте SNMP-доступность из карточки, UDP-порт, community или профиль SNMPv3 и ограничения доступа на оборудовании.",
     "Discovery failed; check SNMP access and protocol support": "Фоновый поиск соседей завершился с ошибкой. Проверьте журнал сервера: SNMP discovery worker failed.",

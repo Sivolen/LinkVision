@@ -17,6 +17,7 @@ from models import (
 )
 from services import snmp_configuration, snmp_discovery, snmp_jobs
 from services.notifications import notify_snmp_discovery_batch_updated
+from services.snmp_messages import MESSAGES
 
 ACTIVE = {"queued", "running"}
 
@@ -51,7 +52,7 @@ def freeze_finished(batch, value):
     rows = entries(batch, migrate=True)
     for row in value["items"]:
         if rows[row["device_id"]].result is None:
-            rows[row["device_id"]].result = {
+            result = {
                 key: row.get(key, 0)
                 for key in (
                     "status",
@@ -61,6 +62,9 @@ def freeze_finished(batch, value):
                     "discrepancies",
                 )
             }
+            if row.get("error"):
+                result["error"] = row["error"]
+            rows[row["device_id"]].result = result
     batch.updated_at = datetime.now()
 
 
@@ -69,6 +73,11 @@ def outcome(job, source=None):
     result = dict(
         status=state, neighbors=0, new_links=0, new_devices=0, discrepancies=0
     )
+    if job and state == "failed":
+        result["error"] = (
+            job.error if job.error in MESSAGES
+            else "Discovery failed; check SNMP access and protocol support"
+        )
     if job and state == "complete" and source:
         neighbors = snmp_discovery.match_topology(
             source,
@@ -230,12 +239,15 @@ def start(map_id, owner_id, device_ids=None):
                     map_id=map_id,
                     existing_row=existing_jobs.get(device.id),
                 )
-            except ValueError:
+            except ValueError as exc:
+                # Only expose known public diagnostics, never exception details.
+                message = str(exc)
                 skipped.append(
                     dict(
                         device_id=device.id,
                         name=device.name,
                         reason="disabled_unconfigured_or_busy",
+                        error=message if message in MESSAGES else "Invalid SNMP configuration",
                     )
                 )
         if not tokens:

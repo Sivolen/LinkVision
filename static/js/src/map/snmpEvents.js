@@ -18,7 +18,7 @@ export function initSnmpEvents(cy,mapId){
     const list=field('list'),status=field('status'),refresh=field('refresh'),older=field('older');
     open.querySelector('[data-snmp-events-menu]').textContent=t('События SNMP…','SNMP events…');
     document.getElementById('snmpEventsTitle').textContent=t('События SNMP','SNMP events');
-    field('note').textContent=t('Подтверждённые события контролируемых интерфейсов. Отсутствие SNMP-ответа не означает DOWN линии. Нажмите на запись, чтобы открыть устройство.','Confirmed events for monitored interfaces. SNMP unreachability does not mean a link is DOWN. Select an entry to open its device.');
+    field('note').textContent=t('Журнал этой карты: изменения состояния и загрузки контролируемых портов, недоступность SNMP и изменения при периодической сверке топологии. Нажмите на запись, чтобы открыть устройство.','This map’s log records changes in monitored port status and load, SNMP reachability, and periodic topology findings. Select an entry to open its device.');
     refresh.textContent=t('Последние события','Latest events');older.textContent=t('Ранее','Older');
     const displayed=new Map();
     let visible=false,generation=0,request=0,next=null,cursor=0,timer=null,unread=0,lastSignal=0;
@@ -32,7 +32,7 @@ export function initSnmpEvents(cy,mapId){
             if(!response.ok)throw new Error(data.error || t('Ошибка загрузки','Failed to load events'));
             if(!visible || view!==generation || token!==request)return;
             cursor=before;next=data.next_before;list.replaceChildren();displayed.clear();
-            status.textContent=data.events.length?'':t('Событий пока нет','No events yet');
+            status.textContent=data.events.length?'':t('Подтверждённых событий пока нет. Для событий портов включите SNMP-мониторинг связи и запись событий в настройках SNMP. Ручной поиск соседей открывает результаты в карточке устройства.','No confirmed events yet. For port events, enable link SNMP monitoring and event logging in SNMP settings. Manual discovery results appear in the device card.');
             for(const row of data.events){
                 const button=document.createElement('button');button.type='button';button.dataset.eventId=String(row.id);displayed.set(String(row.id),row);button.className=`snmp-event-row snmp-event-${row.severity}`;
                 const caption=document.createElement('strong');caption.textContent=`${row.device_name}${row.interface_name?' · '+row.interface_name:''}`;
