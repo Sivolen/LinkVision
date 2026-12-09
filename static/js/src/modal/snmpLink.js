@@ -12,6 +12,11 @@ export function initLinkSnmp() {
     const endpoints = root.querySelector('[data-snmp-endpoints]');
     const status = root.querySelector('[data-snmp-status]');
     const charts = root.querySelector('[data-snmp-charts]');
+    const historyStatus = root.querySelector('[data-snmp-history-status]');
+    const historyFilters = root.querySelector('[data-snmp-history-filters]');
+    const accessNotice = root.querySelector('[data-snmp-access]');
+    const accessText = root.querySelector('[data-snmp-access-text]');
+    const autosaveNote = root.querySelector('[data-snmp-autosave]');
     const period = root.querySelector('[data-snmp-period]');
     const type = root.querySelector('[data-snmp-chart-type]');
     const en = document.documentElement.lang.startsWith('en');
@@ -35,28 +40,63 @@ export function initLinkSnmp() {
     const rate = value => rateLabel(value,t);
     const stateLabel = state => describeState(state,t);
     const chartTitle = () => ({traffic:t('Входящий и исходящий трафик','Incoming and outgoing traffic'),utilization:t('Загрузка интерфейса','Interface utilization'),errors:t('Ошибки','Errors'),discards:t('Отброшенные пакеты','Discards')})[type.value];
+    const endpointSections = () => [...endpoints.querySelectorAll('[data-side]')];
+    const syncEndpoint = section => {
+        const select = section.querySelector('select');
+        const refresh = section.querySelector('[data-snmp-refresh]');
+        const toggle = section.querySelector('input');
+        const status = section.querySelector('[data-snmp-bound-port]');
+        section.querySelector('[data-snmp-binding-controls]').hidden = readOnly;
+        status.hidden = !readOnly;
+        status.textContent = select.value ? select.selectedOptions[0]?.textContent : t('Интерфейс не выбран','No interface selected');
+        select.disabled = readOnly || saving;
+        refresh.disabled = readOnly || saving || refresh.dataset.busy === 'true';
+        toggle.disabled = readOnly || saving || !select.value;
+    };
+    const syncAccess = () => {
+        const message = window.dragLocked === true
+            ? t('Карта заблокирована. Статистика доступна. Для настройки мониторинга закройте окно и разблокируйте карту значком замка на панели.', 'The map is locked. Statistics are available. To configure monitoring, close this dialog and unlock the map from the toolbar.')
+            : window.canEditMap !== true
+                ? t('У вас есть доступ к статистике. Для настройки мониторинга нужны права редактирования карты.', 'You can view statistics. Configuring monitoring requires map edit access.')
+                : modal.dataset.viewOnly === 'true'
+                    ? t('Режим просмотра. Для настройки мониторинга откройте редактирование связи.', 'View mode. Open the link editor to configure monitoring.') : '';
+        readOnly = Boolean(message);
+        accessNotice.hidden = !readOnly;
+        autosaveNote.hidden = readOnly;
+        accessText.textContent = message;
+        endpointSections().forEach(syncEndpoint);
+    };
     for (const option of period.options) option.textContent = option.value === '1' ? t('Последний час','Last hour') : option.value === '24' ? t('Последние 24 часа','Last 24 hours') : option.value === '168' ? t('Последние 7 дней','Last 7 days') : option.value === '720' ? t('Последние 30 дней','Last 30 days') : t('Произвольный период','Custom period');
     const renderHistory = async token => {
         const historyGeneration = ++historyRequest;
         lastHistoryRefresh=Date.now();
         charts.replaceChildren();
-        status.textContent='';
-        for (const section of endpoints.querySelectorAll('[data-side]')) {
+        const sections = endpointSections().filter(section => section.querySelector('select').value);
+        historyFilters.hidden = !sections.length;
+        historyStatus.textContent = sections.length ? '' : t('История появится после привязки интерфейса и первых опросов.', 'History appears after an interface is linked and polled.');
+        for (const section of sections) {
             const select = section.querySelector('select');
-            if (!select.value) continue;
             const end = period.value === 'custom' ? new Date(root.querySelector('[data-snmp-end]').value).getTime()/1000 : Date.now()/1000;
             const start = period.value === 'custom' ? new Date(root.querySelector('[data-snmp-start]').value).getTime()/1000 : end-Number(period.value)*3600;
             if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
-                status.textContent = t('Выберите начало и конец периода','Choose the start and end of the period');
+                historyStatus.textContent = t('Выберите начало и конец периода','Choose the start and end of the period');
                 return;
             }
             try {
                 const data = await fetchJson(`/api/interfaces/${select.value}/snmp/history?start=${start}&end=${end}&points=300&kind=${type.value==='states'?'states':'metrics'}`);
                 if (token !== generation || historyGeneration !== historyRequest) return;
                 const chart = document.createElement('div');
+                const panel = document.createElement('section');
+                panel.className = 'link-monitor-history-series';
                 const title = document.createElement('strong');
-                title.textContent = select.selectedOptions[0]?.textContent || '';
-                charts.append(title,chart);
+                title.textContent = [section.querySelector('[data-snmp-device]').textContent, select.selectedOptions[0]?.textContent].filter(Boolean).join(' · ');
+                panel.append(title,chart);
+                charts.append(panel);
+                if (!(type.value === 'states' ? data.segments : data.points).length) {
+                    chart.textContent = t('За этот период данных нет.', 'No data for this period.');
+                    chart.className = 'small text-muted';
+                    continue;
+                }
                 if(type.value==='states'){renderStateTimeline(chart,data,t);continue;}
                 const fields = type.value === 'traffic' ? ['rx_bps','tx_bps'] : type.value === 'utilization' ? ['rx_percent','tx_percent'] : type.value === 'errors' ? ['in_errors','out_errors'] : ['in_discards','out_discards'];
                 const items=metricHistoryItems(data.points,fields,type.value,(data.poll_interval || 60)*3000);
@@ -86,7 +126,7 @@ export function initLinkSnmp() {
                         for(const text of [index===0?'RX':'TX',rate(average),rate(maximum)]){const cell=document.createElement('td');cell.textContent=text;row.append(cell);}table.append(row);
                     });chart.append(table);
                 }else renderMetricChart(chart,items,series,chartTitle(),suffix,1);
-            } catch(error) {if(token===generation) status.textContent=error.message;}
+            } catch(error) {if(token===generation && historyGeneration===historyRequest) historyStatus.textContent=error.message;}
         }
     };
     const updateLive = async token => {
@@ -119,7 +159,14 @@ export function initLinkSnmp() {
                         list.append(row);
                     }
                 }
-                renderLiveMetrics(section.querySelector('[data-live-metrics]'),metrics,t);
+                const badge = section.querySelector('[data-snmp-state]');
+                badge.dataset.state = metrics.state;
+                badge.textContent = selected ? stateLabel(metrics.state) : t('Не настроено','Not configured');
+                section.querySelector('[data-snmp-rx]').textContent = rate(metrics.rx_bps);
+                section.querySelector('[data-snmp-tx]').textContent = rate(metrics.tx_bps);
+                section.querySelector('[data-snmp-rates]').hidden = metrics.rx_bps == null && metrics.tx_bps == null;
+                section.querySelector('[data-snmp-details]').hidden = !selected;
+                if (selected) renderLiveMetrics(section.querySelector('[data-live-metrics]'),metrics,t);
             }
             const signature=liveStates.join('|');
             const changed=lastLiveStates!==null && signature!==lastLiveStates;
@@ -134,8 +181,12 @@ export function initLinkSnmp() {
         const token=++generation;
         lastLiveStates=null;
         lastHistoryRefresh=0;
+        saving=false;
+        savedEndpoints={};
         linkId=document.getElementById('link_id').value.replace(/^link_/,'');
-        endpoints.replaceChildren(); charts.replaceChildren(); status.textContent='';
+        endpoints.replaceChildren(); charts.replaceChildren(); status.textContent=''; historyStatus.textContent='';
+        historyFilters.hidden=true;
+        syncAccess();
         root.hidden=!linkId;
         if (monitoringTab) {
             monitoringTab.hidden=!linkId;
@@ -143,7 +194,6 @@ export function initLinkSnmp() {
             if(selected) bootstrap.Tab.getOrCreateInstance(selected).show();
         }
         if (!linkId) return;
-        readOnly = window.canEditMap !== true || window.dragLocked === true || modal.dataset.viewOnly === 'true';
         period.disabled = false;
         type.disabled = false;
         // History filters are read-only queries, including a custom date range.
@@ -156,28 +206,46 @@ export function initLinkSnmp() {
             for (const [side,deviceId] of sides) {
                 const inventory=await fetchJson(`/api/devices/${deviceId}/snmp/interfaces`);
                 if(token!==generation) return;
-                const section=document.createElement('div');section.dataset.side=side;
-                const label=document.createElement('label');label.className='form-label d-block mt-2';label.textContent=(side==='source'?t('Исходный интерфейс','Source interface'):t('Удалённый интерфейс','Target interface'))+(data.endpoints[side]?.device_name?' · '+data.endpoints[side].device_name:'');
-                const select=document.createElement('select');select.disabled=readOnly;select.className='form-select form-select-sm';select.add(new Option(t('Выберите интерфейс','Choose interface'),''));
+                const section=document.createElement('section');section.dataset.side=side;section.className='link-monitor-card';
+                const heading=document.createElement('header');heading.className='link-monitor-endpoint-heading';
+                const title=document.createElement('div');
+                const sideName=document.createElement('small');sideName.textContent=side==='source'?t('Источник','Source'):t('Назначение','Target');
+                const device=document.createElement('strong');device.dataset.snmpDevice='';
+                device.textContent=data.endpoints[side]?.device_name ||
+                    document.getElementById(side==='source'?'link_src_device_name':'link_tgt_device_name')?.textContent || deviceId;
+                title.append(sideName,device);
+                const badge=document.createElement('span');badge.className='link-monitor-state';badge.dataset.snmpState='';
+                badge.textContent=t('Загрузка…','Loading…');heading.append(title,badge);
+                const port=document.createElement('p');port.className='link-monitor-bound-port';port.dataset.snmpBoundPort='';
+
+                const controls=document.createElement('div');controls.dataset.snmpBindingControls='';
+                const label=document.createElement('label');label.className='form-label';label.textContent=t('Интерфейс','Interface');
+                const select=document.createElement('select');select.className='form-select form-select-sm';select.add(new Option(t('Выберите интерфейс','Choose interface'),''));
                 for (const row of inventory.interfaces.filter(row=>row.active || row.id===data.endpoints[side]?.interface_id)) select.add(new Option(`${row.name || row.description}${row.details.lag?.is_aggregate ? ' · LAG' : ''}`,String(row.id)));
                 select.value=String(data.endpoints[side]?.interface_id || '');
-                const hint=document.createElement('p');hint.className='small text-muted mt-1';
-                const refresh=document.createElement('button');refresh.type='button';refresh.className='btn btn-outline-secondary btn-sm mt-1';refresh.disabled=readOnly;
+                const actions=document.createElement('div');actions.className='link-monitor-actions';
+                const refresh=document.createElement('button');refresh.type='button';refresh.className='btn btn-outline-secondary btn-sm';refresh.dataset.snmpRefresh='';
                 refresh.textContent=t('Обновить интерфейсы','Refresh interfaces');
 
-                const enabled=document.createElement('input');enabled.type='checkbox';enabled.className='form-check-input me-2';enabled.checked=!!data.endpoints[side]?.enabled;enabled.disabled=readOnly;
-                const toggle=document.createElement('label');toggle.className='form-check-label';toggle.append(enabled,document.createTextNode(t('Контролировать','Monitor')));
+                const enabled=document.createElement('input');enabled.type='checkbox';enabled.className='form-check-input';enabled.checked=!!data.endpoints[side]?.enabled;
+                const toggle=document.createElement('label');toggle.className='form-check form-switch';toggle.append(enabled,document.createTextNode(t('Контролировать','Monitor')));
+                const rates=document.createElement('div');rates.className='link-monitor-rates';rates.dataset.snmpRates='';rates.hidden=true;
+                for (const [direction, caption] of [['rx','RX'],['tx','TX']]) {
+                    const item=document.createElement('div');
+                    const label=document.createElement('small');label.textContent=caption;
+                    const rate=document.createElement('strong');rate.setAttribute(`data-snmp-${direction}`,'');
+                    item.append(label,rate);rates.append(item);
+                }
                 const output=document.createElement('dl');output.dataset.liveMetrics='';
                 const members=document.createElement('details'); members.hidden=true; members.className='mt-2'; members.dataset.lagMembers='';
                 members.innerHTML='<summary></summary><div></div>';
-                const guide=()=>{
-                    enabled.disabled=readOnly || !select.value;
-                    hint.textContent=select.value
-                        ? t('Изменения мониторинга сохраняются автоматически. Скорость появится после двух успешных опросов.','Monitoring changes save automatically. Traffic rates appear after two successful polls.')
-                        : t('Сначала получите список интерфейсов, выберите реальный порт и включите «Контролировать».','Refresh the interface list, select a real port, then enable Monitor.');
-                };
+                const details=document.createElement('details');details.dataset.snmpDetails='';details.className='link-monitor-details';details.hidden=true;
+                const detailsTitle=document.createElement('summary');detailsTitle.textContent=t('Подробности интерфейса','Interface details');
+                details.append(detailsTitle,output,members);
                 refresh.addEventListener('click',async()=>{
+                    if(readOnly || saving)return;
                     const selected=select.value;
+                    refresh.dataset.busy='true';
                     refresh.disabled=true;refresh.textContent=t('Загрузка…','Loading…');
                     try{
                         const fresh=await fetchJson(`/api/devices/${deviceId}/snmp/interfaces`,{method:'POST'});
@@ -185,21 +253,23 @@ export function initLinkSnmp() {
                         select.replaceChildren(new Option(t('Выберите интерфейс','Choose interface'),''));
                         for(const row of fresh.interfaces.filter(row=>row.active || String(row.id)===selected))select.add(new Option(row.name || row.description,String(row.id)));
                         select.value=selected;
-                        guide();
                         status.textContent=fresh.interfaces.length?t('Интерфейсы обновлены. Выберите порт.','Interfaces refreshed. Select a port.'):t('Устройство не вернуло интерфейсы. Проверьте SNMP-доступ.','No interfaces returned. Check SNMP access.');
                     }catch(error){if(token===generation)status.textContent=error.message;}
-                    finally{if(token===generation){refresh.disabled=readOnly;refresh.textContent=t('Обновить интерфейсы','Refresh interfaces');}}
+                    finally{if(token===generation){delete refresh.dataset.busy;refresh.textContent=t('Обновить интерфейсы','Refresh interfaces');syncEndpoint(section);}}
                 });
-                guide();
-                label.append(select);section.append(label,refresh,hint,toggle,output,members);endpoints.append(section);
+                label.append(select);actions.append(refresh,toggle);controls.append(label,actions);
+                section.append(heading,port,controls,rates,details);endpoints.append(section);
+                syncEndpoint(section);
                 enabled.addEventListener('change',saveMonitoring);
-                select.addEventListener('change',()=>{ if(!select.value)enabled.checked=false; guide(); clearTimeout(timer); updateLive(generation); renderHistory(generation); saveMonitoring(); });
+                select.addEventListener('change',()=>{ if(!select.value)enabled.checked=false; syncEndpoint(section); renderHistory(generation); saveMonitoring(); });
             }
             updateLive(token);
             if(root.classList?.contains('active')) renderHistory(token);
         } catch(error) {if(token===generation) status.textContent=error.message;}
     });
     modal.addEventListener('hidden.bs.modal',()=>{generation++;clearTimeout(timer);});
+    window.addEventListener?.('linkvision:drag-lock-changed',syncAccess);
+    window.addEventListener?.('linkvision:edit-permission-changed',syncAccess);
     monitoringTab?.addEventListener('shown.bs.tab',()=>{if(linkId) renderHistory(generation);});
     period.addEventListener('change',()=>{
         root.querySelector('[data-snmp-custom-period]').hidden = period.value !== 'custom';
@@ -218,9 +288,7 @@ export function initLinkSnmp() {
             data[section.dataset.side]={interface_id:selected?Number(selected):null,enabled};
         }
         saving=true;
-        const controls=[...endpoints.querySelectorAll('select,input,button')];
-        const disabled=controls.map(input=>input.disabled);
-        controls.forEach(input=>input.disabled=true);
+        endpointSections().forEach(syncEndpoint);
         status.textContent=t('Сохранение мониторинга…','Saving monitoring…');
         try {
             const result=await fetchJson(`/api/links/${linkId}/snmp`,{method:'PUT',body:JSON.stringify(data)});
@@ -234,8 +302,9 @@ export function initLinkSnmp() {
                     section.querySelector('select').value=String(previous?.interface_id || '');
                     section.querySelector('input').checked=!!previous?.enabled;
                 }
+                if(root.classList?.contains('active')) renderHistory(token);
             }
         }
-        finally {saving=false;if(token===generation){controls.forEach((input,index)=>input.disabled=disabled[index]);}}
+        finally {if(token===generation){saving=false;endpointSections().forEach(syncEndpoint);}}
     }
 }

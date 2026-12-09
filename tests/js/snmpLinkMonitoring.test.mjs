@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { initLinkSnmp } from '../../static/js/src/modal/snmpLink.js';
+const dataKey = attribute => attribute.replace(/^data-/,'').replace(/-([a-z])/g,(_match,letter)=>letter.toUpperCase());
 class Element extends EventTarget {
     constructor(tag='div'){super();this.tag=tag;this.children=[];this.dataset={};this.value='';this.options=[];this.disabled=false;this.checked=false;this.style={};}
-    setAttribute(){}
+    setAttribute(name,value){if(name.startsWith('data-'))this.dataset[dataKey(name)]=value;}
     append(...items){this.children.push(...items);}
     replaceChildren(...items){this.children=[...items];if(this.tag==='select')this.options=[...items];}
     add(option){this.options.push(option);}
@@ -11,22 +12,23 @@ class Element extends EventTarget {
     querySelectorAll(selector){
         const selectors=selector.split(',');
         return this.children.filter(child=>child instanceof Element).flatMap(child=>[
-            ...(selectors.some(s=>s===child.tag || s==='[data-side]' && child.dataset.side)?[child]:[]),
+            ...(selectors.some(s=>s===child.tag || (s.startsWith('[data-') && dataKey(s.slice(1,-1)) in child.dataset))?[child]:[]),
             ...child.querySelectorAll(selector),
         ]);
     }
     querySelector(selector){
         if(this.controls?.[selector])return this.controls[selector];
-        const key={'[data-lag-members]':'lagMembers','[data-live-metrics]':'liveMetrics'}[selector];
-        if(key)return this.children.find(child=>child.dataset && key in child.dataset);
         return this.querySelectorAll(selector)[0] || new Element();
     }
 }
 const modal=new Element(), root=new Element(), endpoints=new Element(), status=new Element();
+const access=new Element(), accessText=new Element(), filters=new Element();
 const period=new Element('select');period.value='24';
 const type=new Element('select');type.value='traffic';
 root.controls={'[data-snmp-endpoints]':endpoints,'[data-snmp-status]':status,'[data-snmp-charts]':new Element(),
-    '[data-snmp-period]':period,'[data-snmp-chart-type]':type};
+    '[data-snmp-period]':period,'[data-snmp-chart-type]':type,'[data-snmp-access]':access,
+    '[data-snmp-access-text]':accessText,'[data-snmp-history-filters]':filters,
+    '[data-snmp-history-status]':new Element(),'[data-snmp-autosave]':new Element()};
 const generalTab=new Element('button'), monitoringTab=new Element('button');
 let selectedTab=null;
 root.classList={contains:()=>selectedTab===monitoringTab};
@@ -35,7 +37,7 @@ const ids={linkGeneralTab:generalTab,linkMonitoringTab:monitoringTab,linkModal:m
 globalThis.document={documentElement:{lang:'en'},getElementById:id=>ids[id],querySelector:()=>null,
     createElement:tag=>new Element(tag),createTextNode:text=>({textContent:text})};
 globalThis.Option=class {constructor(text,value){this.textContent=text;this.value=value;}};
-globalThis.window={canEditMap:true,dragLocked:false};
+globalThis.window=Object.assign(new EventTarget(),{canEditMap:true,dragLocked:false});
 let scheduled=null;globalThis.setTimeout=callback=>{scheduled=callback;return 1;};globalThis.clearTimeout=()=>{};
 let stored={},writes=0,fail=false,operational='up',historyQueries=0;
 globalThis.fetch=async (url,options={})=>{
@@ -54,6 +56,7 @@ initLinkSnmp();modal.dispatchEvent(new Event('show.bs.modal'));await settle();
 assert.equal(selectedTab,generalTab,'Editing starts with link properties');
 let side=endpoints.querySelectorAll('[data-side]')[0];
 assert.equal(side.querySelector('input').disabled,true,'An interface is required before monitoring');
+assert.equal(side.querySelector('[data-snmp-details]').hidden,true,'Unbound ports do not render empty metric rows');
 side.querySelector('select').value='11';side.querySelector('select').dispatchEvent(new Event('change'));await settle();
 const toggle=side.querySelector('input');assert.equal(toggle.disabled,false);
 toggle.checked=true;toggle.dispatchEvent(new Event('change'));await settle();
@@ -73,8 +76,21 @@ fail=true;side.querySelector('input').checked=false;side.querySelector('input').
 assert.equal(side.querySelector('input').checked,true,'Failed save restores the last persisted checkbox state');
 assert.equal(status.textContent,'Save failed');assert.ok(writes>=3);
 modal.dispatchEvent(new Event('hidden.bs.modal'));
+window.dragLocked=true;
 modal.dataset.viewOnly='true';modal.dispatchEvent(new Event('show.bs.modal'));await settle();
 assert.equal(selectedTab,monitoringTab,'Statistics opens directly on monitoring');
+assert.equal(access.hidden,false);
+assert.match(accessText.textContent,/map is locked.*unlock the map/);
+side=endpoints.querySelectorAll('[data-side]')[0];
+assert.equal(side.querySelector('[data-snmp-binding-controls]').hidden,true);
+assert.equal(side.querySelector('[data-snmp-bound-port]').textContent,'Ethernet1');
+assert.equal(filters.hidden,false,'History for a bound interface is available on a locked map');
+const beforeFilter=historyQueries;
+period.value='1';period.dispatchEvent(new Event('change'));await settle();
+assert.ok(historyQueries>beforeFilter,'Read-only history filters still query the API');
+window.dragLocked=false;window.canEditMap=false;
+window.dispatchEvent(new Event('linkvision:edit-permission-changed'));
+assert.match(accessText.textContent,/requires map edit access/);
 modal.dispatchEvent(new Event('hidden.bs.modal'));
 ids.link_id.value='';modal.dispatchEvent(new Event('show.bs.modal'));await settle();
 assert.equal(monitoringTab.hidden,true,'New links have no monitoring tab until created');

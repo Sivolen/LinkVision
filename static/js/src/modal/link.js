@@ -118,7 +118,7 @@ export function openLinkModalForEdit(edge, viewOnly = false) {
  */
 function applyLinkModalEditPermission() {
     const canEdit = window.canEditMap === true && window.dragLocked !== true && document.getElementById('linkModal')?.dataset.viewOnly !== 'true';
-    document.querySelectorAll('#linkModal input, #linkModal select, #linkModal .color-btn, #linkModal .color-swatch').forEach(el => {
+    document.querySelectorAll('#linkGeneralPanel input, #linkGeneralPanel select, #linkGeneralPanel .color-btn, #linkGeneralPanel .color-swatch').forEach(el => {
         el.disabled = !canEdit;
     });
     const saveBtn = document.getElementById('saveLinkBtn');

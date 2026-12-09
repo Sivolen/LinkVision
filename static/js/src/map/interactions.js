@@ -590,10 +590,9 @@ export function initInteractions(cy) {
     });
 
     cy.on('dbltap', 'edge', (evt) => {
-        if (window.canEditMap !== true || window.dragLocked === true || evt.target.data('isCollapseProxy')) return;
-        if (typeof window.openLinkModalForEdit === 'function') {
-            window.openLinkModalForEdit(evt.target);
-        }
+        if (evt.target.data('isCollapseProxy')) return;
+        if (window.canEditMap === true && !window.dragLocked) window.openLinkModalForEdit?.(evt.target);
+        else window.openLinkSnmpStatistics?.(evt.target);
     });
 
     cy.on('tap', (event) => {

@@ -487,7 +487,7 @@
                 <input type="hidden" id="link_source">
                 <input type="hidden" id="link_target">
 
-                <ul class="nav nav-tabs mb-3" role="tablist">
+                <ul class="nav nav-tabs link-modal-tabs mb-3" role="tablist">
                     <li class="nav-item" role="presentation"><button type="button" class="nav-link active" id="linkGeneralTab" data-bs-toggle="tab" data-bs-target="#linkGeneralPanel" role="tab" aria-controls="linkGeneralPanel" aria-selected="true">{{ 'Link' if current_locale == 'en' else 'Связь' }}</button></li>
                     <li class="nav-item" role="presentation"><button type="button" class="nav-link" id="linkMonitoringTab" data-bs-toggle="tab" data-bs-target="#linkSnmpSection" role="tab" aria-controls="linkSnmpSection" aria-selected="false">{{ 'Monitoring' if current_locale == 'en' else 'Мониторинг' }}</button></li>
                 </ul>
@@ -587,27 +587,41 @@
                 </div>
                 </div>
                 <div id="linkSnmpSection" class="tab-pane" role="tabpanel" aria-labelledby="linkMonitoringTab">
-                    <div class="settings-section-body">
-                        <div role="status" data-snmp-status class="small mt-2"></div>
-                        <select class="form-select form-select-sm mt-2" data-snmp-period aria-label="{{ _('Период') }}">
-                            <option value="1">1 h</option><option value="24" selected>24 h</option><option value="168">7 d</option><option value="720">30 d</option><option value="custom">{{ _('Произвольный период') }}</option>
-                        </select>
-                        <div class="mt-2" data-snmp-custom-period hidden>
-                            <label class="form-label">{{ _('Начало') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-start></label>
-                            <label class="form-label">{{ _('Конец') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-end></label>
-                            <button type="button" class="btn btn-outline-secondary btn-sm" data-snmp-apply-period>{{ _('Применить') }}</button>
+                    <div class="link-monitoring">
+                        <div class="link-monitor-notice" data-snmp-access hidden>
+                            <i class="fas fa-lock" aria-hidden="true"></i><span data-snmp-access-text></span>
                         </div>
-                        <select class="form-select form-select-sm mt-2" data-snmp-chart-type aria-label="{{ _('Показатель') }}">
-                            <option value="traffic">RX / TX</option><option value="utilization">%</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option><option value="states">{{ _('Состояние') }}</option>
-                        </select>
-                        <div data-snmp-charts></div>
-                        <div data-snmp-endpoints></div>
+                        <p class="link-monitor-note" data-snmp-autosave hidden>{{ 'Changes to monitoring are saved automatically.' if current_locale == 'en' else 'Настройки мониторинга сохраняются автоматически.' }}</p>
+                        <div role="status" data-snmp-status class="link-monitor-feedback small"></div>
+                        <div class="link-monitor-endpoints" data-snmp-endpoints></div>
+                        <section class="link-monitor-card">
+                            <h6 class="link-monitor-heading"><i class="fas fa-chart-line" aria-hidden="true"></i>{{ 'History' if current_locale == 'en' else 'История' }}</h6>
+                            <div class="link-monitor-filters" data-snmp-history-filters hidden>
+                                <label class="form-label">{{ _('Период') }}
+                                    <select class="form-select form-select-sm" data-snmp-period>
+                                        <option value="1">1 h</option><option value="24" selected>24 h</option><option value="168">7 d</option><option value="720">30 d</option><option value="custom">{{ _('Произвольный период') }}</option>
+                                    </select>
+                                </label>
+                                <label class="form-label">{{ _('Показатель') }}
+                                    <select class="form-select form-select-sm" data-snmp-chart-type>
+                                        <option value="traffic">RX / TX</option><option value="utilization">{{ 'Utilization (%)' if current_locale == 'en' else 'Загрузка (%)' }}</option><option value="errors">{{ _('Ошибки') }}</option><option value="discards">{{ _('Отброшенные пакеты') }}</option><option value="states">{{ _('Состояние') }}</option>
+                                    </select>
+                                </label>
+                                <div class="link-monitor-dates" data-snmp-custom-period hidden>
+                                    <label class="form-label">{{ _('Начало') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-start></label>
+                                    <label class="form-label">{{ _('Конец') }}<input type="datetime-local" class="form-control form-control-sm" data-snmp-end></label>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-snmp-apply-period>{{ _('Применить') }}</button>
+                                </div>
+                            </div>
+                            <div role="status" data-snmp-history-status class="link-monitor-feedback small"></div>
+                            <div class="link-monitor-charts" data-snmp-charts></div>
+                        </section>
                     </div>
                 </div>
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">{{ _('Отмена') }}</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal"><span data-link-cancel>{{ _('Отмена') }}</span><span data-link-close>{{ _('Закрыть') }}</span></button>
                 {% if can_toggle_lock or can_edit %}
                 <button type="button" class="btn btn-danger btn-sm" id="linkDeleteBtn" style="display:none;" onclick="deleteLink()">{{ _('Удалить') }}</button>
                 <button type="button" class="btn btn-primary btn-sm" onclick="confirmCreateLink()" id="saveLinkBtn">

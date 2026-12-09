@@ -172,7 +172,8 @@ export function initLinkLabels(cy) {
                 card.element.onblur = () => hideTooltip(card);
                 card.element.onclick = () => {
                     hideTooltip(card);
-                    window.openLinkModalForEdit?.(edge);
+                    if (window.canEditMap === true && !window.dragLocked) window.openLinkModalForEdit?.(edge);
+                    else window.openLinkSnmpStatistics?.(edge);
                 };
                 layer.append(card.element);
                 cards.set(edge.id(), card);
