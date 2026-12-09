@@ -1,4 +1,5 @@
 import { stateLabel } from '../modal/snmpPresentation.js';
+import { linkLabelAngle } from './linkGeometry.js';
 
 const thresholds = [0.3, 0.5, 0.8];
 const margin = 0.025;
@@ -139,7 +140,6 @@ export function initLinkLabels(cy) {
         for (const element of container.querySelectorAll('.lv-dev-label:not([hidden])')) {
             reserve(element.getBoundingClientRect());
         }
-        const containerRect = container.getBoundingClientRect();
         const edges = cy.edges().filter(edge => edge.visible());
         edges.sort((a, b) => Number(b.selected()) - Number(a.selected()));
         for (const edge of edges) {
@@ -187,22 +187,9 @@ export function initLinkLabels(cy) {
             const { font, detailFont } = linkLabelTypography(edge.data('font_size'), requestedSize, zoom);
             card.element.style.fontSize = `${font}px`;
             card.detail.style.fontSize = `${content.ports ? detailFont : font}px`;
-            let angle = 0;
-            if (orientationControl?.value === 'line' && !edge.data('manual_route')) {
-                const source = edge.sourceEndpoint(), target = edge.targetEndpoint();
-                angle = Math.atan2(target.y - source.y, target.x - source.x) * 180 / Math.PI;
-                if (Math.abs(angle) > 65 && Math.abs(angle) < 115) angle = 0;
-                else if (angle > 90) angle -= 180;
-                else if (angle < -90) angle += 180;
-            }
-            card.element.style.transform = `translate(${Math.round(rendered.x)}px, ${Math.round(rendered.y)}px) translate(-50%, -50%) rotate(${angle}deg)`;
-            const width = card.element.offsetWidth, height = card.element.offsetHeight;
-            const rect = {
-                left: rendered.x + containerRect.left - width / 2,
-                right: rendered.x + containerRect.left + width / 2,
-                top: rendered.y + containerRect.top - height / 2,
-                bottom: rendered.y + containerRect.top + height / 2,
-            };
+            const angle = orientationControl?.value === 'line' ? linkLabelAngle(edge) : 0;
+            card.element.style.transform = `translate(${Math.round(rendered.x)}px, ${Math.round(rendered.y)}px) translate(-50%, -50%) rotate(${angle}rad)`;
+            const rect = card.element.getBoundingClientRect();
             if (!edge.selected() && intersects(rect)) {
                 card.element.hidden = true;
                 continue;
@@ -242,6 +229,7 @@ export function initLinkLabels(cy) {
     };
     cy.edges().addClass('lv-html-link-label');
     cy.on('add', onAdd);
+    cy.on('style', 'edge', schedule);
     cy.on('pan zoom remove data position snmp:display-changed', schedule);
     window.addEventListener('linkvision:link-label-mode', onPreference);
     control?.addEventListener('change', onControl);
@@ -253,6 +241,7 @@ export function initLinkLabels(cy) {
         if (tooltipCard) hideTooltip(tooltipCard);
         cancelAnimationFrame(frame);
         cy.off('add', onAdd);
+        cy.off('style', 'edge', schedule);
         cy.off('pan zoom remove data position snmp:display-changed', schedule);
         window.removeEventListener('linkvision:link-label-mode', onPreference);
         control?.removeEventListener('change', onControl);

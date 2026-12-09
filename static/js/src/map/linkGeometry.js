@@ -33,6 +33,45 @@ export function controlForHandle(source, target, controls, index, position) {
 
 function midpoint(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
 
+/** Read the direction of the rendered path at Cytoscape's label midpoint. */
+export function linkLabelAngle(edge) {
+    const source = edge.sourceEndpoint();
+    const target = edge.targetEndpoint();
+    if (!source || !target) return 0;
+    let start = source, end = target;
+    const bends = edge.segmentPoints();
+    const controls = bends?.length ? null : edge.controlPoints();
+    if (bends?.length) {
+        const index = Math.floor(bends.length / 2);
+        if (bends.length % 2 === 0) {
+            [start, end] = [bends[index - 1], bends[index]];
+        } else {
+            // A corner has two directions. Follow the longer incident segment.
+            const corner = bends[index];
+            const before = bends[index - 1] ?? source;
+            const after = bends[index + 1] ?? target;
+            const incoming = Math.hypot(corner.x - before.x, corner.y - before.y);
+            const outgoing = Math.hypot(after.x - corner.x, after.y - corner.y);
+            [start, end] = incoming >= outgoing ? [before, corner] : [corner, after];
+        }
+    } else if (controls?.length) {
+        const index = Math.floor(controls.length / 2);
+        if (controls.length % 2 === 0) {
+            // At the join, the tangent follows the two adjacent controls.
+            [start, end] = [controls[index - 1], controls[index]];
+        } else {
+            const control = controls[index];
+            // At t = 0.5 of a quadratic span, its tangent equals end − start.
+            start = index === 0 ? source : midpoint(controls[index - 1], control);
+            end = index === controls.length - 1 ? target : midpoint(control, controls[index + 1]);
+        }
+    }
+    const dx = end.x - start.x, dy = end.y - start.y;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return 0;
+    // Keep the text upright for reversed edges and orient vertical text consistently.
+    return dx < 0 || (dx === 0 && dy < 0) ? Math.atan2(-dy, -dx) : Math.atan2(dy, dx);
+}
+
 export function visibleHandlePosition(preferred, bounds, occupied) {
     const clamp = p => ({ x: Math.max(bounds.left, Math.min(bounds.right, p.x)),
         y: Math.max(bounds.top, Math.min(bounds.bottom, p.y)) });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { relativeControl, controlPosition, curveHandlePosition, controlForHandle, visibleHandlePosition } from '../../static/js/src/map/linkGeometry.js';
+import { relativeControl, controlPosition, curveHandlePosition, controlForHandle, visibleHandlePosition, linkLabelAngle } from '../../static/js/src/map/linkGeometry.js';
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
 globalThis.document = { documentElement: { getAttribute: () => 'light' }, getElementById: () => null };
 const require = createRequire(import.meta.url);
@@ -27,6 +27,22 @@ for (const controls of [[{ x: 50, y: 80 }], [{ x: 20, y: 60 }, { x: 70, y: -30 }
     }
 }
 assert.deepEqual(curveHandlePosition({ x: 0, y: 0 }, { x: 100, y: 0 }, [{ x: 50, y: 80 }], 0), { x: 50, y: 40 });
+function renderedEdge(source, target, { bends, controls } = {}) {
+    return { sourceEndpoint: () => source, targetEndpoint: () => target,
+        segmentPoints: () => bends, controlPoints: () => controls };
+}
+const origin = { x: 0, y: 0 };
+const steep = { x: 20, y: 100 };
+const steepAngle = Math.atan2(100, 20);
+assert.equal(linkLabelAngle(renderedEdge(origin, steep)), steepAngle);
+assert.equal(linkLabelAngle(renderedEdge(steep, origin)), steepAngle);
+assert.equal(linkLabelAngle(renderedEdge({ x: 0, y: 100 }, origin)), Math.PI / 2);
+const end = { x: 200, y: 0 };
+const middle = [{ x: 45, y: 0 }, { x: 65, y: 100 }];
+assert.equal(linkLabelAngle(renderedEdge(origin, end, { bends: middle })), steepAngle);
+assert.equal(linkLabelAngle(renderedEdge(origin, end, { controls: middle })), steepAngle);
+assert.equal(linkLabelAngle(renderedEdge(origin, end, { controls: [{ x: 120, y: 100 }] })), 0);
+assert.equal(linkLabelAngle(renderedEdge(origin, { x: 100, y: 300 }, { bends: [{ x: 0, y: 300 }] })), Math.PI / 2);
 const bounds = { left: 24, top: 24, right: 776, bottom: 500 };
 for (const existing of [{ x: 776, y: 24 }, { x: 776, y: 500 }, { x: 24, y: 24 }]) {
     const placed = visibleHandlePosition(existing, bounds, [existing]);

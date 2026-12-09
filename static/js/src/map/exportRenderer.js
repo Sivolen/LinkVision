@@ -1,5 +1,6 @@
 import { exportSize } from './exportGeometry.js';
 import { detailLevel, linkLabelContent, linkLabelTypography } from './linkLabels.js';
+import { linkLabelAngle } from './linkGeometry.js';
 
 // renderTo() uses the live viewport extent and layered texture cache even with
 // a forced transform. png() draws elements directly, including offscreen ones.
@@ -64,14 +65,7 @@ export async function renderExportGraph(ctx, cy, bounds, scale, full) {
         ctx.save();
         ctx.translate(point.x, point.y);
         ctx.scale(1 / zoom, 1 / zoom);
-        if (orientation === 'line' && !edge.data('manual_route')) {
-            const source = edge.sourceEndpoint(), target = edge.targetEndpoint();
-            let angle = Math.atan2(target.y - source.y, target.x - source.x);
-            if (Math.abs(angle) > 65 * Math.PI / 180 && Math.abs(angle) < 115 * Math.PI / 180) angle = 0;
-            else if (angle > Math.PI / 2) angle -= Math.PI;
-            else if (angle < -Math.PI / 2) angle += Math.PI;
-            ctx.rotate(angle);
-        }
+        if (orientation === 'line') ctx.rotate(linkLabelAngle(edge));
         const x = -width / 2, y = -height / 2;
         ctx.fillStyle = background;
         ctx.strokeStyle = border;
