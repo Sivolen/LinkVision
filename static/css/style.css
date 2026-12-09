@@ -1041,6 +1041,7 @@ body.resizing-sidebar .main-content { transition: none; }
   pointer-events: none;
   z-index: 4;
 }
+.lv-link-labels__layer { position: absolute; inset: 0; transform-origin: 0 0; }
 
 .lv-link-label {
   position: absolute;

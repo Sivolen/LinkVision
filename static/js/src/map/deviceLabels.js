@@ -369,7 +369,7 @@ export function initDeviceLabels(cy) {
                     let rect = null;
                     // Only query nearby port labels when a card needs relocation.
                     // Excluding the line body avoids treating an entire diagonal edge as occupied.
-                    if (edge.visible() && edge.data('label')) {
+                    if (!edge.hasClass('lv-html-link-label') && edge.visible() && edge.data('label')) {
                         const box = edge.boundingBox({
                             includeNodes: false, includeEdges: false, includeOverlays: false,
                             includeUnderlays: false, includeOutlines: false, includeLabels: true,
@@ -472,6 +472,11 @@ export function initDeviceLabels(cy) {
         scheduleLabelLayout();
     };
     const onElementsLoaded = () => fullSync();
+    const onSnmpDisplayChanged = () => {
+        // HTML link labels already avoid device cards. Only the native fallback
+        // can affect the placement of device labels when SNMP values change.
+        if (!container.querySelector('.lv-link-labels')) scheduleLabelLayout();
+    };
     const onFontsLoaded = () => {
         if (disposed) return;
         cards.forEach(card => { card.sizeStale = true; });
@@ -495,7 +500,7 @@ export function initDeviceLabels(cy) {
     cy.on('remove', 'node', onRemove);
     cy.on(nodeEvents, 'node', onNodeChange);
     cy.on('add remove data', 'edge', onEdgeChange);
-    cy.on('snmp:display-changed', scheduleLabelLayout);
+    cy.on('snmp:display-changed', onSnmpDisplayChanged);
     cy.on('destroy', onDestroy);
     container.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('pointerup', onPointerEnd, true);
@@ -527,7 +532,7 @@ export function initDeviceLabels(cy) {
             cy.off('remove', 'node', onRemove);
             cy.off(nodeEvents, 'node', onNodeChange);
             cy.off('add remove data', 'edge', onEdgeChange);
-            cy.off('snmp:display-changed', scheduleLabelLayout);
+            cy.off('snmp:display-changed', onSnmpDisplayChanged);
             cy.off('destroy', onDestroy);
         } catch (e) { /* граф уже уничтожен */ }
         // Нативные подписи возвращаем только живому графу: иначе узлы остались бы

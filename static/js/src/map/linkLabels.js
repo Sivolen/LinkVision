@@ -3,6 +3,7 @@ import { linkLabelAngle } from './linkGeometry.js';
 
 const thresholds = [0.3, 0.5, 0.8];
 const margin = 0.025;
+const viewportIdleMs = 110;
 const trafficUnits = {
     ru: ['бит/с', 'Кбит/с', 'Мбит/с', 'Гбит/с', 'Тбит/с'],
     en: ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'],
@@ -46,23 +47,22 @@ export function detailLevel(zoom, previous = -1) {
 
 export function linkLabelContent(edge, level, mode = 'auto', locale = 'ru') {
     if (mode === 'hide' || level === 0) return null;
+    const view = edge.scratch('_snmpUtilization');
+    if (level === 1 && !view) return null;
     const source = edge.data('srcIface') || '';
     const target = edge.data('tgtIface') || '';
     const portText = [source, target].filter(Boolean).join(' ↔ ');
     const stored = edge.data('label') || '';
     const reversed = [target, source].filter(Boolean).join(' ↔ ');
     const ports = stored && stored !== portText && stored !== reversed ? stored : portText || stored;
-    const view = edge.scratch('_snmpUtilization');
-    if (level === 1 && !view) return null;
-    const number = numbers[locale];
-    const percent = Number.isFinite(view?.utilization) ? `${number.format(view.utilization)} %` : '';
-    const translate = (ru, en) => locale === 'en' ? en : ru;
-    const traffic = view && (view.tx_bps != null || view.rx_bps != null)
-        ? compactTraffic(view, locale, number) : '';
-    const status = view ? stateLabel(view.state, translate) : '';
-    const detail = mode === 'ports' ? '' : mode === 'percent' ? percent
-        : mode === 'traffic' ? (traffic || status)
-        : level === 1 ? (percent || status) : level === 3 ? (traffic || status) : '';
+    let detail = '';
+    if (view && (mode === 'percent' || (mode === 'auto' && level === 1))) {
+        if (Number.isFinite(view.utilization)) detail = `${numbers[locale].format(view.utilization)} %`;
+        else if (mode === 'auto') detail = stateLabel(view.state, (ru,en) => locale === 'en' ? en : ru);
+    } else if (view && (mode === 'traffic' || (mode === 'auto' && level === 3))) {
+        detail = view.tx_bps != null || view.rx_bps != null
+            ? compactTraffic(view, locale, numbers[locale]) : stateLabel(view.state, (ru,en) => locale === 'en' ? en : ru);
+    }
     if (!ports && !detail) return null;
     return { ports: level === 1 && mode === 'auto' ? '' : ports, detail,
         state: view?.level || 'unknown' };
@@ -71,13 +71,22 @@ export function linkLabelContent(edge, level, mode = 'auto', locale = 'ru') {
 export function initLinkLabels(cy) {
     const container = cy.container();
     if (!container) return () => {};
+    const viewport = document.createElement('div');
+    viewport.className = 'lv-link-labels';
     const layer = document.createElement('div');
-    layer.className = 'lv-link-labels';
-    container.append(layer);
+    layer.className = 'lv-link-labels__layer';
+    viewport.append(layer);
+    container.append(viewport);
+    const measure = document.createElement('canvas').getContext('2d');
+    const fontFamily = getComputedStyle(layer).getPropertyValue('--bs-font-sans-serif').trim() || 'sans-serif';
+    const textWidths = new Map();
+    let activeFont = '';
     const cards = new Map();
     const spare = [];
     let level = -1;
     let frame = 0;
+    let viewportTimer = 0;
+    let layoutViewport = null;
     let disposed = false;
     let tooltipCard = null;
     const locale = document.documentElement.lang.startsWith('en') ? 'en' : 'ru';
@@ -105,13 +114,36 @@ export function initLinkLabels(cy) {
         cy.emit('linklabel:hide', [card.element]);
     }
 
+    function textWidth(text, weight, size) {
+        if (!text) return 0;
+        if (!measure) return text.length * size * 0.65;
+        const key = `${weight}/${size}/${text}`;
+        const cached = textWidths.get(key);
+        if (cached !== undefined) return cached;
+        const font = `${weight} ${size}px ${fontFamily}`;
+        if (font !== activeFont) {
+            measure.font = font;
+            activeFont = font;
+        }
+        const width = measure.measureText(text.replace(/[\t\n\r ]+/g, ' ').trim()).width;
+        if (textWidths.size >= 4096) textWidths.delete(textWidths.keys().next().value);
+        textWidths.set(key, width);
+        return width;
+    }
+
     function render() {
         frame = 0;
-        if (disposed || cy.destroyed()) return;
+        if (disposed || cy.destroyed() || viewportTimer) return;
         const zoom = cy.zoom();
-        const pan = cy.pan();
+        const { x: panX, y: panY } = cy.pan();
         const requestedSize = sizeControl?.value;
         level = detailLevel(zoom, level);
+        if (level === 0 || mode === 'hide') {
+            if (tooltipCard) hideTooltip(tooltipCard);
+            viewport.hidden = true;
+            layoutViewport = null;
+            return;
+        }
         const extent = cy.extent();
         const padding = 100 / zoom;
         const active = new Set();
@@ -137,19 +169,45 @@ export function initLinkLabels(cy) {
                 occupied.get(key).push(rect);
             }
         }
-        for (const element of container.querySelectorAll('.lv-dev-label:not([hidden])')) {
+        for (const element of container.querySelectorAll('.lv-dev-label:not([hidden], .lv-labels--off *)')) {
             reserve(element.getBoundingClientRect());
         }
-        const edges = cy.edges().filter(edge => edge.visible());
-        edges.sort((a, b) => Number(b.selected()) - Number(a.selected()));
-        for (const edge of edges) {
-            if (edge.hasClass('lv-route-dragging')) continue;
+        const containerRect = container.getBoundingClientRect();
+        const candidates = [];
+        for (const edge of cy.edges()) {
+            if ((level === 1 && !edge.scratch('_snmpUtilization')) || !edge.visible() || edge.hasClass('lv-route-dragging')) continue;
             const point = edge.midpoint();
             if (!point || point.x < extent.x1 - padding || point.x > extent.x2 + padding
                 || point.y < extent.y1 - padding || point.y > extent.y2 + padding) continue;
             const content = linkLabelContent(edge, level, mode, locale);
             if (!content) continue;
-            const rendered = { x: point.x * zoom + pan.x, y: point.y * zoom + pan.y };
+            candidates.push({ edge, point, content });
+        }
+
+        // Measure the text before adding cards to the DOM, so rejected labels
+        // do not allocate elements or force browser layout.
+        const pending = document.createDocumentFragment();
+        candidates.sort((a, b) => Number(b.edge.selected()) - Number(a.edge.selected()));
+        for (const { edge, point, content } of candidates) {
+            const x = Math.round(point.x * zoom + panX);
+            const y = Math.round(point.y * zoom + panY);
+            const { font, detailFont } = linkLabelTypography(edge.data('font_size'), requestedSize, zoom);
+            const metricFont = content.ports ? detailFont : font;
+            const angle = orientationControl?.value === 'line' ? linkLabelAngle(edge) : 0;
+            const cosine = Math.abs(Math.cos(angle)), sine = Math.abs(Math.sin(angle));
+            // Same line height, padding and gap as .lv-link-label in style.css.
+            const w = Math.min(290, Math.ceil(Math.max(textWidth(content.ports, 600, font),
+                textWidth(content.detail, 500, metricFont))) + 10);
+            const h = Math.ceil(1.18 * ((content.ports ? font : 0) + (content.detail ? metricFont : 0)))
+                + (content.ports && content.detail ? 5 : 4);
+            const halfW = (w * cosine + h * sine) / 2;
+            const halfH = (w * sine + h * cosine) / 2;
+            const left = containerRect.left + x - halfW, top = containerRect.top + y - halfH;
+            const rect = { left, top, right: left + 2 * halfW, bottom: top + 2 * halfH };
+            if (!edge.selected() && intersects(rect)) continue;
+            reserve(rect);
+            active.add(edge.id());
+
             let card = cards.get(edge.id()) || spare.pop();
             if (!card) {
                 const element = document.createElement('button');
@@ -175,30 +233,23 @@ export function initLinkLabels(cy) {
                     if (window.canEditMap === true && !window.dragLocked) window.openLinkModalForEdit?.(edge);
                     else window.openLinkSnmpStatistics?.(edge);
                 };
-                layer.append(card.element);
+                pending.append(card.element);
                 cards.set(edge.id(), card);
             }
             if (card.ports.textContent !== content.ports) card.ports.textContent = content.ports;
             if (card.detail.textContent !== content.detail) card.detail.textContent = content.detail;
-            // A card hidden by an earlier collision still needs its real dimensions.
-            card.element.hidden = false;
             card.ports.hidden = !content.ports;
             card.detail.hidden = !content.detail;
             card.element.dataset.state = content.state;
-            const { font, detailFont } = linkLabelTypography(edge.data('font_size'), requestedSize, zoom);
             card.element.style.fontSize = `${font}px`;
-            card.detail.style.fontSize = `${content.ports ? detailFont : font}px`;
-            const angle = orientationControl?.value === 'line' ? linkLabelAngle(edge) : 0;
-            card.element.style.transform = `translate(${Math.round(rendered.x)}px, ${Math.round(rendered.y)}px) translate(-50%, -50%) rotate(${angle}rad)`;
-            const rect = card.element.getBoundingClientRect();
-            if (!edge.selected() && intersects(rect)) {
-                card.element.hidden = true;
-                continue;
-            }
-            card.element.hidden = false;
-            reserve(rect);
-            active.add(edge.id());
+            card.detail.style.fontSize = `${metricFont}px`;
+            card.element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${angle}rad)`;
         }
+
+        layer.append(pending);
+        layer.style.transform = '';
+        viewport.hidden = false;
+        layoutViewport = { zoom, panX, panY, level };
         for (const [id, card] of cards) if (!active.has(id)) {
             hideTooltip(card);
             card.element.remove();
@@ -207,7 +258,33 @@ export function initLinkLabels(cy) {
         }
     }
 
-    function schedule() { if (!frame) frame = requestAnimationFrame(render); }
+    function schedule() {
+        if (!frame && !viewportTimer && !disposed) frame = requestAnimationFrame(render);
+    }
+
+    function onFontsLoaded() {
+        textWidths.clear();
+        schedule();
+    }
+
+    function onViewport() {
+        const zoom = cy.zoom();
+        level = detailLevel(zoom, level);
+        if (layoutViewport && mode !== 'hide' && level === layoutViewport.level) {
+            const scale = zoom / layoutViewport.zoom;
+            const { x, y } = cy.pan();
+            layer.style.transform = `translate(${x - layoutViewport.panX * scale}px, ${y - layoutViewport.panY * scale}px) scale(${scale})`;
+            viewport.hidden = false;
+        } else {
+            if (tooltipCard) hideTooltip(tooltipCard);
+            viewport.hidden = true;
+        }
+        clearTimeout(viewportTimer);
+        viewportTimer = setTimeout(() => {
+            viewportTimer = 0;
+            schedule();
+        }, viewportIdleMs);
+    }
     const onPreference = event => {
         if (event.detail?.mode) {
             mode = event.detail.mode;
@@ -231,7 +308,9 @@ export function initLinkLabels(cy) {
     cy.edges().addClass('lv-html-link-label');
     cy.on('add', onAdd);
     cy.on('style', 'edge', schedule);
-    cy.on('pan zoom remove data position snmp:display-changed', schedule);
+    cy.on('viewport', onViewport);
+    cy.on('remove data position snmp:display-changed', schedule);
+    document.fonts?.addEventListener('loadingdone', onFontsLoaded);
     window.addEventListener('linkvision:link-label-mode', onPreference);
     control?.addEventListener('change', onControl);
     sizeControl?.addEventListener('input', onSize);
@@ -241,14 +320,17 @@ export function initLinkLabels(cy) {
         disposed = true;
         if (tooltipCard) hideTooltip(tooltipCard);
         cancelAnimationFrame(frame);
+        clearTimeout(viewportTimer);
         cy.off('add', onAdd);
         cy.off('style', 'edge', schedule);
-        cy.off('pan zoom remove data position snmp:display-changed', schedule);
+        cy.off('viewport', onViewport);
+        cy.off('remove data position snmp:display-changed', schedule);
+        document.fonts?.removeEventListener('loadingdone', onFontsLoaded);
         window.removeEventListener('linkvision:link-label-mode', onPreference);
         control?.removeEventListener('change', onControl);
         sizeControl?.removeEventListener('input', onSize);
         orientationControl?.removeEventListener('change', onOrientation);
         if (!cy.destroyed()) cy.edges().removeClass('lv-html-link-label');
-        layer.remove();
+        viewport.remove();
     };
 }

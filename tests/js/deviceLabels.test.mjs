@@ -256,9 +256,13 @@ await (async () => {
     const dispose = initDeviceLabels(cy);
     const first = makeNode('1', { name: 'a', iconUrl: '/i.png' });
     const second = makeNode('2', { name: 'b', ip: '10.0.0.2', iconUrl: '/i.png' }, { x: 78, y: 0 });
+    let htmlLinkLabel = false;
+    let edgeBoundsReads = 0;
     second.connectedEdges = () => [{
         id: () => 'edge', visible: () => true, data: () => 'Gi0/1 ↔ Gi0/2',
+        hasClass: name => htmlLinkLabel && name === 'lv-html-link-label',
         boundingBox: options => {
+            edgeBoundsReads++;
             assert.equal(options.includeEdges, false);
             return { x1: -20, x2: 195, y1: -74, y2: -34, w: 215, h: 40 };
         },
@@ -268,6 +272,12 @@ await (async () => {
     const [, card] = cards(container);
     assert.equal(card.style.transform, 'translate(103px, 34px)', 'сдвиг вбок оставляет порты читаемыми');
     assert.equal(card.children[1].textContent, '10.0.0.2');
+    assert.ok(edgeBoundsReads > 0);
+    htmlLinkLabel = true;
+    edgeBoundsReads = 0;
+    second._data.ip = '10.0.0.3'; cy.emit('data', second); runFrames();
+    await sleep(200);
+    assert.equal(edgeBoundsReads, 0, 'HTML-подпись связи сама учитывает карточки устройств');
     cy.drop(first); runFrames();
     await sleep(200);
     assert.equal(card.style.transform, 'translate(78px, 34px)', 'после удаления соседа плашка возвращается');
