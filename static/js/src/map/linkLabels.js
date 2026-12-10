@@ -1,5 +1,6 @@
 import { stateLabel } from '../modal/snmpPresentation.js';
 import { linkLabelAngle } from './linkGeometry.js';
+import { getSnmpEdgeView } from './snmpEdgeView.js';
 
 const thresholds = [0.3, 0.5, 0.8];
 const margin = 0.025;
@@ -47,7 +48,7 @@ export function detailLevel(zoom, previous = -1) {
 
 export function linkLabelContent(edge, level, mode = 'auto', locale = 'ru') {
     if (mode === 'hide' || level === 0) return null;
-    const view = edge.scratch('_snmpUtilization');
+    const view = getSnmpEdgeView(edge);
     if (level === 1 && !view) return null;
     const source = edge.data('srcIface') || '';
     const target = edge.data('tgtIface') || '';
@@ -175,7 +176,7 @@ export function initLinkLabels(cy) {
         const containerRect = container.getBoundingClientRect();
         const candidates = [];
         for (const edge of cy.edges()) {
-            if ((level === 1 && !edge.scratch('_snmpUtilization')) || !edge.visible() || edge.hasClass('lv-route-dragging')) continue;
+            if ((level === 1 && !getSnmpEdgeView(edge)) || !edge.visible() || edge.hasClass('lv-route-dragging')) continue;
             const point = edge.midpoint();
             if (!point || point.x < extent.x1 - padding || point.x > extent.x2 + padding
                 || point.y < extent.y1 - padding || point.y > extent.y2 + padding) continue;

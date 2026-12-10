@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import cytoscape from '../../static/js/cytoscape.min.js';
 import { initLinkUtilization, utilizationView } from '../../static/js/src/map/linkUtilization.js';
+import { getSnmpEdgeView, setSnmpEdgeView } from '../../static/js/src/map/snmpEdgeView.js';
 
 let theme = 'light';
 globalThis.document = {documentElement:{getAttribute:()=>theme}};
@@ -50,7 +51,7 @@ const pan = cy.pan();
 const zoom = cy.zoom();
 let changes = 0;
 cy.on('data','edge',()=>changes++);
-edge.scratch('_snmpUtilization',{color:{light:'#dc2626',dark:'#fb7185'},label:'90 %'});
+setSnmpEdgeView(edge,{color:{light:'#dc2626',dark:'#fb7185'},label:'90 %'});
 edge.updateStyle();
 assert.equal(edge.style('label'),'90 %');
 assert.equal(edge.style('line-color'),'rgb(220,38,38)');
@@ -61,7 +62,7 @@ assert.equal(edge.style('curve-style'),'segments');
 theme = 'dark';
 edge.updateStyle();
 assert.equal(edge.style('line-color'),'rgb(251,113,133)');
-edge.removeScratch('_snmpUtilization');
+setSnmpEdgeView(edge,null);
 theme='light';
 edge.updateStyle();
 assert.equal(edge.style('label'),before.label);
@@ -147,6 +148,18 @@ assert.equal(edge.style('text-wrap'),'wrap','The traffic caption is a separate l
 edge.emit({type:'mouseover',originalEvent:{clientX:100,clientY:100}});
 assert.ok(tooltip.textContent.includes('TX / RX relative to: Spine'));
 assert.ok(tooltip.textContent.includes('Statistics source: Spine · Ethernet1'));
+edge.addClass('lv-html-link-label');
+let styleEvents = 0;
+const onStyle = () => styleEvents++;
+edge.on('style',onStyle);
+handlers.get('snmp_metrics')({map_id:1,interfaces:[{interface_id:1,metrics:{state:'up',utilization:12,rx_bps:24e6,tx_bps:84e6,observed_at:now}}]});runFrame();
+assert.equal(getSnmpEdgeView(edge).rx_bps,24e6,'Traffic-only updates reach the HTML layer');
+assert.equal(styleEvents,0,'Traffic-only updates do not invalidate Cytoscape');
+handlers.get('snmp_metrics')({map_id:1,interfaces:[{interface_id:1,metrics:{state:'up',utilization:92,rx_bps:24e6,tx_bps:84e6,observed_at:now}}]});runFrame();
+assert.equal(styleEvents,1,'A change in color invalidates the style once');
+edge.off('style',onStyle);
+edge.removeClass('lv-html-link-label');
+edge.emit({type:'mouseover',originalEvent:{clientX:100,clientY:100}});
 const canvasTooltip = tooltip.textContent;
 const attributes = new Map();
 const anchor = {

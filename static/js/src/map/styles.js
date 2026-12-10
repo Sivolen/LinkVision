@@ -7,6 +7,8 @@
 // Подписи УСТРОЙСТВ рисует HTML-слой (deviceLabels.js + .lv-dev-label в
 // style.css); правила label в этом файле — запасной вариант на случай, если
 // слой не создан (класс lv-html-label гасит нативную подпись).
+import { getSnmpEdgeView } from './snmpEdgeView.js';
+
 const isDarkTheme = () => document.documentElement.getAttribute('data-theme') === 'dark';
 
 // Единая палитра: светлая и тёмная темы. Геометрия (размеры, отступы) от темы не зависит.
@@ -85,7 +87,7 @@ function darkColor(original) {
 
 function edgeColor(edge) {
     if (edge.data('enabled') === false) return isDarkTheme() ? '#8993a2' : '#89919c';
-    const temporary = edge.scratch('_snmpUtilization');
+    const temporary = getSnmpEdgeView(edge);
     if (temporary) return temporary.color[isDarkTheme() ? 'dark' : 'light'];
     const original = edge.data('color') || '#6c757d';
     return isDarkTheme() ? darkColor(original) : original;
@@ -128,7 +130,7 @@ const nativeDeviceLabel = {
 
 // Общая часть подписи рёбер: компактная контрастная «пилюля».
 const edgeLabelStyle = {
-    'text-wrap': edge => edge.scratch('_snmpUtilization')?.label?.includes('\n') ? 'wrap' : 'none',
+    'text-wrap': edge => getSnmpEdgeView(edge)?.label?.includes('\n') ? 'wrap' : 'none',
     'text-max-width': '1000px',
     'color': themed('edgeText'),
     'text-background-color': themed('edgeBg'),
@@ -416,7 +418,7 @@ export const CY_STYLE = [
         style: {
             'line-style': 'dashed',
             'width': 2,
-            'label': edge => edge.scratch('_snmpUtilization')?.label ?? edge.data('label'),
+            'label': edge => getSnmpEdgeView(edge)?.label ?? edge.data('label'),
             'font-size': '9px',
             ...edgeLabelStyle
         }
@@ -437,7 +439,7 @@ export const CY_STYLE = [
             'line-style': function(edge) { return edge.data('style') || 'solid'; },
             'curve-style': 'bezier',
             'control-point-step-size': 40,
-            'label': edge => edge.scratch('_snmpUtilization')?.label ?? edge.data('label'),
+            'label': edge => getSnmpEdgeView(edge)?.label ?? edge.data('label'),
             'font-size': function(edge) {
                 let size = edge.data('font_size');
                 if (size === undefined || size === null) size = 9;
@@ -513,7 +515,7 @@ export const CY_STYLE = [
             'border-width': 2,
             'border-color': themed('shapeBorder'),
             'border-opacity': 0.5,
-            'label': edge => edge.scratch('_snmpUtilization')?.label ?? edge.data('label'),
+            'label': edge => getSnmpEdgeView(edge)?.label ?? edge.data('label'),
             'text-wrap': 'wrap',
             'text-max-width': function(node) {
                 let w = node.data('width');

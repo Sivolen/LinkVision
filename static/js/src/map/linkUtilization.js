@@ -1,6 +1,7 @@
 import { rateLabel } from '../modal/snmpPresentation.js';
+import { getSnmpEdgeView, setSnmpEdgeView } from './snmpEdgeView.js';
 
-// Temporary metrics stay in Cytoscape scratch, outside saved element data.
+// Temporary metrics stay outside saved element data.
 const colors = {
     normal: {light:'#15803d',dark:'#4ade80'},
     warning: {light:'#a16207',dark:'#facc15'},
@@ -105,27 +106,39 @@ export function initLinkUtilization(cy,mapId) {
         return views.sort((a,b) => severity[b.level]-severity[a.level] || (b.utilization ?? -1)-(a.utilization ?? -1))[0] || null;
     };
     const draw = edge => {
-        const view = edge.data('enabled') === false ? null : edgeView(edge);
-        const previous = edge.scratch('_snmpUtilization');
-        if (!enabled || !view) {
+        const view = enabled && edge.data('enabled') !== false ? edgeView(edge) : null;
+        const previous = getSnmpEdgeView(edge);
+        if (!view) {
             if (!previous) return;
-            edge.removeScratch('_snmpUtilization');
-        } else {
-            let label = edge.data('label') || '';
-            if (labels.value === 'percent') label = downStates.has(view.state) ? stateLabel(view.state) : view.utilization === null ? 'N/A' : view.utilization>0 && view.utilization<0.1 ? '<0.1 %' : `${number(view.utilization)} %`;
-            if (labels.value === 'traffic') label = downStates.has(view.state) ? stateLabel(view.state) : view.rx_bps==null && view.tx_bps==null ? text('Нет данных','No data') : `TX ${rate(view.tx_bps)} · RX ${rate(view.rx_bps)}`;
-            if (labels.value === 'state') label = stateLabel(view.state);
-            if(['percent','traffic','state'].includes(labels.value) && edge.data('label'))label=`${edge.data('label')}${labels.value==='traffic'?'\n':' · '}${label}`;
-            if (previous?.color === view.color && previous.label === label
-                && previous.statistics_interface === view.statistics_interface
-                && previous.state === view.state
-                && previous.rx_bps === view.rx_bps && previous.tx_bps === view.tx_bps
-                && previous.utilization === view.utilization) return;
-            edge.scratch('_snmpUtilization',{...view,color:view.color,label});
+            setSnmpEdgeView(edge, null);
+            edge.updateStyle();
+            return true;
         }
-        edge.updateStyle();
+        const label = nativeLabel(edge.data('label') || '', view);
+        const native = !edge.hasClass('lv-html-link-label');
+        if (previous?.color === view.color && previous.label === label
+            && previous.statistics_interface === view.statistics_interface
+            && previous.state === view.state
+            && previous.rx_bps === view.rx_bps && previous.tx_bps === view.tx_bps
+            && previous.utilization === view.utilization) return;
+        setSnmpEdgeView(edge, { ...view, label });
+        if (previous?.color !== view.color || (native && previous.label !== label)) edge.updateStyle();
         return true;
     };
+    function nativeLabel(base, view) {
+        const mode = labels.value;
+        let detail;
+        if (mode === 'state' || (['traffic','percent'].includes(mode) && downStates.has(view.state))) {
+            detail = stateLabel(view.state);
+        } else if (mode === 'percent') {
+            const value = view.utilization;
+            detail = value === null ? 'N/A' : value > 0 && value < 0.1 ? '<0.1 %' : `${number(value)} %`;
+        } else if (mode === 'traffic') {
+            detail = view.rx_bps == null && view.tx_bps == null
+                ? text('Нет данных','No data') : `TX ${rate(view.tx_bps)} · RX ${rate(view.rx_bps)}`;
+        } else return base;
+        return base ? `${base}${mode === 'traffic' ? '\n' : ' · '}${detail}` : detail;
+    }
     const drawDirty = () => {
         drawFrame = null;
         if (!enabled || disposed || cy.destroyed()) return;
@@ -143,7 +156,7 @@ export function initLinkUtilization(cy,mapId) {
     };
     const schedule = ids => {
         for (const id of ids) dirty.add(id);
-        if (enabled && drawFrame === null) drawFrame = requestAnimationFrame(drawDirty);
+        if (enabled && dirty.size && drawFrame === null) drawFrame = requestAnimationFrame(drawDirty);
     };
     const redrawAll = () => schedule(cy.edges().map(edge=>edge.id()));
     const expireMetrics = () => {

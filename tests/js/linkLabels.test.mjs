@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { detailLevel, linkLabelContent, linkLabelTypography } from '../../static/js/src/map/linkLabels.js';
+import { setSnmpEdgeView } from '../../static/js/src/map/snmpEdgeView.js';
 
 assert.deepEqual([.2, .4, .65, .9].map(zoom => detailLevel(zoom)), [0, 1, 2, 3]);
 assert.equal(detailLevel(.79, 3), 3);
@@ -9,13 +10,14 @@ const values = {
     srcIface: '100GE1/0/1', tgtIface: '100GE1/0/49', label: 'custom',
 };
 let sample = null;
-const edge = { data: key => values[key], scratch: () => sample };
+const edge = { data: key => values[key] };
 assert.equal(linkLabelContent(edge, 0), null);
 assert.equal(linkLabelContent(edge, 1), null);
 assert.equal(linkLabelContent(edge, 2).ports, 'custom');
 values.label = '';
 assert.equal(linkLabelContent(edge, 2).ports, '100GE1/0/1 ↔ 100GE1/0/49');
 sample = { utilization: 12.4, tx_bps: 12400000, rx_bps: 8200000, state: 'up', level: 'normal' };
+setSnmpEdgeView(edge, sample);
 assert.equal(linkLabelContent(edge, 1).detail, '12,4 %');
 assert.equal(linkLabelContent(edge, 3).detail, 'TX 12,4 · RX 8,2 Мбит/с');
 assert.equal(linkLabelContent(edge, 3, 'auto', 'en').detail, 'TX 12.4 · RX 8.2 Mbps');
@@ -25,6 +27,7 @@ sample.rx_bps = 0;
 assert.equal(linkLabelContent(edge, 3).detail, 'TX 12,4 · RX 0 Мбит/с');
 assert.equal(linkLabelContent(edge, 3, 'hide'), null);
 sample = { utilization: null, tx_bps: null, rx_bps: null, state: 'stale', level: 'unknown' };
+setSnmpEdgeView(edge, sample);
 assert.equal(linkLabelContent(edge, 3).detail, 'Данные устарели');
 
 const overview = linkLabelTypography(8, 12, 0.4);
