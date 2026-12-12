@@ -4,9 +4,9 @@ import { t } from '../i18n/i18n.js';
 import { showToast } from '../utils/toast.js';
 import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { isShapeId, parseRawId } from './ids.js';
-import { flushPendingDragSaves } from './interactions.js';
-import { updateAllGroups } from './groupResize.js';
-import { updateAllEdgeLabels } from './edgeLabels.js';
+import { enqueuePositionWrite, putPosition } from './interactions.js';
+import { updateAllGroups, updateGroupsForNodes } from './groupResize.js';
+import { updateAllEdgeLabels, updateEdgeLabelsForNodes } from './edgeLabels.js';
 import { updateEdgeCurves } from './edgeBundling.js';
 import { registerCleanup } from './moduleRegistry.js';
 import { refreshCollapsedLinkStates } from './groupCollapse.js';
@@ -24,9 +24,26 @@ export function initUndoRedo(cy) {
     currentIndex = -1;
     isUndoRedo = false;
 
-    function saveState(description = '') {
-        if (isUndoRedo) return;
+    let historyLimit = MAX_HISTORY;
 
+    function record(state) {
+        if (isUndoRedo || cy.destroyed()) return;
+        if (currentIndex < history.length - 1) history.length = currentIndex + 1;
+        history.push(state);
+        while (history.length > historyLimit) {
+            const first = history.shift();
+            if (history[0].movement) {
+                for (const { id, after } of history[0].movement) first.positions[id] = after;
+                history[0] = { ...first, description: history[0].description };
+            }
+        }
+        currentIndex = history.length - 1;
+        updateButtons();
+    }
+
+    function prepareState(description = '', movement) {
+        if (movement && currentIndex >= 0) return () => record({ description, movement });
+        if (isUndoRedo) return () => {};
         // Позиции compound-групп производны от детей и при восстановлении не
         // применяются. Не сохраняем их в каждом снимке, чтобы история меньше
         // расходовала память на больших графах.
@@ -38,10 +55,6 @@ export function initUndoRedo(cy) {
         });
         const viewport = { pan: cy.pan(), zoom: cy.zoom() };
 
-        if (currentIndex < history.length - 1) {
-            history = history.slice(0, currentIndex + 1);
-        }
-
         const links = {};
         cy.edges().forEach(edge => {
             if (!edge.data('isCollapseProxy')) links[edge.id()] = {
@@ -49,24 +62,37 @@ export function initUndoRedo(cy) {
                 manual_route: structuredClone(edge.data('manual_route') || null)
             };
         });
-        history.push({ positions, viewport, description, links });
         const nodeCount = movableNodes.length;
-        const historyLimit = nodeCount
+        historyLimit = nodeCount
             ? Math.max(2, Math.min(MAX_HISTORY, Math.floor(MAX_HISTORY_NODE_SNAPSHOTS / nodeCount)))
             : MAX_HISTORY;
-        if (history.length > historyLimit) {
-            history.splice(0, history.length - historyLimit);
-        }
-        currentIndex = history.length - 1;
+        return () => record({ positions, viewport, description, links });
+    }
 
-        updateButtons();
+    function saveState(description) {
+        prepareState(description)();
     }
 
     async function restoreState(index) {
-        if (isUndoRedo || window.linkGeometryEditing || window.canEditMap !== true) return;
+        if (cy.destroyed() || isUndoRedo || window.linkGeometryEditing || window.canEditMap !== true) return;
         if (index < 0 || index >= history.length) return;
-        const state = history[index];
+        let state = history[index];
         if (!state) return;
+        const undoMovement = index < currentIndex && history[currentIndex].movement;
+        if (undoMovement || index > currentIndex && state.movement) {
+            const movement = undoMovement || state.movement;
+            const key = undoMovement ? 'before' : 'after';
+            state = { positions: Object.fromEntries(movement.map(change => [change.id, change[key]])) };
+        } else if (state.movement) {
+            let checkpoint = index - 1;
+            while (history[checkpoint].movement) checkpoint--;
+            const base = history[checkpoint];
+            const positions = { ...base.positions };
+            for (let i = checkpoint + 1; i <= index; i++) {
+                for (const { id, after } of history[i].movement) positions[id] = after;
+            }
+            state = { ...base, positions };
+        }
 
         isUndoRedo = true;
         updateButtons();
@@ -86,35 +112,45 @@ export function initUndoRedo(cy) {
                 });
                 refreshCollapsedLinkStates(cy);
             }
-            cy.batch(() => {
-                for (const [id, pos] of Object.entries(state.positions)) {
-                    const node = cy.getElementById(id);
-                    // Позицию групп-родителей (compound) НЕ восстанавливаем вручную:
-                    // она производная от позиций детей и пересчитывается Cytoscape
-                    // сама. Если задать её явно, вызов node.position() сдвигает всех
-                    // детей на дельту (storedPos − текущаяПозицияРодителя). А внутри
-                    // cy.batch() позиция родителя ещё НЕ пересчитана после того, как
-                    // мы уже расставили детей, поэтому дельта считается от устаревшей
-                    // позиции и смещение применяется к детям ПОВТОРНО. Когда узел
-                    // группы идёт в истории ПОСЛЕ своих детей (так бывает, если группу
-                    // создали вокруг уже существующих устройств), это и даёт «удвоение»
-                    // координат при undo/redo — группа улетает всё дальше от места.
-                    // Достаточно восстановить позиции листьев (устройств/фигур).
-                    if (node.length && !node.data('isGroup')) {
-                        node.position(pos);
-                    }
-                }
+            const previous = new Map();
+            const updates = Object.entries(state.positions).flatMap(([id, pos]) => {
+                const node = cy.getElementById(id);
+                if (!node.length || node.data('isGroup') || node.locked()) return [];
+                const current = node.position();
+                if (current.x === pos.x && current.y === pos.y) return [];
+                previous.set(id, { ...current });
+                return [{ id, ...pos }];
             });
-            cy.style().update();
-
-            // Критично для compound-узлов (групп): после восстановления позиций
-            // детей нужно заставить Cytoscape пересчитать размеры/позицию родителя.
-            // Без этого группа визуально остаётся на новом месте.
-            updateAllGroups();
-            updateAllEdgeLabels();
+            cy.batch(() => {
+                for (const { id, x, y } of updates) cy.getElementById(id).position({ x, y });
+            });
+            if (state.links) {
+                cy.style().update();
+                updateAllGroups();
+                updateAllEdgeLabels();
+            } else if (updates.length) {
+                const moved = cy.collection(updates.map(({ id }) => cy.getElementById(id)));
+                updateGroupsForNodes(moved);
+                updateEdgeLabelsForNodes(moved);
+            }
             updateEdgeCurves();
-
-            syncPositionsToServer(cy);
+            try {
+                await syncPositionsToServer(updates);
+            } catch (error) {
+                if (!cy.destroyed()) {
+                    cy.batch(() => {
+                        for (const { id, x, y } of updates) {
+                            const node = cy.getElementById(id);
+                            if (node.length && node.position('x') === x && node.position('y') === y) {
+                                node.position(previous.get(id));
+                            }
+                        }
+                    });
+                    updateEdgeCurves();
+                }
+                throw error;
+            }
+            if (cy.destroyed()) return;
 
             currentIndex = index;
             updateButtons();
@@ -128,25 +164,19 @@ export function initUndoRedo(cy) {
         }
     }
     // Синхронизация позиций устройств и фигур с сервером
-    function syncPositionsToServer(cy) {
-        const nodes = cy.nodes().filter(n => !n.data('isGroup'));
-        const updates = nodes.map(node => {
-            const pos = node.position();
-            return { id: node.id(), x: Math.round(pos.x), y: Math.round(pos.y) };
-        }).filter(u => u.id && !isNaN(u.x) && !isNaN(u.y));
+    async function syncPositionsToServer(updates) {
         if (updates.length === 0) return;
 
         // Разделяем на устройства и фигуры
         const deviceUpdates = updates.filter(u => !isShapeId(u.id));
         const shapeUpdates = updates.filter(u => isShapeId(u.id));
 
-        beginSelfUpdate();
         const promises = [];
 
         // Все устройства — одним bulk-запросом
         if (deviceUpdates.length) {
             promises.push(
-                http.put('/api/devices/positions', deviceUpdates.map((u) => ({ id: u.id, x: u.x, y: u.y })))
+                putPosition('/api/devices/positions', deviceUpdates)
             );
         }
 
@@ -154,13 +184,13 @@ export function initUndoRedo(cy) {
         for (const upd of shapeUpdates) {
             const shapeId = parseRawId(upd.id);
             promises.push(
-                http.put(`/api/shape/${shapeId}`, { x: upd.x, y: upd.y })
+                putPosition(`/api/shape/${shapeId}`, { x: upd.x, y: upd.y })
             );
         }
 
-        Promise.allSettled(promises).finally(() => {
-            endSelfUpdate();
-        });
+        const results = await Promise.allSettled(promises);
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
     }
     function updateButtons() {
         const undoBtns = document.querySelectorAll('[data-map-action="undo"]');
@@ -178,36 +208,20 @@ export function initUndoRedo(cy) {
     // историю — см. updateEditToolsDisabledState() в lock.js.
     window.refreshUndoRedoButtons = updateButtons;
 
-    window.undo = async () => {
-        // Если только что был drag (устройства/фигуры/группы) — его сохранение
-        // ещё может ждать в 500мс debounce. Если пользователь жмёт "Отменить"
-        // раньше, чем оно долетит до saveState(), это отложенное сохранение
-        // прилетит ПОЗЖЕ восстановления и перезапишет историю поверх того,
-        // что пользователь только что отменил — с эффектом "работает через раз".
-        // Поэтому сначала принудительно завершаем все такие сохранения.
-        try {
-            await flushPendingDragSaves();
-        } catch (e) {
-            console.error('flushPendingDragSaves error:', e);
-        }
-
+    window.undo = () => enqueuePositionWrite(async () => {
+        if (cy.destroyed()) return;
         if (currentIndex > 0) await restoreState(currentIndex - 1);
         else if (typeof showToast === 'function') showToast(t('undoRedo.nothingUndo'), '', 'info');
-    };
+    });
 
-    window.redo = async () => {
-        try {
-            await flushPendingDragSaves();
-        } catch (e) {
-            console.error('flushPendingDragSaves error:', e);
-        }
-
+    window.redo = () => enqueuePositionWrite(async () => {
+        if (cy.destroyed()) return;
         if (currentIndex < history.length - 1) await restoreState(currentIndex + 1);
         else if (typeof showToast === 'function') showToast(t('undoRedo.nothingRedo'), '', 'info');
-    };
+    });
 
     // Не сохраняем начальное состояние здесь – оно будет сохранено после загрузки карты
-    return { saveState };
+    return { saveState, prepareState };
 }
 
 export function cleanup() {

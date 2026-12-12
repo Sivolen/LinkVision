@@ -90,6 +90,8 @@ export function initLinkLabels(cy) {
     let layoutViewport = null;
     let disposed = false;
     let tooltipCard = null;
+    let dragTarget, dragFrame = 0;
+    const movingEdges = new Set();
     const locale = document.documentElement.lang.startsWith('en') ? 'en' : 'ru';
     const key = `linkvision:link-labels:${window.currentUserId ?? 'anonymous'}`;
     let mode = 'auto';
@@ -263,6 +265,46 @@ export function initLinkLabels(cy) {
         if (!frame && !viewportTimer && !disposed) frame = requestAnimationFrame(render);
     }
 
+    function moveLabels() {
+        dragFrame = 0;
+        if (layoutViewport && !viewport.hidden) {
+            const { zoom, panX, panY } = layoutViewport;
+            for (const edge of movingEdges) {
+                const card = cards.get(edge.id());
+                const point = card && !edge.removed() && edge.midpoint();
+                if (!point) continue;
+                const angle = orientationControl?.value === 'line' ? linkLabelAngle(edge) : 0;
+                const x = Math.round(point.x * zoom + panX), y = Math.round(point.y * zoom + panY);
+                card.element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${angle}rad)`;
+            }
+        }
+        movingEdges.clear();
+    }
+
+    function onNodePosition(event) {
+        if (!dragTarget || !event.originalEvent) {
+            schedule();
+            return;
+        }
+        event.target.connectedEdges().forEach(edge => {
+            if (cards.has(edge.id())) movingEdges.add(edge);
+        });
+        if (movingEdges.size && !dragFrame) dragFrame = requestAnimationFrame(moveLabels);
+    }
+
+    function onGrab(event) {
+        dragTarget = event.target;
+    }
+
+    function onFree(event) {
+        if (event.target !== dragTarget) return;
+        dragTarget = undefined;
+        cancelAnimationFrame(dragFrame);
+        dragFrame = 0;
+        movingEdges.clear();
+        schedule();
+    }
+
     function onFontsLoaded() {
         textWidths.clear();
         schedule();
@@ -310,7 +352,10 @@ export function initLinkLabels(cy) {
     cy.on('add', onAdd);
     cy.on('style', 'edge', schedule);
     cy.on('viewport', onViewport);
-    cy.on('remove data position snmp:display-changed', schedule);
+    cy.on('remove data snmp:display-changed', schedule);
+    cy.on('position', 'node', onNodePosition);
+    cy.on('grabon', 'node', onGrab);
+    cy.on('freeon', 'node', onFree);
     document.fonts?.addEventListener('loadingdone', onFontsLoaded);
     window.addEventListener('linkvision:link-label-mode', onPreference);
     control?.addEventListener('change', onControl);
@@ -321,11 +366,15 @@ export function initLinkLabels(cy) {
         disposed = true;
         if (tooltipCard) hideTooltip(tooltipCard);
         cancelAnimationFrame(frame);
+        cancelAnimationFrame(dragFrame);
         clearTimeout(viewportTimer);
         cy.off('add', onAdd);
         cy.off('style', 'edge', schedule);
         cy.off('viewport', onViewport);
-        cy.off('remove data position snmp:display-changed', schedule);
+        cy.off('remove data snmp:display-changed', schedule);
+        cy.off('position', 'node', onNodePosition);
+        cy.off('grabon', 'node', onGrab);
+        cy.off('freeon', 'node', onFree);
         document.fonts?.removeEventListener('loadingdone', onFontsLoaded);
         window.removeEventListener('linkvision:link-label-mode', onPreference);
         control?.removeEventListener('change', onControl);

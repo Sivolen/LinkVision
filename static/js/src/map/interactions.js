@@ -4,12 +4,13 @@ import { openLayerMembership } from './layers.js';
 import { startLinkEditing, saveLinkAppearance } from './linkEditing.js';
 import { canAcknowledge, toggleAcknowledgment } from './deviceAck.js';
 import { t } from '../i18n/i18n.js';
-import { boundNodePosition, getBgDimensions } from './background.js';
+import { boundNodePosition, GRID_STEP } from './background.js';
+import { initAlignmentDrag } from './alignment/controller.js';
 import { startLinkMode, resetLinkMode, isLinkMode, getSourceNode } from './modes.js';
 import { updateEdgeLabelsForNode, updateEdgeLabelsForNodes } from './edgeLabels.js';
 import { updateEdgeCurves } from './edgeBundling.js';
 import { isViewportGesture } from './labelScale.js';
-import { updateGroupsForNode, updateGroupsForNodes } from './groupResize.js';
+import { updateGroupsForNodes } from './groupResize.js';
 import { isDragLocked } from './lock.js';
 import { showToast } from '../utils/toast.js';
 import { http } from '../utils/http.js';
@@ -17,8 +18,8 @@ import { beginSelfUpdate, endSelfUpdate, rememberLocalOperation } from '../utils
 import { isShapeId, parseRawId } from './ids.js';
 import { registerCleanup } from './moduleRegistry.js';
 
-let dragTimeouts = {};
-let groupBatchTimeout = null;
+let dragSaves = Promise.resolve();
+let detachAlignmentDrag;
 // Состояние hover-подсветки: ровно один активный узел и один rAF-цикл.
 let hoverLeaveTarget = null;
 let hoverState = null; // { nodeId, startedAt, raf, edges: [{edge, reverse, base}], nodes }
@@ -43,16 +44,6 @@ function closeActiveContextMenu() {
 }
 
 registerCleanup(closeActiveContextMenu);
-
-function saveStateForMap(mapId, description) {
-    if (String(window.currentMapId) !== String(mapId)) return;
-    if (typeof window.saveState === 'function') window.saveState(description);
-}
-
-// Отложенные (debounced) сохранения позиций после drag, которые ещё не
-// долетели до сервера/истории undo. Ключ -> функция, которая немедленно
-// выполняет сохранение (используется flushPendingDragSaves()).
-const pendingDragSaves = {};
 
 // Copy buffer is intentionally kept in this module's memory only. It survives
 // map reinitialization and is replaced only after another device is copied.
@@ -99,30 +90,18 @@ async function copyDeviceConfiguration(node) {
     }
 }
 
-/**
- * Принудительно и немедленно выполняет все отложенные сохранения позиций
- * (устройства, фигуры, групповые перемещения), которые сейчас ждут в
- * debounce-таймере. Нужно вызывать перед undo/redo — иначе можно словить
- * гонку: пользователь тащит устройство, сразу жмёт "Отменить", а через
- * 500 мс всё равно прилетает отложенное saveState() поверх уже
- * восстановленного состояния, и история выглядит "случайной".
- */
 export function flushPendingDragSaves() {
-    const entries = Object.entries(pendingDragSaves);
-    if (!entries.length) return Promise.resolve();
+    return dragSaves;
+}
 
-    const jobs = entries.map(([key, commit]) => {
-        clearTimeout(dragTimeouts[key]);
-        delete dragTimeouts[key];
-        try {
-            return commit();
-        } catch (e) {
-            console.error('Commit error in flushPendingDragSaves:', e);
-            return Promise.resolve();
-        }
-    });
-    clearTimeout(groupBatchTimeout);
-    return Promise.allSettled(jobs).then(() => undefined);
+export function enqueuePositionWrite(write) {
+    const result = dragSaves.then(write);
+    dragSaves = result.catch(error => console.error('Error saving map positions:', error));
+    return result;
+}
+
+export function putPosition(url, body) {
+    return http.put(url, body, AbortSignal.timeout(15000));
 }
 
 function fallbackCopy(text) {
@@ -279,16 +258,8 @@ function cleanupInteractions() {
         hoverLeaveTarget = null;
     }
 
-    // Завершаем уже совершённые перемещения до уничтожения старого Cytoscape
-    // экземпляра. saveStateForMap не даст позднему ответу добавить их в историю
-    // новой карты.
-    flushPendingDragSaves().catch(error => {
-        console.error('Failed to flush drag saves during map cleanup:', error);
-    });
-    Object.values(dragTimeouts).forEach(clearTimeout);
-    dragTimeouts = {};
-    clearTimeout(groupBatchTimeout);
-    groupBatchTimeout = null;
+    detachAlignmentDrag?.();
+    detachAlignmentDrag = undefined;
 }
 
 registerCleanup(cleanupInteractions);
@@ -309,237 +280,56 @@ function followMapLink(cy, node) {
     window.location.assign(url);
 }
 
-export function initInteractions(cy) {
-    cleanupInteractions();
-    // Флаг: пользователь тащит compound-узел (группу), а не отдельное устройство.
-    // При перетаскивании группы Cytoscape генерирует dragfree на каждом ребёнке
-    // тоже — без этого флага каждый ребёнок создал бы отдельную запись в истории
-    // undo, и отмена "ничего не делала" бы (N одинаковых записей подряд).
-    let draggingGroup = false;
-    let draggedGroupId = null;
-    cy.on('grab', 'node[isGroup]', evt => {
-        draggingGroup = true;
-        draggedGroupId = evt.target.id();
-    });
+function persistDrag(cy, moved, target, original, prepareState) {
+    const nodes = cy.collection(moved);
+    const devices = nodes.filter(node => !node.data('isShape') && !node.data('isGroup'));
+    const shapes = nodes.filter(node => node.data('isShape'));
+    if (!devices.length && !shapes.length) return;
+    updateGroupsForNodes(devices);
+    if (devices.length === 1) updateEdgeLabelsForNode(devices[0]);
+    else if (devices.length) updateEdgeLabelsForNodes(devices);
+    updateEdgeCurves();
 
-    // Перетаскивание одиночного узла
-    cy.on('dragfree', 'node', function(evt) {
-        const node = evt.target;
-        if (node.data('isGroup') || node.data('isShape')) return;
-        if (window.canEditMap === false || isDragLocked()) return;
-        // Если тащили группу — дети уже обработаны в node[isGroup], пропускаем
-        if (draggingGroup) return;
-        // Обработчик множественного выделения сохранит все позиции одной
-        // пачкой. Без этого одиночный обработчик ставил свой debounce для
-        // каждого выбранного устройства, а затем срабатывала и общая пачка.
-        if (node.selected() && cy.nodes(':selected').filter(n => !n.data('isGroup')).length > 1) return;
-
-        let pos = node.position();
-        const { width, height } = getBgDimensions();
-        if (width && height) {
-            const bounded = boundNodePosition(pos);
-            if (bounded.x !== pos.x || bounded.y !== pos.y) node.position(bounded);
-            pos = node.position();
-        }
-        updateEdgeLabelsForNode(node);
-        updateEdgeCurves();
-
-        const operationMapId = window.currentMapId;
-        const key = `device:${node.id()}`;
-        const commitDeviceMove = () => {
-            delete pendingDragSaves[key];
-            beginSelfUpdate();
-            return http.put(`/api/device/${node.id()}/position`, { x: Math.round(pos.x), y: Math.round(pos.y) })
-            .then(() => {
-                saveStateForMap(operationMapId, 'Перемещение устройства');
-            })
-            .catch(err => console.error(err))
-            .finally(() => {
-                endSelfUpdate();
-                delete dragTimeouts[key];
-            });
-        };
-
-        clearTimeout(dragTimeouts[key]);
-        dragTimeouts[key] = setTimeout(commitDeviceMove, 500);
-        pendingDragSaves[key] = commitDeviceMove;
-    });
-    // Групповое перетаскивание (несколько выделенных узлов сразу)
-    cy.on('dragfree', 'node:selected', function(evt) {
-        if (window.canEditMap === false || isDragLocked()) return;
-        const draggedNode = evt.target;
-        // Пропускаем группы – они не будут сохраняться в историю
-        if (draggedNode.data('isGroup')) return;
-        const selectedNodes = cy.nodes(':selected').filter(n => !n.data('isGroup'));
-        if (selectedNodes.length <= 1) return;
-
-        // Cytoscape уже переместил ВСЕ выделенные узлы за время drag
-        // (стандартное поведение multi-select drag) — просто читаем финальные
-        // позиции. Раньше здесь пересчитывалась и повторно применялась
-        // дельта относительно node._private.scratch._dragStartPos, но эта
-        // scratch-переменная нигде не устанавливалась — ветка либо была
-        // мертва (если проверялся oldPos), либо задваивала смещение узлов.
-        const deviceUpdates = [], shapeUpdates = [];
-        selectedNodes.forEach(node => {
-            let { x, y } = node.position();
-            if (getBgDimensions().width) {
-                const bounded = boundNodePosition({ x, y });
-                if (bounded.x !== x || bounded.y !== y) {
-                    node.position(bounded);
-                    x = bounded.x; y = bounded.y;
-                }
-            }
-            if (node.data('isShape')) {
-                shapeUpdates.push({ id: parseRawId(node.id()), x: Math.round(x), y: Math.round(y) });
-            } else {
-                deviceUpdates.push({ id: node.id(), x: Math.round(x), y: Math.round(y) });
-            }
-        });
-
-        const movedDevices = selectedNodes.filter(node => !node.data('isShape'));
-        updateGroupsForNodes(movedDevices);
-        updateEdgeLabelsForNodes(movedDevices);
-        updateEdgeCurves();
-
-        const operationMapId = window.currentMapId;
-        const key = 'multiSelect';
-        const commitGroupMove = () => {
-            delete pendingDragSaves[key];
-            beginSelfUpdate();
-            const promises = [];
-            if (deviceUpdates.length) {
-                const operationId = window.crypto?.randomUUID?.()
-                    || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const positions = devices.map(node => ({ id: node.id(), ...node.position() }));
+    const shapePositions = shapes.map(node => ({ id: parseRawId(node.id()), ...node.position() }));
+    const group = target.data('isGroup') || moved.length > 1;
+    const description = group ? 'Перемещение группы' : shapes.length ? 'Перемещение фигуры' : 'Перемещение устройства';
+    const movement = moved.map(node => ({ id: node.id(), before: original.get(node), after: { ...node.position() } }));
+    const record = prepareState(description, movement);
+    const operationMapId = window.currentMapId;
+    enqueuePositionWrite(async () => {
+        beginSelfUpdate();
+        try {
+            const writes = shapePositions.map(({ id, x, y }) => putPosition(`/api/shape/${id}`, { x, y }));
+            if (positions.length === 1 && !group) {
+                const { id, x, y } = positions[0];
+                writes.push(putPosition(`/api/device/${id}/position`, { x, y }));
+            } else if (positions.length) {
+                const operationId = window.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2);
                 rememberLocalOperation(operationId);
-                promises.push(http.put('/api/devices/positions', {
-                    positions: deviceUpdates,
-                    operation_id: operationId,
-                }));
+                writes.push(putPosition('/api/devices/positions', { positions, operation_id: operationId }));
             }
-            shapeUpdates.forEach(upd => {
-                promises.push(http.put(`/api/shape/${upd.id}`, { x: upd.x, y: upd.y }));
-            });
-            return Promise.all(promises)
-                .then(() => {
-                    saveStateForMap(operationMapId, 'Перемещение группы устройств');
-                })
-                .catch(console.error)
-                .finally(() => endSelfUpdate());
-        };
-
-        clearTimeout(groupBatchTimeout);
-        groupBatchTimeout = setTimeout(commitGroupMove, 500);
-        pendingDragSaves[key] = commitGroupMove;
-    });
-    // Перетаскивание одиночной фигуры
-    cy.on('dragfree', 'node[isShape]', function(evt) {
-        if (window.canEditMap === false || isDragLocked()) return;
-        const node = evt.target;
-        if (node.selected() && cy.nodes(':selected').filter(n => !n.data('isGroup')).length > 1) return;
-        let pos = node.position();
-        const { width, height } = getBgDimensions();
-        if (width && height) {
-            const bounded = boundNodePosition(pos);
-            if (bounded.x !== pos.x || bounded.y !== pos.y) {
-                node.position(bounded);
-                pos = bounded;
-            }
+            const results = await Promise.allSettled(writes);
+            const failure = results.find(result => result.status === 'rejected');
+            if (failure) throw failure.reason;
+            if (!cy.destroyed() && String(window.currentMapId) === String(operationMapId)) record();
+        } finally {
+            endSelfUpdate();
         }
-        const shapeId = parseRawId(node.id());
-        const operationMapId = window.currentMapId;
-        const key = `shape:${shapeId}`;
-
-        const commitShapeMove = () => {
-            delete pendingDragSaves[key];
-            beginSelfUpdate();
-            return http.put(`/api/shape/${shapeId}`, { x: Math.round(pos.x), y: Math.round(pos.y) })
-            .then(() => {
-                // ВАЖНО: saveState теперь вызывается только после успешного
-                // сохранения на сервере — раньше он срабатывал сразу при
-                // dragfree, до debounce и до реального PUT, из-за чего
-                // история могла зафиксировать позицию, которая ещё не
-                // была (или не будет, при ошибке сети) сохранена на бэкенде.
-                saveStateForMap(operationMapId, 'Перемещение фигуры');
-            })
-            .catch(err => console.error('Error saving shape position:', err))
-            .finally(() => {
-                endSelfUpdate();
-                delete dragTimeouts[key];
-            });
-        };
-
-        clearTimeout(dragTimeouts[key]);
-        dragTimeouts[key] = setTimeout(commitShapeMove, 500);
-        pendingDragSaves[key] = commitShapeMove;
-    });
-    // Перетаскивание группы
-    cy.on('dragfree', 'node[isGroup]', function(evt) {
-        if (window.canEditMap === false || isDragLocked()) return;
-        const groupNode = evt.target;
-        // A parent drag also triggers dragfree for nested compound groups.
-        // Persist the moved subtree only once, from the group the user grabbed.
-        if (draggedGroupId && groupNode.id() !== draggedGroupId) return;
-        // Берём все устройства на любой глубине вложенности. Compound-группа
-        // перемещает всё поддерево, значит позиции всех листьев нужно сохранить.
-        const devices = groupNode.descendants().filter(
-            child => !child.data('isGroup') && !child.data('isShape')
-        );
-        if (!devices.length) return;
-
-        // Ограничение позиции группы границами фона (если есть)
-        let pos = groupNode.position();
-        const { width, height } = getBgDimensions();
-        if (width && height) {
-            const bounded = boundNodePosition(pos);
-            if (bounded.x !== pos.x || bounded.y !== pos.y) groupNode.position(bounded);
-            pos = groupNode.position();
+    }).catch(error => {
+        if (!cy.destroyed() && String(window.currentMapId) === String(operationMapId)) {
+            showToast(t('toast.errorTitle'), error.message, 'error');
         }
+    });
+}
 
-        // Собираем новые позиции всех дочерних устройств
-        const updates = devices.map(child => ({
-            id: child.id(),
-            x: Math.round(child.position().x),
-            y: Math.round(child.position().y)
-        }));
-
-        // Одно пакетное обновление меток, чтобы общее ребро не пересчитывалось
-        // повторно для обоих перемещённых концов.
-        updateEdgeLabelsForNodes(devices);
-        updateEdgeCurves();
-
-        const key = `group:${groupNode.id()}`;
-        const operationMapId = window.currentMapId;
-        const commitGroupNodeMove = () => {
-            delete pendingDragSaves[key];
-            beginSelfUpdate();
-            const operationId = window.crypto?.randomUUID?.()
-                || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-            rememberLocalOperation(operationId);
-
-            // Отправляем один массовый запрос вместо многих
-            return http.put('/api/devices/positions', {
-                positions: updates,
-                operation_id: operationId,
-            })
-            .then(response => {
-                saveStateForMap(operationMapId, 'Перемещение группы');
-            })
-            .catch(err => console.error('Error moving group:', err))
-            .finally(() => {
-                endSelfUpdate();
-                delete dragTimeouts[key];
-            });
-        };
-
-        clearTimeout(dragTimeouts[key]);
-        dragTimeouts[key] = setTimeout(commitGroupNodeMove, 500);
-        pendingDragSaves[key] = commitGroupNodeMove;
-
-        // Сбрасываем флаг в следующем тике — после всех dragfree на детях
-        setTimeout(() => {
-            draggingGroup = false;
-            draggedGroupId = null;
-        }, 0);
+export function initInteractions(cy, prepareState) {
+    cleanupInteractions();
+    detachAlignmentDrag = initAlignmentDrag(cy, {
+        canDrag: () => window.canEditMap !== false && !isDragLocked(),
+        boundPosition: boundNodePosition,
+        gridStep: GRID_STEP,
+        onCommit: (moved, target, original) => persistDrag(cy, moved, target, original, prepareState),
     });
     cy.on('tap', 'node', function(evt) {
         const node = evt.target;

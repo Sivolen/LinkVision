@@ -192,7 +192,9 @@ export function initMap(id) {
         });
     }
 
-    initInteractions(cy);
+    const { saveState, prepareState } = initUndoRedo(cy);
+    window.saveState = saveState;
+    initInteractions(cy, prepareState);
     initNewNodeFeedback(cy);
     initModes(cy);
     initViewport(cy);
@@ -221,9 +223,6 @@ export function initMap(id) {
     const bgEl = document.getElementById('cy-background');
     if (bgEl && bgEl.dataset.background) loadBackground(bgEl.dataset.background);
     else setBackgroundLoaded(true);
-
-    const { saveState } = initUndoRedo(cy);
-    window.saveState = saveState;
 
     // Состояние свёрнутых групп восстанавливаем ПОСЛЕ того, как элементы реально
     // добавлены в граф: loadElements() ходит на сервер асинхронно, и вызов сразу

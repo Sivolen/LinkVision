@@ -148,6 +148,9 @@
         <div class="dropdown-menu dropdown-menu-end" aria-labelledby="mapMoreToggle">
         <ul id="mapMoreActions" class="list-unstyled mb-0">
             <li><button type="button" class="dropdown-item d-flex align-items-center" id="mapLinkLabelsOpen" aria-controls="mapLinkLabelsPanel" aria-expanded="false"><i class="fas fa-tag fa-fw me-2" aria-hidden="true"></i>{{ _('Подписи соединений') }}<i class="fas fa-chevron-right ms-auto ps-3" aria-hidden="true"></i></button></li>
+            {% if can_toggle_lock or can_edit %}
+            <li><button type="button" class="dropdown-item d-flex align-items-center" id="mapAlignmentOpen" aria-controls="mapAlignmentPanel" aria-expanded="false"><i class="fas fa-crosshairs fa-fw me-2" aria-hidden="true"></i>{{ _('Выравнивание объектов') }}<i class="fas fa-chevron-right ms-auto ps-3" aria-hidden="true"></i></button></li>
+            {% endif %}
             <li><button type="button" class="dropdown-item" id="snmpEventsOpen"><i class="fas fa-bell fa-fw me-2" aria-hidden="true"></i><span data-snmp-events-menu></span><span class="badge bg-danger ms-2" data-snmp-events-badge hidden aria-live="polite"></span></button></li>
             <li><button type="button" class="dropdown-item" id="snmpBatchOpen"><i class="fas fa-network-wired fa-fw me-2" aria-hidden="true"></i><span data-snmp-batch-menu></span></button></li>
             <li><button type="button" class="dropdown-item" id="minimapToggle" onclick="toggleMinimap()"><i class="fas fa-map fa-fw me-2" aria-hidden="true"></i>{{ _('Мини-карта (обзор)') }}</button></li>
@@ -194,6 +197,36 @@
                 </select>
             </div>
         </div>
+        {% if can_toggle_lock or can_edit %}
+        <div id="mapAlignmentPanel" class="map-link-label-panel" role="group" aria-label="{{ _('Выравнивание объектов') }}" hidden>
+            <button type="button" class="dropdown-item" id="mapAlignmentBack"><i class="fas fa-arrow-left fa-fw me-2" aria-hidden="true"></i>{{ _('Назад') }}</button>
+            <div class="map-link-label-fields map-alignment-fields">
+                <label class="form-check">
+                    <input type="checkbox" class="form-check-input" data-alignment-setting="guides" checked>
+                    <span class="form-check-label">{{ _('Умные направляющие') }}</span>
+                </label>
+                <label class="form-check">
+                    <input type="checkbox" class="form-check-input" data-alignment-setting="magnet" checked aria-describedby="alignmentAltHelp">
+                    <span class="form-check-label">{{ _('Магнитная привязка') }}</span>
+                </label>
+                <label class="form-check">
+                    <input type="checkbox" class="form-check-input" data-alignment-setting="spacing" checked>
+                    <span class="form-check-label">{{ _('Подсказки равных расстояний') }}</span>
+                </label>
+                <label class="form-check">
+                    <input type="checkbox" class="form-check-input" data-alignment-setting="grid">
+                    <span class="form-check-label">{{ _('Привязка к сетке') }}</span>
+                </label>
+                <label class="form-label" for="mapAlignmentSensitivity">{{ _('Чувствительность привязки') }}</label>
+                <select id="mapAlignmentSensitivity" class="form-select form-select-sm" data-alignment-setting="sensitivity">
+                    <option value="low">{{ _('Низкая') }}</option>
+                    <option value="standard" selected>{{ _('Стандартная') }}</option>
+                    <option value="high">{{ _('Высокая') }}</option>
+                </select>
+                <small id="alignmentAltHelp">{{ _('Удерживайте Alt при перемещении, чтобы временно отключить магнитную привязку.') }}</small>
+            </div>
+        </div>
+        {% endif %}
         </div>
     </div>
 <!--    <div class="toolbar-group">-->
@@ -1094,28 +1127,31 @@
 
     const mapMoreToggle = document.getElementById('mapMoreToggle');
     const mapMoreActions = document.getElementById('mapMoreActions');
-    const linkLabelsOpen = document.getElementById('mapLinkLabelsOpen');
-    const linkLabelsPanel = document.getElementById('mapLinkLabelsPanel');
-    const linkLabelsBack = document.getElementById('mapLinkLabelsBack');
-    const showLinkLabelsPanel = (show, focusTarget) => {
-        mapMoreActions.hidden = show;
-        linkLabelsPanel.hidden = !show;
-        linkLabelsOpen.setAttribute('aria-expanded', String(show));
-        window.bootstrap?.Dropdown.getInstance(mapMoreToggle)?.update();
-        focusTarget?.focus();
-    };
-    linkLabelsOpen.addEventListener('click', event => {
-        event.stopPropagation();
-        showLinkLabelsPanel(true, linkLabelsBack);
-    });
-    linkLabelsBack.addEventListener('click', () => showLinkLabelsPanel(false, linkLabelsOpen));
-    linkLabelsPanel.addEventListener('click', event => event.stopPropagation());
-    mapMoreToggle.addEventListener('hidden.bs.dropdown', () => showLinkLabelsPanel(false));
+    for (const prefix of ['mapLinkLabels', 'mapAlignment']) {
+        const open = document.getElementById(prefix + 'Open');
+        const panel = document.getElementById(prefix + 'Panel');
+        const back = document.getElementById(prefix + 'Back');
+        if (!open || !panel || !back) continue;
+        const showPanel = (show, focusTarget) => {
+            mapMoreActions.hidden = show;
+            panel.hidden = !show;
+            open.setAttribute('aria-expanded', String(show));
+            window.bootstrap?.Dropdown.getInstance(mapMoreToggle)?.update();
+            focusTarget?.focus();
+        };
+        open.addEventListener('click', event => {
+            event.stopPropagation();
+            showPanel(true, back);
+        });
+        back.addEventListener('click', () => showPanel(false, open));
+        panel.addEventListener('click', event => event.stopPropagation());
+        mapMoreToggle.addEventListener('hidden.bs.dropdown', () => showPanel(false));
+    }
     // Bootstrap handles arrows at document capture for menu navigation. Let the
     // native selects in the submenu receive their usual keyboard navigation.
     window.addEventListener('keydown', event => {
         if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
-            event.target.matches?.('#mapLinkLabelsPanel select')) event.stopPropagation();
+            event.target.matches?.(':is(#mapLinkLabelsPanel, #mapAlignmentPanel) select')) event.stopPropagation();
     }, { capture: true });
 
     if (window.currentMapId && typeof initMap === 'function') {

@@ -57,7 +57,7 @@ export function loadBackground(bgUrl) {
 }
 
 // Базовый шаг сетки в координатах карты (см. .cy-canvas в style.css)
-const GRID_STEP = 25;
+export const GRID_STEP = 25;
 
 function resetTransformCache() {
     lastGridSize = null;

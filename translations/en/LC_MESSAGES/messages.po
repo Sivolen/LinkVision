@@ -2073,3 +2073,33 @@ msgstr "Horizontal"
 
 msgid "Вдоль линии"
 msgstr "Along the link"
+
+msgid "Выравнивание объектов"
+msgstr "Object alignment"
+
+msgid "Умные направляющие"
+msgstr "Smart guides"
+
+msgid "Магнитная привязка"
+msgstr "Magnetic snapping"
+
+msgid "Подсказки равных расстояний"
+msgstr "Equal spacing guides"
+
+msgid "Привязка к сетке"
+msgstr "Snap to grid"
+
+msgid "Чувствительность привязки"
+msgstr "Snap sensitivity"
+
+msgid "Низкая"
+msgstr "Low"
+
+msgid "Стандартная"
+msgstr "Standard"
+
+msgid "Высокая"
+msgstr "High"
+
+msgid "Удерживайте Alt при перемещении, чтобы временно отключить магнитную привязку."
+msgstr "Hold Alt while dragging to temporarily disable magnetic snapping."
