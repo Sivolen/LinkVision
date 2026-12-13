@@ -8,12 +8,30 @@ import { createHierarchy, mesh } from '../../static/js/src/map/smartLayout/engin
 import { score } from '../../static/js/src/map/smartLayout/packing.js';
 import { generateCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
 import { orientGroups } from '../../static/js/src/map/smartLayout/backbone.js';
+import { routeDiagram } from '../../static/js/src/map/smartLayout/routing.js';
 import { zeroStateTopology } from './fixtures/zeroStateTopology.mjs';
 
 const hierarchy = createHierarchy(new ELK());
 const node = (id, x = 0, y = 0, props = {}) => ({ id, x, y, w: 40, h: 36, ...props });
 const graph = (nodes, pairs, groups = []) => ({ nodes, groups, edges: pairs.map(([source, target], id) => ({ id, source, target })) });
 const run = (topology, request = {}) => calculateLayout({ topology, mode: 'full', ...request }, { hierarchy, mesh });
+
+test('orthogonal preview detours around an unrelated group and preserves hand-routed links', () => {
+    const topology = graph([node('a', 0, 0), node('b', 280, 0)],
+        [['a', 'b'], ['a', 'b'], ['a', 'b']], [node('foreign', 140, 0, { w: 80, h: 80 })]);
+    topology.edges[2].manual = { mode: 'segments', points: [{ weight: 0.5, distance: -80 }] };
+    const result = routeDiagram(topology, normalize(topology), new Map(), new Map(), {});
+    assert.equal(result.metrics.routed, 2);
+    assert.equal(result.metrics.manual, 1);
+    assert.equal(result.routes['2'], undefined);
+    assert.notDeepEqual(result.routes['0'], result.routes['1']);
+    for (const route of Object.values(result.routes)) {
+        assert.deepEqual(route[0], { x: 0, y: 0 });
+        assert.deepEqual(route.at(-1), { x: 280, y: 0 });
+        assert.ok(route.some(point => Math.abs(point.y) > 40));
+        assert.ok(route.slice(1).every((point, index) => point.x === route[index].x || point.y === route[index].y));
+    }
+});
 
 for (const count of [100, 400, 1000]) {
     test(`zero-state places ${count} ungrouped devices without coordinates or roles`, async () => {

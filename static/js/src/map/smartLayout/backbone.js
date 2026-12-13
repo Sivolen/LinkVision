@@ -35,6 +35,22 @@ function induced(items, adjacency) {
     return new Map(items.map(item => [item.id, new Map([...adjacency.get(item.id)].filter(([id]) => ids.has(id)))]));
 }
 
+function backboneAxis(items, graph, gap, horizontal) {
+    if (items.length < 2 || items.some(item => item.fixed || graph.get(item.id).size > 2)) return null;
+    const first = items.find(item => graph.get(item.id).size === 1);
+    if (!first) return null;
+    const line = new Map(), byId = new Map(items.map(item => [item.id, item]));
+    let cursor = 0, current = first;
+    while (current) {
+        const size = horizontal ? current.w : current.h;
+        cursor += size / 2;
+        line.set(current.id, horizontal ? { x: cursor, y: 0 } : { x: 0, y: cursor });
+        cursor += size / 2 + gap;
+        current = byId.get([...graph.get(current.id).keys()].find(id => !line.has(id)));
+    }
+    return line.size === items.length ? line : null;
+}
+
 export async function planBackbone(blocks, adjacency, routes, rank, options, engines, limit) {
     const byId = new Map(blocks.map(block => [block.id, block]));
     const points = new Map(), diagnostics = [];
@@ -93,7 +109,10 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
             const margin = Math.sqrt(reserved.get(item.id) || 0);
             return margin ? { ...item, w: item.w + margin, h: item.h + margin } : item;
         });
-        const local = await arrange(footprints, trunkGraph, use, roles,
+        const axis = options.strategy === 'backbone-first' && !compound && use !== 'leaf-spine'
+            ? backboneAxis(footprints, trunkGraph, options.groupGap, direction) : null;
+        if (axis) engine.actual = 'backbone-axis';
+        const local = axis || await arrange(footprints, trunkGraph, use, roles,
             { ...options, gap: options.groupGap, levelGap: Math.max(options.groupGap * 2, options.levelGap), respectTiers: false, engineRun: engine }, engines);
         const fixed = members.filter(block => block.fixed);
         const center = bounds(trunk.map(block => rectangle(block, local.get(block.id))));
@@ -172,7 +191,7 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
             shelfHeight = Math.max(shelfHeight, area.h);
         }
         diagnostics.push({ ...engine, members: members.map(block => block.id), skeleton: trunk.map(block => block.id),
-            placement: compound ? 'compound' : radial ? 'sector' : 'bilateral', elapsedMs: performance.now() - began });
+            placement: compound ? 'compound' : axis ? 'axis' : radial ? 'sector' : 'bilateral', elapsedMs: performance.now() - began });
     }
     return { points, diagnostics };
 }

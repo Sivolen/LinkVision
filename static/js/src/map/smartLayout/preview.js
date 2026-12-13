@@ -86,10 +86,13 @@ export function createPreview(canvas) {
         }
         for (const edge of scene.edges) {
             const source = point(scene.byId.get(edge.source)), target = point(scene.byId.get(edge.target));
+            const route = scene.result?.routes?.[edge.id];
             const manual = edge.manual || (edge.curve?.length ? { mode: 'bezier', points: edge.curve } : null);
             context.beginPath();
             context.moveTo(source.x, source.y);
-            if (manual?.points?.length) {
+            if (route && !edge.manual) {
+                for (const bend of route.slice(1, -1)) context.lineTo(bend.x, bend.y);
+            } else if (manual?.points?.length) {
                 const controls = manual.points.map(control => controlPosition(source, target, control));
                 if (manual.mode === 'bezier') {
                     for (let i = 0; i < controls.length; i++) {

@@ -2562,3 +2562,15 @@ msgstr "Rebuild the layout"
 
 msgid "Разместить новые или выбранные устройства"
 msgstr "Place new or selected devices"
+
+msgid "Предпросмотр ортогональных маршрутов"
+msgstr "Preview orthogonal routes"
+
+msgid "Ортогональные маршруты доступны для предпросмотра."
+msgstr "Orthogonal routes are available in preview."
+
+msgid "Построено"
+msgstr "Routed"
+
+msgid "Текущая геометрия"
+msgstr "Existing geometry"

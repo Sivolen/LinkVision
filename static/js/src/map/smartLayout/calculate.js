@@ -3,6 +3,7 @@ import { arrange, detectProfile } from './strategies.js';
 import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, score } from './packing.js';
 import { extractBackbone, orientGroups, placeBackbone, planBackbone } from './backbone.js';
 import { placeIncremental, refineCorridors, refineCrossings } from './refinement.js';
+import { routeDiagram } from './routing.js';
 
 const profiles = ['auto', 'leaf-spine', 'hierarchy', 'ring', 'hub', 'mesh', 'cluster', 'grid', 'circle'];
 const modes = ['preserve', 'hybrid', 'full', 'incremental'];
@@ -491,12 +492,17 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     const fallbacks = strategies.filter(entry => entry.fallback);
     if (fallbacks.length) warnings.push({ code: 'engine-fallback', count: fallbacks.length });
     if (graph.pairs.some(edge => edge.manual && (positions.has(edge.source) || positions.has(edge.target)))) warnings.push({ code: 'manual-routes' });
+    const routingStarted = performance.now();
+    const routing = applicable && settings.routing === 'orthogonal' && mode !== 'preserve'
+        ? routeDiagram(topology, graph, positions, groupBounds, roles, { local: mode === 'incremental' || Boolean(scope?.ids) }) : null;
     return {
         positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds), roles, applicable,
+        ...(routing && { routes: routing.routes }),
         metrics: { before: old, after: next, moved: positions.size, fixed: graph.nodes.size - positions.size,
             pinned: explicitlyPinned.size, groups: [...graph.groups.values()].filter(item => item.visible !== false).length },
         detectedTopology: [...new Set(strategies.map(item => item.profile))], strategies, warnings,
         diagnostics: { ...diagnostics, fallbacks, global: options.global, orientation, orientationMs, refinement, refinementMs, fixedGroups, groupGeometry, strategy: options.strategy,
+            ...(routing && { routing: { ...routing.metrics, failures: routing.failures, elapsedMs: performance.now() - routingStarted } }),
             gateways: groupGateways(graph, roles, positions, groupBounds),
             ...(options.zeroTopology && { virtualTopology: { ...options.zeroTopology, backbone: [...options.zeroTopology.backbone] } }),
             ...(options.audit && { stages: { localPacking: options.localPacking, sectionPacking, beforeOrientation, afterOrientation } }),

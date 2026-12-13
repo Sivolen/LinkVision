@@ -61,7 +61,7 @@ export function initLayout(cy, prepareState) {
         field('calculate').classList.toggle('btn-outline-secondary', hasResult);
         field('apply').hidden = !hasResult;
         field('apply').disabled = busy || applying || !allowed() || field('before').checked
-            || !state?.result?.applicable || !state.result.metrics.moved;
+            || !state?.result?.applicable || !state.result.metrics.moved || Boolean(state.result.routes);
         field('cancel-job').hidden = !busy;
         field('close').disabled = applying;
         field('settings').disabled = busy || applying;
@@ -167,6 +167,8 @@ export function initLayout(cy, prepareState) {
         else if (metrics.after.edgeForeignGroup > metrics.before.edgeForeignGroup)
             status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
         else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate) status = strings.tradeoff;
+        const routing = result.diagnostics.routing;
+        if (routing && !before) status = `${strings.routingPreview} ${strings.routingCreated} ${routing.routed} · ${strings.routingFallback} ${routing.fallback}`;
         message(status, !result.applicable);
         toggleBusy(false);
     }
@@ -240,6 +242,7 @@ export function initLayout(cy, prepareState) {
         const ids = field('scope').value === 'selected' ? selected() : null;
         if (ids && !ids.length) return;
         const settings = { profile: field('profile').value, orientation: field('orientation').value };
+        if (field('orthogonal').checked) settings.routing = 'orthogonal';
         for (const name of ['gap', 'levelGap', 'groupGap', 'padding']) settings[name] = Number(field(name).value);
         for (const name of ['allowGroupGrowth', 'fixCore', 'avoidShapes', 'grid', 'respectTiers']) settings[name] = field(name).checked;
         resetResult();
@@ -265,7 +268,7 @@ export function initLayout(cy, prepareState) {
             for (const [index, result] of data.candidates.entries()) {
                 const title = strings['variant' + result.variant[0].toUpperCase() + result.variant.slice(1)];
                 const option = new Option(index === data.preferred ? `${title} · ${strings.recommended}` : title, String(index));
-                option.dataset.applicable = String(result.applicable && result.metrics.moved > 0);
+                option.dataset.applicable = String(result.applicable && result.metrics.moved > 0 && !result.routes);
                 field('variants').append(option);
             }
             field('variants').value = String(data.preferred);
@@ -282,7 +285,7 @@ export function initLayout(cy, prepareState) {
     }
     async function apply() {
         const plan = state;
-        if (applying || field('before').checked || !plan?.result?.applicable || !allowed()) return;
+        if (applying || field('before').checked || !plan?.result?.applicable || plan.result.routes || !allowed()) return;
         applying = true;
         toggleBusy(false);
         message(strings.applying);

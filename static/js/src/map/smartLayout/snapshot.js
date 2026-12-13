@@ -71,5 +71,7 @@ export function topologyBounds(topology, result) {
             x: point.x + (item.label?.x || 0), y: point.y + (item.label?.y ?? h / 2 + 12),
         })];
     });
-    return bounds([...groups, ...devices], 36);
+    const routePoints = Object.values(result?.routes || {}).flat()
+        .map(point => rectangle({ w: 0, h: 0 }, point));
+    return bounds([...groups, ...devices, ...routePoints], 36);
 }

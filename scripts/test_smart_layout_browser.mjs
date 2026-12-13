@@ -197,6 +197,18 @@ async function image(name, canvas) {
         check('undo restores the pending placement flag', cy.$id('4').data('unplaced') === true);
         await window.redo();
         check('redo clears the pending placement flag', cy.$id('4').data('unplaced') === false);
+        open();
+        await until(() => dialog.open);
+        field('mode').value = 'full';
+        field('orthogonal').checked = true;
+        const beforeRouting = position();
+        field('calculate').click();
+        await until(() => field('variants').options.length > 1);
+        field('variants').selectedIndex = 1;
+        field('variants').dispatchEvent(new Event('change'));
+        check('orthogonal preview reports routes and leaves the map untouched',
+            field('status').textContent.includes(dialog.dataset.routingPreview)
+            && field('apply').disabled && position() === beforeRouting && writes === 7);
         cleanup();
         const stored = await fetch('/reference');
         if (stored.ok) {
@@ -226,7 +238,7 @@ async function image(name, canvas) {
             const area = bounds(scenes.map(result => rectangle(topologyBounds(topology, result))));
             for (const [name, result] of Object.entries(bundle.results)) {
                 if (!result || name === 'original') preview.present(topology, null, area);
-                else preview.present(topology, { positions: result.positions, groupBounds: result.groupBounds || {} }, area);
+                else preview.present(topology, { positions: result.positions, groupBounds: result.groupBounds || {}, routes: result.routes }, area);
                 await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
                 await image(name, canvas);
             }
