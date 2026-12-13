@@ -29,6 +29,17 @@ export function initLayout(cy, prepareState) {
     try { pins = new Set(JSON.parse(localStorage.getItem(key)) || []); }
     catch { pins = new Set(); }
     let state, job, preview, picking, pickFrame = 0, applying = false, launching = false, active = true;
+    let selectionBeforePicking;
+    function restoreSelection() {
+        if (selectionBeforePicking && !cy.destroyed()) cy.batch(() => {
+            const disabled = cy.autounselectify();
+            cy.autounselectify(false);
+            cy.elements(':selected').unselect();
+            selectionBeforePicking.filter(item => !item.removed()).select();
+            cy.autounselectify(disabled);
+        });
+        selectionBeforePicking = null;
+    }
     const events = new AbortController();
     const { signal } = events;
     const strings = dialog.dataset;
@@ -366,6 +377,7 @@ export function initLayout(cy, prepareState) {
         if (picking || !allowed() || job || applying) return;
         if (isLinkMode()) resetLinkMode();
         picking = { mode: window.currentMode || 'pan', selection: cy.elements(':selected'), autoungrabify: cy.autoungrabify() };
+        selectionBeforePicking ??= picking.selection;
         dialog.close();
         disposePreview();
         setMode('select');
@@ -412,7 +424,12 @@ export function initLayout(cy, prepareState) {
     field('unpin').addEventListener('click', () => pinSelected(true), { signal });
     field('close').addEventListener('click', () => dialog.close(), { signal });
     dialog.addEventListener('cancel', event => { if (applying) event.preventDefault(); }, { signal });
-    dialog.addEventListener('close', () => { if (!dialog.open) disposePreview(); }, { signal });
+    dialog.addEventListener('close', () => {
+        if (!dialog.open) {
+            disposePreview();
+            if (!picking) restoreSelection();
+        }
+    }, { signal });
     const permissions = () => {
         if (allowed()) return;
         endPicker(false, false);
@@ -425,6 +442,7 @@ export function initLayout(cy, prepareState) {
         events.abort();
         endPicker(false, false);
         if (dialog.open) dialog.close();
+        restoreSelection();
         disposePreview();
     };
 }

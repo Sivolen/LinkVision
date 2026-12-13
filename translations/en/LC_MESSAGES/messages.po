@@ -2556,3 +2556,9 @@ msgstr "Mean inter-group link length:"
 
 msgid "Глубина входа связей в группы:"
 msgstr "Link penetration into groups:"
+
+msgid "Построить схему заново"
+msgstr "Rebuild the layout"
+
+msgid "Разместить новые или выбранные устройства"
+msgstr "Place new or selected devices"

@@ -149,6 +149,8 @@ async function image(name, canvas) {
         rejectWrite = false; field('apply').click();
         await until(() => !dialog.open);
         const after = position();
+        await until(() => cy.nodes(':selected').length === 0);
+        check('closing the accepted partial layout clears its temporary selection', !cy.nodes(':selected').length);
         check('confirmed result applies in one batch request', after !== before && writes === 2);
         check('applied model coordinates match advertised preview positions',
             Object.entries(candidate.positions).every(([id, point]) => {

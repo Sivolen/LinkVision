@@ -82,7 +82,18 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
             ? 'mesh' : trunkProfile;
         const began = performance.now();
         const engine = { profile: use, planned: use, backbone: true };
-        const local = await arrange(trunk, trunkGraph, use, roles,
+        // Reserve room on the skeleton for the segments that will attach to it.
+        // Shared segments contribute proportionally to their attachment points.
+        const reserved = new Map();
+        for (const member of compound ? [] : members.filter(item => !skeleton.has(item.id))) {
+            const peers = [...graph.get(member.id).keys()].filter(id => skeleton.has(id));
+            for (const id of peers) reserved.set(id, (reserved.get(id) || 0) + member.w * member.h / peers.length);
+        }
+        const footprints = trunk.map(item => {
+            const margin = Math.sqrt(reserved.get(item.id) || 0);
+            return margin ? { ...item, w: item.w + margin, h: item.h + margin } : item;
+        });
+        const local = await arrange(footprints, trunkGraph, use, roles,
             { ...options, gap: options.groupGap, levelGap: Math.max(options.groupGap * 2, options.levelGap), respectTiers: false, engineRun: engine }, engines);
         const fixed = members.filter(block => block.fixed);
         const center = bounds(trunk.map(block => rectangle(block, local.get(block.id))));
