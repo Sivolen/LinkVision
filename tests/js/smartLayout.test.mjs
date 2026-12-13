@@ -132,6 +132,47 @@ test('incremental keeps existing coordinates and places new devices near their n
     assert.ok(impossible.warnings.some(warning => warning.code === 'no-space'));
 });
 
+test('incremental with no pending devices does not infer a target from the origin', async () => {
+    const topology = graph([node('origin', 0, 0), node('other', 320, 100)], [['origin', 'other']]);
+    const result = await run(topology, { mode: 'incremental' });
+    assert.deepEqual(result.positions, {});
+    assert.ok(result.warnings.some(warning => warning.code === 'no-incremental-targets'));
+});
+
+test('incremental seats a pending component between two fixed gateways', async () => {
+    const topology = graph([
+        node('west', 0, 0), node('east', 480, 0),
+        node('new1', 0, 0, { unplaced: true }), node('new2', 0, 0, { unplaced: true }),
+    ], [['west', 'new1'], ['new1', 'new2'], ['new2', 'east']]);
+    const result = await run(topology, { mode: 'incremental' });
+    assert.ok(result.applicable);
+    assert.deepEqual(Object.keys(result.positions).sort(), ['new1', 'new2']);
+    assert.equal(result.metrics.after.overlaps, 0);
+    for (const point of Object.values(result.positions)) assert.ok(point.x > 0 && point.x < 480);
+});
+
+test('incremental places a pending device within a nested group and records outward gateways', async () => {
+    const groups = [
+        node('outer', 0, 0, { group: true, w: 600, h: 420 }),
+        node('inner', 0, 0, { group: true, parent: 'outer', w: 300, h: 220 }),
+    ];
+    const topology = graph([
+        node('local', 60, 10, { parent: 'inner' }),
+        node('pending', 60, 10, { parent: 'inner', unplaced: true }),
+        node('border', 420, 10, { role: 'Core' }),
+    ], [['local', 'pending'], ['pending', 'border']], groups);
+    const result = await run(topology, { mode: 'incremental' });
+    assert.ok(result.applicable);
+    assert.deepEqual(Object.keys(result.positions), ['pending']);
+    for (const { id, x, y, w, h } of groups) {
+        assert.deepEqual(result.groupBounds[id], { x, y, w, h });
+    }
+    assert.equal(result.metrics.after.boundary, 0);
+    assert.equal(result.metrics.after.overlaps, 0);
+    const inner = result.diagnostics.gateways.find(item => item.group === 'inner');
+    assert.ok(inner.ports.some(port => port.id === 'pending' && port.backbone.includes('border')));
+});
+
 test('a bridge between separate rings yields two ring strategies', async () => {
     const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
     const topology = graph(ids.map(id => node(id)),

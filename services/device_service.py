@@ -223,6 +223,7 @@ def create_device(
     font_size: Optional[int] = None,
     quality_profile_id: Optional[int] = None,
     commit: bool = True,
+    unplaced: bool = False,
 ) -> Device:
     """
     Создать новое устройство.
@@ -264,6 +265,7 @@ def create_device(
             font_size=font_size,
             pos_x=x,
             pos_y=y,
+            unplaced=unplaced,
             group_id=group_id if group_id and group_id > 0 else None,
             monitoring_enabled=monitoring_enabled,
             quality_profile_id=quality_profile_id if quality_profile_id else None,
@@ -340,6 +342,7 @@ def bulk_update_devices(
         if center is not None:
             device.pos_x = (device.pos_x or 0) + dx
             device.pos_y = (device.pos_y or 0) + dy
+            device.unplaced = False
     db.session.commit()
 
 
@@ -427,6 +430,7 @@ def update_device_position(device_id: int, x: float, y: float) -> Device:
     device = Device.query.get_or_404(device_id)
     device.pos_x = x
     device.pos_y = y
+    device.unplaced = False
     db.session.commit()
     api_logger.debug("Device position updated: ID=%s -> (%s, %s)", device_id, x, y)
 
@@ -460,7 +464,7 @@ def update_devices_positions(
     db.session.bulk_update_mappings(
         Device,
         [
-            {"id": update["id"], "pos_x": update["x"], "pos_y": update["y"]}
+            {"id": update["id"], "pos_x": update["x"], "pos_y": update["y"], "unplaced": update.get("unplaced", False)}
             for update in updates
         ],
     )

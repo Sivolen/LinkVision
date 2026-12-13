@@ -640,6 +640,7 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
                     "width": width,
                     "height": height,
                     "group_id": dev.group_id,
+                    "unplaced": dev.unplaced,
                 },
                 "position": {
                     "x": dev.pos_x if dev.pos_x is not None else 100,

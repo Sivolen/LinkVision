@@ -437,6 +437,7 @@ export async function saveDevice() {
             return;
         }
         data.map_id = window.currentMapId;
+        data.unplaced = !pendingCreatePosition;
         if (pendingCreatePosition) {
             data.x = pendingCreatePosition.x;
             data.y = pendingCreatePosition.y;
@@ -484,6 +485,7 @@ export async function saveDevice() {
                 monitoring_enabled: data.monitoring_enabled,
                 x: result.pos_x ?? data.x,
                 y: result.pos_y ?? data.y,
+                unplaced: result.unplaced === true,
                 status: 'up',
                 iconUrl: result.iconUrl,
                 width: result.width,

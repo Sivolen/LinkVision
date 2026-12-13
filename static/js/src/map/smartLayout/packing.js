@@ -129,21 +129,23 @@ export function bodyRectangle(item, point = item) {
 const orient = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 export const crosses = (a, b, c, d) => orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0;
 
-export function throughRectangle(p, q, box) {
+export function rectangleFraction(p, q, box) {
     let enter = 0, leave = 1;
     for (const [axis, min, max] of [['x', 'x1', 'x2'], ['y', 'y1', 'y2']]) {
         const delta = q[axis] - p[axis];
         if (!delta) {
-            if (p[axis] <= box[min] || p[axis] >= box[max]) return false;
+            if (p[axis] <= box[min] || p[axis] >= box[max]) return 0;
             continue;
         }
         const a = (box[min] - p[axis]) / delta, b = (box[max] - p[axis]) / delta;
         enter = Math.max(enter, Math.min(a, b));
         leave = Math.min(leave, Math.max(a, b));
-        if (enter >= leave) return false;
+        if (enter >= leave) return 0;
     }
-    return true;
+    return leave - enter;
 }
+
+export const throughRectangle = (p, q, box) => rectangleFraction(p, q, box) > 0;
 
 export function spatialBalance(boxes, area) {
     const areas = [0, 0, 0, 0];
@@ -227,7 +229,7 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
     const layoutBoxes = [...graph.children.get(null)].filter(item => item.visible !== false && (!item.shape || item.portal))
         .map(item => item.group ? rectangle(groupBounds.get(item.id) || item) : bodyRectangle(item, current(item)));
     const area = bounds([...layoutBoxes, ...visible.map(item => bodyRectangle(item, current(item)))]);
-    let length = 0, externalLength = 0, externalDiagonal = 0;
+    let length = 0, externalLength = 0, externalDiagonal = 0, externalCount = 0, gatewayDepth = 0, gatewayCount = 0;
     const edges = graph.pairs.filter(edge => graph.nodes.has(edge.source) && graph.nodes.has(edge.target)
         && graph.nodes.get(edge.source).visible !== false && graph.nodes.get(edge.target).visible !== false);
     const lines = edges.map(({ source, target, route }) => {
@@ -239,7 +241,20 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
         const external = a.parent !== b.parent;
         if (external) {
             externalLength += distance;
+            externalCount++;
             externalDiagonal += Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+            for (const [from, to] of [[a, b], [b, a]]) {
+                for (const id of ancestry.get(from.id)) {
+                    if (ancestry.get(to.id).has(id)) continue;
+                    const frame = groupBounds.get(id) || graph.groups.get(id);
+                    if (frame.visible === false) continue;
+                    const box = rectangle(frame);
+                    const inside = segments.reduce((sum, [r, s]) => sum + rectangleFraction(r, s, box)
+                        * Math.hypot(s.x - r.x, s.y - r.y), 0);
+                    gatewayDepth += inside / Math.max(1, Math.hypot(frame.w, frame.h));
+                    gatewayCount++;
+                }
+            }
         }
         return { source, target, segments, external, distance };
     });
@@ -284,9 +299,15 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
             }
         }
     }
+    const activeGroups = [...graph.groups.values()].filter(item => item.visible !== false && graph.children.get(item.id).length > 2);
+    const groupAspect = activeGroups.reduce((sum, item) => {
+        const { w, h } = groupBounds.get(item.id) || item;
+        return sum + Math.max(0, Math.log(Math.max(w / h, h / w) / 2));
+    }, 0) / Math.max(1, activeGroups.length);
     return { overlaps, fixedOverlaps, labelOverlaps, deviceLabelOverlaps, groupOverlaps, boundary,
         crossings, localCrossings, crossingRate: tested ? crossings / tested : 0, tested, exact,
         externalCrossings, externalTested, edgeNode, edgeLabel, edgeForeignGroup, inspectedEdges, externalDiagonal,
+        externalAverage: externalLength / Math.max(1, externalCount), gatewayDepth: gatewayDepth / Math.max(1, gatewayCount), groupAspect,
         balance: spatialBalance(layoutBoxes, area),
         length, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,
         aspect: Math.max(area.w / area.h, area.h / area.w),

@@ -120,7 +120,10 @@ export function initLayout(cy, prepareState) {
         };
         for (const metric of ['moved', 'fixed', 'groups']) add(strings[metric], number.format(metrics[metric]), summary);
         add(strings.overlaps, `${metrics.before.overlaps} → ${metrics.after.overlaps}`);
-        for (const metric of ['labelOverlaps', 'deviceLabelOverlaps', 'groupOverlaps', 'boundary', 'edgeNode', 'edgeLabel', 'edgeForeignGroup', 'externalLength', 'displacement']) {
+        add(strings.pinned, number.format(metrics.pinned || 0));
+        add(strings.virtualClusters, number.format(result.diagnostics.virtualTopology?.clusters.length || 0));
+        add(strings.candidateGain, number.format(result.gain || 0));
+        for (const metric of ['labelOverlaps', 'deviceLabelOverlaps', 'groupOverlaps', 'boundary', 'edgeNode', 'edgeLabel', 'edgeForeignGroup', 'externalLength', 'externalAverage', 'gatewayDepth', 'displacement']) {
             add(strings[metric], `${number.format(metrics.before[metric])} → ${number.format(metrics.after[metric])}`);
         }
         add(metrics.after.exact ? strings.crossings : strings.crossingRate, metrics.after.exact
@@ -145,8 +148,11 @@ export function initLayout(cy, prepareState) {
         let status = '';
         if (!result.applicable) status = strings.conflict;
         else if (before && result.metrics.moved) status = strings.showingOriginal;
+        else if (state.mode === 'incremental' && state.candidates.some(item => item.warnings.some(warning => warning.code === 'no-incremental-targets')))
+            status = strings.noIncrementalTargets;
         else if (result.variant === 'original' && state.preferred === 0) status = strings.originalRecommended;
         else if (!result.metrics.moved) status = strings.noMovement;
+        else if (state.mode === 'incremental') status = strings.incrementalRecommendation;
         else if (metrics.after.edgeForeignGroup > metrics.before.edgeForeignGroup)
             status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
         else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate) status = strings.tradeoff;
@@ -184,6 +190,13 @@ export function initLayout(cy, prepareState) {
             list.append(orientation);
         }
         const names = new Map(state.topology.nodes.map(node => [node.id, node.name]));
+        for (const region of (diagnostics.gateways || []).slice(0, 20)) {
+            const line = document.createElement('p');
+            line.textContent = [groups.get(region.group) || region.group, strings.boundaryNodes,
+                region.ports.slice().sort((a, b) => b.weight - a.weight).slice(0, 5)
+                    .map(port => names.get(port.id) || port.id).join(', ')].join(' ');
+            list.append(line);
+        }
         for (const region of [...diagnostics.global || []].reverse().slice(0, 20)) {
             const line = document.createElement('p');
             const backbone = region.backbone.map(item => `${names.get(item.id) || item.id} (${number.format(item.confidence * 100)}%)`);
@@ -221,7 +234,7 @@ export function initLayout(cy, prepareState) {
         resetResult();
         const snapshotStarted = performance.now();
         const snapshot = capture(field('cards').checked);
-        state = { ...snapshot, background: placementBounds(), snapshotMs: performance.now() - snapshotStarted };
+        state = { ...snapshot, mode, background: placementBounds(), snapshotMs: performance.now() - snapshotStarted };
         state.area = topologyBounds(state.topology);
         preview.present(state.topology, null, state.area);
         let worker;
@@ -272,7 +285,8 @@ export function initLayout(cy, prepareState) {
                     const item = original.get(id), node = cy.getElementById(id);
                     if (!item || item.fixed || item.shape || !item.visible || !node.length || node.locked()
                         || ![after.x, after.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1e7)) throw new Error(strings.conflict);
-                    movement.push({ id, before: { x: item.x, y: item.y }, after });
+                    movement.push({ id, before: { x: item.x, y: item.y, unplaced: item.unplaced },
+                        after: { ...after, unplaced: false } });
                 }
                 if (!movement.length) return;
                 const operationId = window.crypto?.randomUUID?.() || `layout-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -284,7 +298,11 @@ export function initLayout(cy, prepareState) {
                         positions: movement.map(({ id, after }) => ({ id, ...after })) });
                     if (!active || cy.destroyed()) return;
                     cy.batch(() => {
-                        for (const { id, after } of movement) cy.getElementById(id).position(after);
+                        for (const { id, after: { x, y } } of movement) {
+                            const node = cy.getElementById(id);
+                            node.position({ x, y });
+                            node.data('unplaced', false);
+                        }
                     });
                     const moved = cy.collection(movement.map(({ id }) => cy.getElementById(id)));
                     updateGroupsForNodes(moved);

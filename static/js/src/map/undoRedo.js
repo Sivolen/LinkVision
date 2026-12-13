@@ -51,7 +51,8 @@ export function initUndoRedo(cy) {
         const positions = {};
         movableNodes.forEach(node => {
             const pos = node.position();
-            positions[node.id()] = { x: pos.x, y: pos.y };
+            positions[node.id()] = { x: pos.x, y: pos.y,
+                ...(!node.data('isShape') && { unplaced: node.data('unplaced') === true }) };
         });
         const viewport = { pan: cy.pan(), zoom: cy.zoom() };
 
@@ -117,12 +118,17 @@ export function initUndoRedo(cy) {
                 const node = cy.getElementById(id);
                 if (!node.length || node.data('isGroup') || node.locked()) return [];
                 const current = node.position();
-                if (current.x === pos.x && current.y === pos.y) return [];
-                previous.set(id, { ...current });
+                const hasFlag = typeof pos.unplaced === 'boolean';
+                if (current.x === pos.x && current.y === pos.y && (!hasFlag || pos.unplaced === (node.data('unplaced') === true))) return [];
+                previous.set(id, { ...current, unplaced: node.data('unplaced') === true });
                 return [{ id, ...pos }];
             });
             cy.batch(() => {
-                for (const { id, x, y } of updates) cy.getElementById(id).position({ x, y });
+                for (const { id, x, y, unplaced } of updates) {
+                    const node = cy.getElementById(id);
+                    node.position({ x, y });
+                    if (!node.data('isShape')) node.data('unplaced', unplaced === true);
+                }
             });
             if (state.links) {
                 cy.style().update();
@@ -142,7 +148,9 @@ export function initUndoRedo(cy) {
                         for (const { id, x, y } of updates) {
                             const node = cy.getElementById(id);
                             if (node.length && node.position('x') === x && node.position('y') === y) {
-                                node.position(previous.get(id));
+                                const { unplaced, ...coords } = previous.get(id);
+                                node.position(coords);
+                                if (!node.data('isShape')) node.data('unplaced', unplaced);
                             }
                         }
                     });

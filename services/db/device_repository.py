@@ -169,6 +169,7 @@ class DeviceRepository:
 
         device.pos_x = x
         device.pos_y = y
+        device.unplaced = False
         db.session.commit()
         return device
 
@@ -192,6 +193,7 @@ class DeviceRepository:
             if device:
                 device.pos_x = item.get("x", device.pos_x)
                 device.pos_y = item.get("y", device.pos_y)
+                device.unplaced = item.get("unplaced", False)
                 updated += 1
 
         db.session.commit()

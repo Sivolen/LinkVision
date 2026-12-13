@@ -318,6 +318,7 @@ export async function addDeviceToGraph(device) {
                 ips: device.ips || [],
                 type_id: device.type_id,
                 group_id: device.group_id,
+                unplaced: device.unplaced === true,
                 parent: groupParent, // Теперь это строка или undefined
                 monitoring_enabled: device.monitoring_enabled ? 'true' : 'false',
                 status: device.status || 'up',
@@ -570,6 +571,7 @@ export function updateDevicePositionInGraph(deviceId, x, y) {
     if (!node.length) return;
 
     node.position({ x, y });
+    node.data('unplaced', false);
     // Пересчитываем только рёбра и группы, затронутые перемещённым узлом.
     updateEdgeLabelsForNode(node);
     if (typeof window.updateEdgeCurves === 'function') window.updateEdgeCurves();
@@ -582,11 +584,12 @@ export function updateDevicePositionsInGraph(positions) {
 
     const changedNodes = [];
     cy.batch(() => {
-        positions.forEach(({ id, x, y }) => {
+        positions.forEach(({ id, x, y, unplaced }) => {
             if (!Number.isFinite(x) || !Number.isFinite(y)) return;
             const node = cy.getElementById(String(id));
             if (!node.length || node.data('isGroup') || node.data('isShape')) return;
             node.position({ x, y });
+            node.data('unplaced', unplaced === true);
             changedNodes.push(node);
         });
     });

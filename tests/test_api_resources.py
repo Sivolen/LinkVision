@@ -780,6 +780,33 @@ class TestDataValidation:
         assert resp.status_code == 403
 
 
+def test_incremental_placement_state_survives_reload_and_undo(app, client):
+    login(client, "testuser", "User123!")
+    map_id = get_map_id(app, "Own Map")
+    payload = {"map_id": map_id, "type_id": get_device_type_id(app), "x": 0, "y": 0}
+    placed = client.post("/api/device", json={**payload, "name": "Explicit origin"})
+    assert placed.status_code == 201
+    assert placed.get_json()["unplaced"] is False
+    pending = client.post("/api/device", json={**payload, "name": "Pending", "unplaced": True})
+    assert pending.status_code == 201
+    device_id = pending.get_json()["id"]
+
+    def placement_state():
+        response = client.get(f"/api/map/{map_id}/elements")
+        devices = (node["data"] for node in response.get_json()["nodes"])
+        return next(node["unplaced"] for node in devices if str(node["id"]) == str(device_id))
+
+    assert placement_state() is True
+    assert client.put(f"/api/device/{device_id}/position", json={"x": 120, "y": 140}).status_code == 200
+    assert placement_state() is False
+    position = {"id": device_id, "x": 0, "y": 0}
+    restore = {"operation": "layout", "positions": [{**position, "unplaced": True}]}
+    assert client.put("/api/devices/positions", json=restore).status_code == 200
+    assert placement_state() is True
+    assert client.put("/api/devices/positions", json={"positions": [position]}).status_code == 200
+    assert placement_state() is False
+
+
 def test_layout_rejects_locked_map_even_for_admin(app, client):
     login(client, "admin", "Admin123!")
     with app.app_context():

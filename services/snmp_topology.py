@@ -480,6 +480,7 @@ def apply(plan):
             x=(source.pos_x or 0) + 120 + (number % 5) * 100,
             y=(source.pos_y or 0) + 120 + (number // 5) * 100,
             commit=False,
+            unplaced=True,
             **options,
         )
         created.append(device)

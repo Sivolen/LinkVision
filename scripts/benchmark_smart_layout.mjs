@@ -163,4 +163,19 @@ if (reference) {
     await writeFile(join(out, 'preview-data.json'), JSON.stringify({
         topology: reference, results: { original: null, grid, cose, preserve, hybrid, full, ...(previous && { previous }) }, example: { topology, result },
     }));
+    const incNodes = [
+        ['west', 80, 160, false], ['east', 590, 160, false], ['access', 350, 60, false],
+        ['pending-a', 350, 300, true], ['pending-b', 365, 320, true], ['pending-c', 380, 340, true],
+    ].map(([id, x, y, unplaced]) => ({
+        id, x, y, unplaced, name: id, visible: true, w: 42, h: 38, iconW: 42, iconH: 38, labelW: 76,
+        color: unplaced ? '#ba6e31' : '#427cab',
+    }));
+    const incEdges = [['west', 'access'], ['east', 'access'], ['west', 'pending-a'], ['east', 'pending-c'],
+        ['pending-a', 'pending-b'], ['pending-b', 'pending-c']]
+        .map(([source, target], id) => ({ id, source, target, enabled: true }));
+    const incrementalTopology = { nodes: incNodes, groups: [], edges: incEdges };
+    const incremental = await calculateLayout({ topology: incrementalTopology, mode: 'incremental' }, { hierarchy, mesh });
+    await writeFile(join(out, 'incremental-preview.json'), JSON.stringify({
+        topology: incrementalTopology, renderOnly: true, results: { original: null, incremental },
+    }));
 }

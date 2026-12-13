@@ -130,6 +130,12 @@ def create_device():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify(error="Expected a JSON object"), 400
+    if "unplaced" in data and type(data["unplaced"]) is not bool:
+        return jsonify(error="unplaced must be a boolean"), 400
+    coordinate_presence = [data.get(axis) is not None for axis in ("x", "y")]
+    if any(coordinate_presence) and not all(coordinate_presence):
+        return jsonify(error="x and y must be provided together"), 400
+    provisional = data.get("unplaced", False) or not any(coordinate_presence)
 
     font_size = data.get("font_size")
     if font_size is not None and (
@@ -200,12 +206,13 @@ def create_device():
             name=data["name"],
             ips=ips,
             font_size=data.get("font_size"),
-            x=data.get("x", 100),
-            y=data.get("y", 100),
+            x=data["x"] if data.get("x") is not None else 100,
+            y=data["y"] if data.get("y") is not None else 100,
             group_id=data.get("group_id"),
             monitoring_enabled=data.get("monitoring_enabled", True),
             quality_profile_id=data.get("quality_profile_id") or None,
             commit=discovery_state is None,
+            unplaced=provisional or discovery_state is not None,
         )
 
         discovered_link = None
@@ -236,6 +243,7 @@ def create_device():
             "type_id": dev.type_id,
             "pos_x": dev.pos_x,
             "pos_y": dev.pos_y,
+            "unplaced": dev.unplaced,
             "status": dev.status,
             "monitoring_enabled": dev.monitoring_enabled,
             "group_id": dev.group_id,
@@ -280,6 +288,7 @@ def create_device():
                     "height": height,
                     "pos_x": dev.pos_x,
                     "pos_y": dev.pos_y,
+                    "unplaced": dev.unplaced,
                     "links": links,
                 }
             ),
@@ -637,7 +646,9 @@ def update_devices_positions():
         ):
             return jsonify({"error": "Invalid or duplicate device position"}), 400
         seen_ids.add(device_id)
-        valid_updates.append({"id": device_id, "x": x, "y": y})
+        if "unplaced" in item and type(item["unplaced"]) is not bool:
+            return jsonify(error="unplaced must be a boolean"), 400
+        valid_updates.append({"id": device_id, "x": x, "y": y, "unplaced": item.get("unplaced", False)})
 
     if not valid_updates:
         return jsonify({"error": "No valid updates"}), 400

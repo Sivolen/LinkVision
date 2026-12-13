@@ -1,5 +1,5 @@
 import { bodyRectangle, bounds, boxIndex, contains, crosses, rectangle, pack, score, spatialBalance, throughRectangle } from './packing.js';
-import { components, transitScores } from './topology.js';
+import { components, structuralStats, transitScores } from './topology.js';
 import { arrange, detectProfile } from './strategies.js';
 
 const weight = edge => 1 + Math.log2(Math.max(1, edge.physical || 1)) + (edge.speed >= 1e10 ? 1 : 0);
@@ -7,14 +7,23 @@ const weight = edge => 1 + Math.log2(Math.max(1, edge.physical || 1)) + (edge.sp
 export function extractBackbone(blocks, adjacency) {
     const flow = transitScores(adjacency), peak = Math.max(1, ...flow.values());
     const byId = new Map(blocks.map(block => [block.id, block]));
+    const structure = structuralStats([...adjacency.keys()], adjacency);
+    const articulations = new Set(structure.articulation);
+    const redundant = new Set(structure.biconnected.filter(part => part.length >= 3).flat());
+    const bridges = new Set(structure.bridges.flat());
+    const organized = blocks.some(block => block.group.some(item => item.group));
     return new Map(blocks.map(block => {
         const connections = adjacency.get(block.id);
-        const strength = [...connections.values()].reduce((sum, edge) => sum + weight(edge), 0);
+        const strength = [...connections.values()].reduce((sum, edge) => sum + 1 + (edge.speed >= 1e10 ? 0.5 : 0), 0);
         const transit = (flow.get(block.id) || 0) / peak;
         const regions = [...connections.keys()].filter(id => byId.get(id).group.some(item => item.group)).length;
         const through = connections.size >= 2 && transit > 0.22;
-        const core = block.backbone || through && (regions >= 2 || connections.size >= 3);
-        return [block.id, { priority: strength + transit * 4 + regions * 2, core,
+        const transitLinks = [...connections.keys()].filter(id => byId.get(id).backbone || adjacency.get(id).size > 1).length;
+        const resilientTransit = transitLinks >= 2 && (redundant.has(block.id) || articulations.has(block.id) && bridges.has(block.id));
+        const evidence = regions >= 2 || (organized ? connections.size >= 3 : resilientTransit);
+        const core = block.backbone || through && evidence;
+        const attachmentStrength = organized ? [...connections.values()].reduce((sum, edge) => sum + weight(edge), 0) : strength;
+        return [block.id, { priority: attachmentStrength + transit * 4 + regions * 2, core, resilientTransit,
             confidence: block.backbone ? 0.9 : through ? Math.min(0.85, 0.5 + transit * 0.35) : 0 }];
     }));
 }
@@ -214,11 +223,23 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
         const count = Math.max(1, routes.length);
         const scale = Math.max(gap, Math.sqrt(area.w * area.h / blocks.length));
         const balance = spatialBalance(boxes, area);
+        const cores = blocks.filter(block => rank.get(block.id).core && connected.get(block.id).length);
+        const regions = blocks.filter(block => connected.get(block.id).length && block.group.some(item => item.group));
+        const centroid = items => {
+            const weight = items.reduce((sum, item) => sum + Math.sqrt(item.w * item.h), 0);
+            return items.reduce((point, item) => {
+                const p = points.get(item.id), f = Math.sqrt(item.w * item.h) / weight;
+                return { x: point.x + p.x * f, y: point.y + p.y * f };
+            }, { x: 0, y: 0 });
+        };
+        const b = centroid(cores), r = centroid(regions);
+        const backboneOffset = cores.length && regions.length ? Math.hypot(b.x - r.x, b.y - r.y) / Math.hypot(area.w, area.h) : 0;
         const cost = length * weights.length / count + diagonal * 0.17 / count + corridor * weights.corridor * gap / count
             + crossing * weights.crossing * gap / Math.max(1, Math.sqrt(pairs.length))
             + weights.area * scale * (1 + 0.22 * Math.max(0, aspect - 2.3) + 0.65 * balance - 0.22 * density)
+            + scale * Math.max(0, backboneOffset - 0.38) * (preserveStructure ? 0.05 : 0.18)
             + (preserveStructure ? displacement * 0.9 / blocks.length : 0);
-        return { cost, corridor, crossing, length, balance, displacement, width: area.w, height: area.h };
+        return { cost, corridor, crossing, length, balance, backboneOffset, displacement, width: area.w, height: area.h };
     }
     let best, metrics, method, trials = 0, accepted = 0;
     const audit = [];

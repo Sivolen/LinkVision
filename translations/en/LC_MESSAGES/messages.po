@@ -2538,3 +2538,21 @@ msgstr "Compound force"
 
 msgid "Перестановка соседних сегментов"
 msgstr "Swap neighbouring segments"
+
+msgid "Нет новых или выбранных устройств для расстановки. Добавьте устройства либо выделите объекты, которые необходимо разместить."
+msgstr "There are no new or selected devices to arrange. Add devices or select the devices you want to place."
+
+msgid "Размещены новые или выбранные устройства. Остальные устройства остаются на месте."
+msgstr "New or selected devices were placed. Other devices remain in place."
+
+msgid "Вычислительные кластеры:"
+msgstr "Computed clusters:"
+
+msgid "Изменение оценки:"
+msgstr "Score change:"
+
+msgid "Средняя длина межгрупповой связи:"
+msgstr "Mean inter-group link length:"
+
+msgid "Глубина входа связей в группы:"
+msgstr "Link penetration into groups:"

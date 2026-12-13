@@ -235,6 +235,37 @@ export function analyzeUnorganized(graph, roles) {
     return { clusters, backbone, components: parts.map(part => part.length), bridgeCount: bridges.length };
 }
 
+export function groupGateways(graph, roles, positions, frames) {
+    const parents = new Map(), result = new Map();
+    for (const item of graph.postorder.slice().reverse()) {
+        parents.set(item.id, new Set(item.parent == null ? [] : [...parents.get(item.parent), item.parent]));
+    }
+    for (const edge of graph.pairs) {
+        for (const [source, target] of [[edge.source, edge.target], [edge.target, edge.source]]) {
+            const node = graph.nodes.get(source), peer = graph.nodes.get(target);
+            if (!node || !peer || node.visible === false || peer.visible === false) continue;
+            const to = positions.get(target) || peer;
+            for (const groupId of parents.get(source)) {
+                if (parents.get(target).has(groupId)) continue;
+                const frame = frames.get(groupId) || graph.groups.get(groupId);
+                const dx = to.x - frame.x, dy = to.y - frame.y;
+                const side = Math.abs(dx) / Math.max(1, frame.w) >= Math.abs(dy) / Math.max(1, frame.h)
+                    ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top');
+                if (!result.has(groupId)) result.set(groupId, new Map());
+                const ports = result.get(groupId);
+                if (!ports.has(source)) ports.set(source, { id: source, sides: {}, groups: new Set(), backbone: new Set(), weight: 0 });
+                const port = ports.get(source), weight = 1 + Math.log2(Math.max(1, edge.physical)) + (edge.speed >= 1e10 ? 1 : 0);
+                port.sides[side] = (port.sides[side] || 0) + weight;
+                port.weight += weight;
+                if (peer.parent != null) port.groups.add(peer.parent);
+                if (['Core', 'Spine', 'Transit', 'Border'].includes(roles[target]?.role) && roles[target].confidence >= 0.65) port.backbone.add(target);
+            }
+        }
+    }
+    return [...result].map(([group, ports]) => ({ group, ports: [...ports.values()].map(port =>
+        ({ ...port, groups: [...port.groups], backbone: [...port.backbone] })) }));
+}
+
 export function structuralStats(ids, adjacency) {
     const level = new Map(), low = new Map(), articulation = new Set(), bridges = [], biconnected = [], pending = [];
     let tick = 0;

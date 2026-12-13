@@ -173,6 +173,29 @@ async function image(name, canvas) {
         window.currentMapId = 2;
         cleanup();
         check('map switch terminates preview without another write', !dialog.open && writes === 4);
+        window.currentMapId = 1;
+        initLayout(cy, prepareState);
+        open();
+        await until(() => dialog.open);
+        field('scope').value = 'all';
+        field('mode').value = 'incremental';
+        field('mode').dispatchEvent(new Event('change'));
+        field('calculate').click();
+        await until(() => field('status').textContent === dialog.dataset.noIncrementalTargets);
+        check('incremental with no targets explains the no-op and disables apply', field('apply').disabled && writes === 4);
+        const placed = JSON.stringify(cy.nodes().filter(node => node.id() !== '4').map(node => node.position()));
+        cy.$id('4').data('unplaced', true);
+        field('calculate').click();
+        await until(() => !field('apply').disabled);
+        field('apply').click();
+        await until(() => !dialog.open);
+        check('incremental applies only the pending device', writes === 5 && cy.$id('4').data('unplaced') === false
+            && JSON.stringify(cy.nodes().filter(node => node.id() !== '4').map(node => node.position())) === placed);
+        await window.undo();
+        check('undo restores the pending placement flag', cy.$id('4').data('unplaced') === true);
+        await window.redo();
+        check('redo clears the pending placement flag', cy.$id('4').data('unplaced') === false);
+        cleanup();
         const stored = await fetch('/reference');
         if (stored.ok) {
             const bundle = await stored.json(), topology = bundle.topology;
@@ -266,7 +289,7 @@ const server = createServer(async (req, res) => {
         for await (const chunk of req) buffers.push(chunk);
         res.writeHead(204).end();
         complete(JSON.parse(Buffer.concat(buffers)));
-    } else if (req.method === 'POST' && /^\/image\/((original|previous|recommended|(?:pre|post)-orientation|(?:previous-|full-)?(?:hybrid|full|preserve|crossings|structure|compact|backbone|layered|multiCenter|force))(-fit)?|grid|cose|hybrid-dark|ring|skeleton)$/.test(req.url)) {
+    } else if (req.method === 'POST' && /^\/image\/((original|incremental|previous|recommended|(?:pre|post)-orientation|(?:previous-|full-)?(?:hybrid|full|preserve|crossings|structure|compact|backbone|layered|multiCenter|force))(-fit)?|grid|cose|hybrid-dark|ring|skeleton)$/.test(req.url)) {
         const buffers = [];
         for await (const chunk of req) buffers.push(chunk);
         await writeFile(join(out, `${basename(req.url)}.png`), Buffer.concat(buffers));

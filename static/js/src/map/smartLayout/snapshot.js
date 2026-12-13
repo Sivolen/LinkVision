@@ -37,7 +37,7 @@ export function captureTopology(cy, pins, includeCards, membership = {}) {
             }
             nodes.push(item);
         }
-        signature.push([id, item.parent, pos.x, pos.y, iconW, iconH, visible, fixed, item.collapsed, item.name, item.role, item.type, item.layers]);
+        signature.push([id, item.parent, pos.x, pos.y, iconW, iconH, visible, fixed, item.collapsed, item.unplaced, item.name, item.role, item.type, item.layers]);
     }
     const edges = cy.edges().sort((a, b) => a.id().localeCompare(b.id(), 'en')).map(edge => {
         const d = edge.data(), snmp = getSnmpEdgeView(edge);
@@ -59,6 +59,17 @@ export function captureTopology(cy, pins, includeCards, membership = {}) {
 }
 
 export function topologyBounds(topology, result) {
-    const items = [...topology.groups, ...topology.nodes].filter(item => item.visible);
-    return bounds(items.map(item => rectangle(result?.groupBounds[item.id] || item, result?.positions[item.id] || result?.groupBounds[item.id] || item)), 36);
+    const groups = topology.groups.filter(item => item.visible)
+        .map(item => rectangle(result?.groupBounds?.[item.id] || item));
+    const devices = topology.nodes.filter(item => item.visible).flatMap(item => {
+        const point = result?.positions?.[item.id] || item;
+        const w = item.iconW || item.w, h = item.iconH || item.h;
+        const body = rectangle({ w, h }, point);
+        const labelW = item.label?.w || item.labelW;
+        if (!labelW || (item.shape && !item.portal)) return [body];
+        return [body, rectangle({ w: labelW, h: item.label?.h || 16 }, {
+            x: point.x + (item.label?.x || 0), y: point.y + (item.label?.y ?? h / 2 + 12),
+        })];
+    });
+    return bounds([...groups, ...devices], 36);
 }

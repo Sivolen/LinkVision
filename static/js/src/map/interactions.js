@@ -294,13 +294,18 @@ function persistDrag(cy, moved, target, original, prepareState) {
     const shapePositions = shapes.map(node => ({ id: parseRawId(node.id()), ...node.position() }));
     const group = target.data('isGroup') || moved.length > 1;
     const description = group ? 'Перемещение группы' : shapes.length ? 'Перемещение фигуры' : 'Перемещение устройства';
-    const movement = moved.map(node => ({ id: node.id(), before: original.get(node), after: { ...node.position() } }));
+    const movement = moved.map(node => {
+        const device = !node.data('isShape') && !node.data('isGroup');
+        return { id: node.id(), before: { ...original.get(node), ...(device && { unplaced: node.data('unplaced') === true }) },
+            after: { ...node.position(), ...(device && { unplaced: false }) } };
+    });
     const record = prepareState(description, movement);
     const operationMapId = window.currentMapId;
     enqueuePositionWrite(async () => {
         beginSelfUpdate();
         try {
             const writes = shapePositions.map(({ id, x, y }) => putPosition(`/api/shape/${id}`, { x, y }));
+            const deviceWriteIndex = writes.length;
             if (positions.length === 1 && !group) {
                 const { id, x, y } = positions[0];
                 writes.push(putPosition(`/api/device/${id}/position`, { x, y }));
@@ -310,6 +315,9 @@ function persistDrag(cy, moved, target, original, prepareState) {
                 writes.push(putPosition('/api/devices/positions', { positions, operation_id: operationId }));
             }
             const results = await Promise.allSettled(writes);
+            if (positions.length && results[deviceWriteIndex]?.status === 'fulfilled' && !cy.destroyed()) {
+                cy.batch(() => devices.forEach(node => node.data('unplaced', false)));
+            }
             const failure = results.find(result => result.status === 'rejected');
             if (failure) throw failure.reason;
             if (!cy.destroyed() && String(window.currentMapId) === String(operationMapId)) record();

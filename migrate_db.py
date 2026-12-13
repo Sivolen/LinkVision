@@ -300,6 +300,8 @@ def _ensure_supported_schema_objects(conn):
             conn.execute(text("ALTER TABLE map_shape ADD COLUMN portal_shape VARCHAR(12)"))
     if "acknowledged" not in _columns(conn, "device"):
         conn.execute(text("ALTER TABLE device ADD COLUMN acknowledged BOOLEAN NOT NULL DEFAULT 0"))
+    if "unplaced" not in _columns(conn, "device"):
+        conn.execute(text("ALTER TABLE device ADD COLUMN unplaced BOOLEAN NOT NULL DEFAULT 0"))
 
 
 def _require_base_tables(conn):

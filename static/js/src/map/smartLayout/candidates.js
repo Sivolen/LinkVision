@@ -10,10 +10,11 @@ function qualityDelta(result, mode) {
     const local = 0.32 * relative('overlaps', 4) + 0.14 * relative('labelOverlaps', 4)
         + 0.14 * relative('deviceLabelOverlaps', 4) + 0.25 * relative('localCrossings', 12)
         + 0.05 * relative('crossings', 12) + 0.10 * relative('spread', 1);
-    const global = 0.25 * relative('externalCrossings', 8) + 0.15 * relative('externalLength')
+    const global = 0.20 * relative('externalCrossings', 8) + 0.14 * relative('externalLength')
         + 0.16 * relative('edgeForeignGroup', 8) + 0.06 * relative('edgeNode', 10) + 0.03 * relative('edgeLabel', 8)
-        + 0.10 * relative('externalDiagonal') + 0.10 * relative('balance', 0.4)
-        + 0.06 * relative('aspect', 2) + 0.09 * relative('area');
+        + 0.06 * relative('externalDiagonal') + 0.09 * relative('balance', 0.4)
+        + 0.05 * relative('aspect', 2) + 0.06 * relative('area')
+        + 0.10 * relative('gatewayDepth', 0.2) + 0.05 * relative('groupAspect', 0.2);
     const globalWeight = mode === 'preserve' ? 0.3 : 0.7;
     const excessCorridors = Math.max(0, after.edgeForeignGroup - before.edgeForeignGroup) / Math.max(8, after.edgeForeignGroup);
     return (1 - globalWeight) * local + globalWeight * global - 0.10 * excessCorridors
@@ -64,7 +65,7 @@ export async function generateCandidates(request, alternatives, engines) {
         if (hasOriginal && !candidates.length) {
             const { before, fixed, moved, groups } = result.metrics;
             candidates.push({ variant: 'original', gain: 0, positions: {}, groupBounds: {}, applicable: true,
-                metrics: { before, after: before, moved: 0, fixed: moved + fixed, groups },
+                metrics: { before, after: before, moved: 0, fixed: moved + fixed, groups, pinned: result.metrics.pinned },
                 strategies: [], detectedTopology: [], warnings: [], diagnostics: { totalMs: 0 } });
             preferred = 0;
         }
@@ -77,7 +78,7 @@ export async function generateCandidates(request, alternatives, engines) {
         const { before, after } = result.metrics;
         const degradesRoutes = after.edgeForeignGroup > before.edgeForeignGroup
             && after.crossings > before.crossings + Math.max(12, before.crossings * 0.18);
-        if (result.applicable && result.metrics.moved && (preferred < 0
+        if (result.applicable && result.metrics.moved && (request.mode === 'incremental' || preferred < 0
             || (!hasOriginal || !degradesRoutes) && gain > candidates[preferred].gain + 0.002)) {
             preferred = candidates.length - 1;
         }

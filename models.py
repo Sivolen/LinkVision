@@ -99,6 +99,7 @@ class Device(db.Model):
     font_size = db.Column(db.Integer, nullable=True)
     pos_x = db.Column(db.Float, default=0)
     pos_y = db.Column(db.Float, default=0)
+    unplaced = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     status = db.Column(db.String(10), default="up")
     last_check = db.Column(db.DateTime, default=datetime.now)
     group_id = db.Column(db.Integer, db.ForeignKey("group.id"), index=True)
