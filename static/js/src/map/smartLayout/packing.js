@@ -59,7 +59,7 @@ export function boxIndex(cellSize = 192) {
     };
 }
 
-export function pack(items, proposed, limit, gap, grid = 0) {
+export function pack(items, proposed, limit, gap, grid = 0, policy) {
     const gridPoint = point => grid ? { x: Math.round(point.x / grid) * grid, y: Math.round(point.y / grid) * grid } : point;
     const occupied = boxIndex();
     const result = new Map();
@@ -67,11 +67,15 @@ export function pack(items, proposed, limit, gap, grid = 0) {
         occupied.insert(rectangle(item, item, gap / 4));
         result.set(item.id, { x: item.x, y: item.y });
     }
-    const size = bounds(items.map(item => rectangle(item)), gap);
+    const size = bounds(items.map(item => rectangle(item, policy && !item.fixed ? proposed.get(item.id) || item : item)), gap);
     const moving = items.filter(item => !item.fixed).sort((a, b) => (b.priority || 0) - (a.priority || 0) || b.w * b.h - a.w * a.h);
     let overflowY = size.y - size.h / 2;
     for (const item of moving) {
-        const at = proposed.get(item.id) || item;
+        const desired = proposed.get(item.id) || item;
+        const at = policy && limit ? {
+            x: Math.max(limit.x1 + item.w / 2, Math.min(limit.x2 - item.w / 2, desired.x)),
+            y: Math.max(limit.y1 + item.h / 2, Math.min(limit.y2 - item.h / 2, desired.y)),
+        } : desired;
         const test = point => {
             const snapped = gridPoint(point);
             const box = rectangle(item, snapped);
@@ -79,6 +83,22 @@ export function pack(items, proposed, limit, gap, grid = 0) {
         };
         let point = test(at);
         const stepX = item.w / 2 + gap, stepY = item.h / 2 + gap;
+        if (policy && !point) {
+            // Try nearby repairs in order of movement and link cost, with a
+            // smaller first step than the generic rectangle packer.
+            const candidates = [];
+            for (const fraction of [0.25, 0.5, 1, 1.65, 2.5, 4]) {
+                for (const [x, y] of [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]]) {
+                    const candidate = test({ x: at.x + x * stepX * fraction, y: at.y + y * stepY * fraction });
+                    if (candidate) candidates.push(candidate);
+                }
+                if (candidates.length >= 4) break;
+            }
+            const cost = point => Math.hypot(point.x - desired.x, point.y - desired.y)
+                + (policy.cost?.(item, point, result) || 0);
+            candidates.sort((a, b) => cost(a) - cost(b));
+            point = candidates[0];
+        }
         for (let ring = 1; !point && ring <= 7; ring++) {
             for (let d = -ring; !point && d <= ring; d++) {
                 for (const [x, y] of [[ring, d], [-ring, d], [d, ring], [d, -ring]]) {
@@ -87,7 +107,7 @@ export function pack(items, proposed, limit, gap, grid = 0) {
                 }
             }
         }
-        point ||= test(item);
+        if (!policy) point ||= test(item);
         if (!point && !limit) {
             const x = size.x + size.w / 2 + item.w / 2 + gap + grid;
             for (let attempt = 0; !point && attempt < 32; attempt++) {
@@ -224,7 +244,7 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
         return { source, target, segments, external, distance };
     });
     const exact = lines.length <= 700;
-    let crossings = 0, tested = 0, externalCrossings = 0, externalTested = 0;
+    let crossings = 0, tested = 0, externalCrossings = 0, externalTested = 0, localCrossings = 0;
     let edgeNode = 0, edgeLabel = 0, edgeForeignGroup = 0, inspectedEdges = 0, lengthVariance = 0;
     const mean = length / Math.max(1, lines.length);
     const inspectStride = Math.max(1, Math.ceil(lines.length / 900));
@@ -254,14 +274,18 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
             if (a.source === b.source || a.source === b.target || a.target === b.source || a.target === b.target) continue;
             tested++;
             if (a.external && b.external) externalTested++;
-            if (a.segments.some(([p, q]) => b.segments.some(([r, s]) => crosses(p, q, r, s)))) {
+            const hit = a.segments.length === 1 && b.segments.length === 1
+                ? crosses(a.segments[0][0], a.segments[0][1], b.segments[0][0], b.segments[0][1])
+                : a.segments.some(([p, q]) => b.segments.some(([r, s]) => crosses(p, q, r, s)));
+            if (hit) {
                 crossings++;
                 if (a.external && b.external) externalCrossings++;
+                if (!a.external && !b.external) localCrossings++;
             }
         }
     }
     return { overlaps, fixedOverlaps, labelOverlaps, deviceLabelOverlaps, groupOverlaps, boundary,
-        crossings, crossingRate: tested ? crossings / tested : 0, tested, exact,
+        crossings, localCrossings, crossingRate: tested ? crossings / tested : 0, tested, exact,
         externalCrossings, externalTested, edgeNode, edgeLabel, edgeForeignGroup, inspectedEdges, externalDiagonal,
         balance: spatialBalance(layoutBoxes, area),
         length, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,

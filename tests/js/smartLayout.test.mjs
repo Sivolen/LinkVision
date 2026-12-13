@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateLayout } from '../../static/js/src/map/smartLayout/calculate.js';
+import { calculateLayout, layoutPreparedTopology } from '../../static/js/src/map/smartLayout/calculate.js';
 import { components, networkRoles, normalize, structuralStats } from '../../static/js/src/map/smartLayout/topology.js';
 import { detectProfile } from '../../static/js/src/map/smartLayout/strategies.js';
 import ELK from "elkjs/lib/elk.bundled.js";
@@ -8,11 +8,66 @@ import { createHierarchy, mesh } from '../../static/js/src/map/smartLayout/engin
 import { score } from '../../static/js/src/map/smartLayout/packing.js';
 import { generateCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
 import { orientGroups } from '../../static/js/src/map/smartLayout/backbone.js';
+import { zeroStateTopology } from './fixtures/zeroStateTopology.mjs';
 
 const hierarchy = createHierarchy(new ELK());
 const node = (id, x = 0, y = 0, props = {}) => ({ id, x, y, w: 40, h: 36, ...props });
 const graph = (nodes, pairs, groups = []) => ({ nodes, groups, edges: pairs.map(([source, target], id) => ({ id, source, target })) });
 const run = (topology, request = {}) => calculateLayout({ topology, mode: 'full', ...request }, { hierarchy, mesh });
+
+for (const count of [100, 400, 1000]) {
+    test(`zero-state places ${count} ungrouped devices without coordinates or roles`, async () => {
+        const topology = zeroStateTopology(count);
+        const original = JSON.stringify(topology);
+        const result = await layoutPreparedTopology(topology, { hierarchy, mesh }, { seed: 70 });
+        const inferred = result.diagnostics.virtualTopology;
+        assert.ok(result.applicable, JSON.stringify(result.warnings));
+        assert.equal(Object.keys(result.positions).length, count);
+        assert.equal(result.metrics.after.overlaps, 0);
+        assert.deepEqual(result.groupBounds, {});
+        assert.equal(inferred.components.length, count / 100);
+        assert.ok(inferred.clusters.length > 1);
+        assert.ok(inferred.backbone.length > 1);
+        assert.ok(result.diagnostics.global.some(entry => entry.links && entry.blocks < count));
+        assert.ok(result.roles['node-1'].role !== 'Core');
+        assert.equal(JSON.stringify(topology), original);
+    });
+}
+
+test('zero-state equivalent inputs include an all-zero coordinate snapshot', async () => {
+    const topology = zeroStateTopology(100);
+    const coincident = { ...topology, nodes: topology.nodes.map(item => ({ ...item, x: 0, y: 0 })) };
+    const first = await layoutPreparedTopology(topology, { hierarchy, mesh });
+    const second = await layoutPreparedTopology(coincident, { hierarchy, mesh });
+    assert.ok(first.applicable && second.applicable);
+    for (const { id } of topology.nodes) {
+        assert.deepEqual(second.positions[id] || { x: 0, y: 0 }, first.positions[id]);
+    }
+    const plan = await generateCandidates({ topology, mode: 'full' }, true, { hierarchy, mesh });
+    assert.ok(plan.candidates[plan.preferred].applicable);
+    assert.ok(plan.candidates.every(candidate => candidate.variant !== 'original'));
+});
+
+test('zero-state preserves user groups and does not infer a backbone from a star hub', async () => {
+    const topology = zeroStateTopology(100);
+    topology.groups = [{ id: 'existing' }];
+    topology.nodes.slice(0, 20).forEach(item => { item.parent = 'existing'; });
+    const result = await layoutPreparedTopology(topology, { hierarchy, mesh });
+    assert.ok(result.applicable, JSON.stringify(result.warnings));
+    assert.deepEqual(Object.keys(result.groupBounds), ['existing']);
+    const grouped = new Set(topology.nodes.slice(0, 20).map(item => item.id));
+    assert.ok(result.diagnostics.virtualTopology.clusters.flat().every(id => !grouped.has(id)));
+    const star = {
+        nodes: Array.from({ length: 10 }, (_, id) => ({ id })),
+        edges: Array.from({ length: 9 }, (_, i) => ({ source: 0, target: i + 1 })),
+    };
+    const starResult = await layoutPreparedTopology(star);
+    assert.ok(starResult.applicable);
+    assert.equal(starResult.roles[0].role, 'Hub');
+    assert.deepEqual(starResult.diagnostics.virtualTopology.backbone, []);
+    assert.equal(normalize(star, { prepared: true }).pairs.length, 9);
+    await assert.rejects(() => layoutPreparedTopology(star, undefined, { constraints: { pinned: [0] } }), /unplaced-pin/);
+});
 
 test('normalizes physical parallels, loops and disconnected devices', () => {
     const topology = graph(['a', 'b', 'c', 'd'].map(id => node(id)), [['a', 'a'], ['a', 'b'], ['b', 'a'], ['b', 'c']]);
@@ -207,4 +262,62 @@ test('the contracted ring keeps distinct groups and records both attachment devi
     assert.equal(root.ports.length, 2 * groups.length);
     assert.equal(plan.strategies.find(item => item.backbone)?.profile, 'ring');
     assert.equal(plan.metrics.after.groupOverlaps, 0);
+});
+
+test('Backbone First has the same full composition from five coordinate distributions', async () => {
+    const groups = [
+        node('zone-a', -220, -100, { group: true, w: 400, h: 300 }),
+        node('zone-b', 380, 100, { group: true, w: 320, h: 270 }),
+        node('sub', -210, -105, { group: true, parent: 'zone-a', w: 250, h: 200 }),
+        node('inner', -210, -100, { group: true, parent: 'sub', w: 120, h: 110 }),
+    ];
+    const devices = [
+        node('a', -215, -120, { parent: 'inner', role: 'Core' }),
+        node('a1', -215, -80, { parent: 'inner' }), node('a2', -130, -120, { parent: 'sub' }),
+        node('a3', -350, -90, { parent: 'zone-a' }),
+        node('b', 320, 80, { parent: 'zone-b', role: 'Core' }), node('b1', 440, 130, { parent: 'zone-b' }),
+        node('core', 60, 10, { role: 'Core' }), node('out', 80, 260),
+        node('free', 890, 900),
+    ];
+    const topology = graph(devices, [['a', 'a1'], ['a', 'a2'], ['a', 'a3'], ['b', 'b1'],
+        ['a', 'core'], ['b', 'core'], ['a', 'b'], ['core', 'out']], groups);
+    const positionSets = [
+        item => item,
+        (item, i) => ({ ...item, x: (i * 197 % 89) * 70, y: (i * 31 % 53) * 73 }),
+        (item, i) => ({ ...item, x: (i % 5) * 150, y: Math.floor(i / 5) * 120 }),
+        item => ({ ...item, x: -item.x, y: item.y }),
+        item => ({ ...item, x: item.x * 17, y: item.y * 0.13 }),
+    ];
+    let expected;
+    for (const transform of positionSets) {
+        const input = { ...topology, nodes: devices.map(transform), groups: groups.map((item, index) => transform(item, index + devices.length)) };
+        const result = await run(input, { seed: 70, settings: { strategy: 'backbone-first' } });
+        assert.ok(result.applicable, JSON.stringify(result.warnings));
+        const actual = [...input.nodes.map(item => result.positions[item.id] || item), ... Object.values(result.groupBounds)]
+            .map(({ x, y }) => [Math.round(x * 1000), Math.round(y * 1000)]);
+        if (expected) assert.deepEqual(actual, expected);
+        else expected = actual;
+    }
+});
+
+test('pinned descendant and manual route are diagnosed without suppressing safe previews', async () => {
+    const groups = [
+        node('outer', 0, 0, { group: true, w: 700, h: 500 }),
+        node('inner', 0, 0, { group: true, parent: 'outer', w: 450, h: 280 }),
+    ];
+    const topology = graph([
+        node('core', 0, 0, { parent: 'inner', role: 'Core', fixed: true }),
+        node('leaf', 115, 10, { parent: 'inner' }), node('outside', 600, 100),
+    ], [['core', 'leaf'], ['core', 'outside']], groups);
+    topology.edges[1].manual = { mode: 'segments', points: [{ weight: 0.4, distance: 18 }] };
+    const plan = await run(topology, { settings: { audit: true } });
+    assert.ok(plan.applicable);
+    assert.equal(plan.positions.core, undefined);
+    for (const id of ['outer', 'inner']) {
+        const row = plan.diagnostics.fixedGroups.find(item => item.id === id);
+        assert.ok(row.reasons.includes('fixed-descendant'));
+        assert.equal(row.pinnedDevices, 1);
+        assert.equal(row.manual, true);
+    }
+    assert.ok(plan.diagnostics.stages.sectionPacking.length);
 });

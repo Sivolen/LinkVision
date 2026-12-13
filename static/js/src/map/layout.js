@@ -147,6 +147,8 @@ export function initLayout(cy, prepareState) {
         else if (before && result.metrics.moved) status = strings.showingOriginal;
         else if (result.variant === 'original' && state.preferred === 0) status = strings.originalRecommended;
         else if (!result.metrics.moved) status = strings.noMovement;
+        else if (metrics.after.edgeForeignGroup > metrics.before.edgeForeignGroup)
+            status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
         else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate) status = strings.tradeoff;
         message(status, !result.applicable);
         toggleBusy(false);
@@ -186,7 +188,8 @@ export function initLayout(cy, prepareState) {
             const line = document.createElement('p');
             const backbone = region.backbone.map(item => `${names.get(item.id) || item.id} (${number.format(item.confidence * 100)}%)`);
             line.textContent = [strings.globalLayout, groups.get(region.scope) || strings.rootSegment,
-                display(region.method), `${strings.layoutTrials} ${region.trials}`, `${strings.layoutAccepted} ${region.accepted}`,
+                display(region.strategy), display(region.method),
+                `${strings.layoutTrials} ${region.trials}`, `${strings.layoutAccepted} ${region.accepted}`,
                 `${strings.boundaryNodes} ${region.ports.length}`,
                 backbone.length && `${strings.backboneNodes} ${backbone.slice(0, 12).join(', ')}`].filter(Boolean).join(' · ');
             list.append(line);

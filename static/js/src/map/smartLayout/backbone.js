@@ -1,5 +1,6 @@
 import { bodyRectangle, bounds, boxIndex, contains, crosses, rectangle, pack, score, spatialBalance, throughRectangle } from './packing.js';
-import { transitScores } from './topology.js';
+import { components, transitScores } from './topology.js';
+import { arrange, detectProfile } from './strategies.js';
 
 const weight = edge => 1 + Math.log2(Math.max(1, edge.physical || 1)) + (edge.speed >= 1e10 ? 1 : 0);
 
@@ -20,26 +21,157 @@ export function extractBackbone(blocks, adjacency) {
 
 const translate = (point, offset) => ({ x: point.x + offset.x, y: point.y + offset.y });
 
-export function placeBackbone(blocks, initial, routes, rank, options, mode, limit, obstacles = []) {
+function induced(items, adjacency) {
+    const ids = new Set(items.map(item => item.id));
+    return new Map(items.map(item => [item.id, new Map([...adjacency.get(item.id)].filter(([id]) => ids.has(id)))]));
+}
+
+export async function planBackbone(blocks, adjacency, routes, rank, options, engines, limit) {
+    const byId = new Map(blocks.map(block => [block.id, block]));
+    const points = new Map(), diagnostics = [];
+    const direction = options.orientation === 'horizontal';
+    const anchor = limit ? { x: (limit.x1 + limit.x2) / 2, y: (limit.y1 + limit.y2) / 2 } : { x: 0, y: 0 };
+    const links = new Map(blocks.map(block => [block.id, []]));
+    for (const link of routes) {
+        links.get(link.source).push({ id: link.target, from: link.from, to: link.to, strength: weight(link) });
+        links.get(link.target).push({ id: link.source, from: link.to, to: link.from, strength: weight(link) });
+    }
+    const groups = components(blocks.map(item => item.id), adjacency).sort((a, b) => b.length - a.length);
+    const rowWidth = Math.max(options.groupGap * 8, Math.sqrt(blocks.reduce((sum, block) =>
+        sum + (block.w + options.groupGap) * (block.h + options.groupGap), 0)) * 1.6);
+    let shelfX = 0, shelfY = 0, shelfHeight = 0;
+    for (const part of groups) {
+        const members = part.map(id => byId.get(id)), graph = induced(members, adjacency);
+        const roles = Object.fromEntries(members.filter(item => item.backbone)
+            .map(item => [item.id, { role: 'Core', confidence: rank.get(item.id).confidence }]));
+        const profile = detectProfile(members, graph, roles);
+        const core = members.filter(item => rank.get(item.id).core || item.fixed);
+        if (profile === 'ring' || profile === 'leaf-spine') core.splice(0, core.length, ...members);
+        const skeleton = new Set(core.map(item => item.id));
+        if (core.length > 1 && skeleton.size < members.length) {
+            // Keep the transit path to each chosen centre, then retain all
+            // actual links among those vertices, including redundant paths.
+            const predecessor = new Map([[core[0].id, null]]), queue = [core[0].id];
+            for (let i = 0; i < queue.length; i++) {
+                const id = queue[i];
+                for (const next of graph.get(id).keys()) {
+                    if (predecessor.has(next)) continue;
+                    predecessor.set(next, id); queue.push(next);
+                }
+            }
+            for (const member of core) {
+                for (let id = predecessor.get(member.id); id != null && !skeleton.has(id); id = predecessor.get(id)) skeleton.add(id);
+            }
+        }
+        const strategy = options.strategy;
+        const compound = strategy === 'compound-layered' || strategy === 'compound-force' || !skeleton.size;
+        const trunk = compound ? members : members.filter(item => skeleton.has(item.id));
+        const trunkGraph = induced(trunk, graph);
+        const trunkProfile = detectProfile(trunk, trunkGraph, roles);
+        const use = strategy === 'compound-layered' ? 'hierarchy' : strategy === 'compound-force'
+            || strategy === 'multi-center' && trunk.length >= 4 && ['hierarchy', 'mesh'].includes(trunkProfile)
+            ? 'mesh' : trunkProfile;
+        const began = performance.now();
+        const engine = { profile: use, planned: use, backbone: true };
+        const local = await arrange(trunk, trunkGraph, use, roles,
+            { ...options, gap: options.groupGap, levelGap: Math.max(options.groupGap * 2, options.levelGap), respectTiers: false, engineRun: engine }, engines);
+        const fixed = members.filter(block => block.fixed);
+        const center = bounds(trunk.map(block => rectangle(block, local.get(block.id))));
+        const fixedSeed = fixed.find(block => local.has(block.id));
+        const offset = fixedSeed ? { x: fixedSeed.x - local.get(fixedSeed.id).x, y: fixedSeed.y - local.get(fixedSeed.id).y }
+            : { x: -center.x, y: -center.y };
+        for (const block of trunk) local.set(block.id, block.fixed ? block : translate(local.get(block.id), offset));
+        const occupied = boxIndex();
+        for (const block of trunk) occupied.insert({ ...rectangle(block, local.get(block.id), options.groupGap / 3), id: block.id });
+        const pending = new Set(members.filter(block => !local.has(block.id)));
+        const centerLoad = new Map(trunk.map(block => [block.id, Array(8).fill(0)]));
+        const trunkCenter = fixedSeed || { x: 0, y: 0 };
+        const radial = strategy === 'multi-center' || ['ring', 'hub', 'mesh'].includes(use);
+        const angles = radial ? [0, 4, 2, 6, 1, 5, 3, 7] : direction ? [2, 6, 1, 5, 3, 7, 0, 4] : [0, 4, 1, 5, 3, 7, 2, 6];
+        while (pending.size) {
+            const attached = block => links.get(block.id).filter(link => local.has(link.id));
+            // The strongest available frontier vertex goes first. IDs break ties
+            // via stable block order, independently of incoming coordinates.
+            const frontier = [...pending].map(block => ({ block, attached: attached(block) }));
+            frontier.sort((a, b) => Number(Boolean(b.attached.length)) - Number(Boolean(a.attached.length))
+                || b.attached.length - a.attached.length || b.block.w * b.block.h - a.block.w * a.block.h);
+            const { block, attached: anchors } = frontier[0];
+            const primary = anchors.slice().sort((a, b) => b.strength - a.strength)[0];
+            const root = primary ? byId.get(primary.id) : trunk[0], pivot = local.get(root.id);
+            const load = centerLoad.get(root.id) || Array(8).fill(0);
+            const total = anchors.reduce((sum, link) => sum + link.strength, 0);
+            const target = total ? anchors.reduce((point, link) => {
+                const peer = local.get(link.id);
+                point.x += (peer.x + link.to.x - link.from.x) * link.strength / total;
+                point.y += (peer.y + link.to.y - link.from.y) * link.strength / total;
+                return point;
+            }, { x: 0, y: 0 }) : pivot;
+            let best, bestCost = Infinity, chosen = 0;
+            for (const sector of angles) {
+                const angle = sector * Math.PI / 4, dx = Math.cos(angle), dy = Math.sin(angle);
+                const clearance = Math.abs(dx) * (root.w + block.w) / 2 + Math.abs(dy) * (root.h + block.h) / 2;
+                for (const lane of [1, 1.5, 2.2, 3.2, 4.5, 6.5]) {
+                    const reach = (clearance + options.groupGap) * lane;
+                    const at = { x: target.x + dx * reach, y: target.y + dy * reach };
+                    const box = rectangle(block, at, options.groupGap / 3);
+                    if (occupied.overlaps(box, true)) continue;
+                    let cost = reach / 3 + load[sector] * options.groupGap
+                        + Math.hypot(at.x - trunkCenter.x, at.y - trunkCenter.y) * 0.09
+                        + (!radial ? Math.abs(direction ? dx : dy) * options.groupGap * 0.85 : 0);
+                    for (const link of anchors) {
+                        const p = translate(at, link.from), q = translate(local.get(link.id), link.to);
+                        cost += Math.hypot(p.x - q.x, p.y - q.y) * link.strength;
+                        const area = { x1: Math.min(p.x, q.x) - 0.01, y1: Math.min(p.y, q.y) - 0.01,
+                            x2: Math.max(p.x, q.x) + 0.01, y2: Math.max(p.y, q.y) + 0.01 };
+                        for (const other of occupied.overlaps(area)) {
+                            if (other.id !== link.id && throughRectangle(p, q, other)) cost += options.groupGap * 13;
+                        }
+                    }
+                    if (cost < bestCost) { best = at; bestCost = cost; chosen = sector; }
+                    break;
+                }
+            }
+            const at = best || target;
+            local.set(block.id, at);
+            occupied.insert({ ...rectangle(block, at, options.groupGap / 3), id: block.id });
+            centerLoad.set(root.id, load);
+            load[chosen] += 1;
+            pending.delete(block);
+        }
+        const area = bounds(members.map(block => rectangle(block, local.get(block.id))));
+        if (shelfX > 0 && shelfX + area.w > rowWidth) {
+            shelfX = 0; shelfY += shelfHeight + options.groupGap * 2; shelfHeight = 0;
+        }
+        const shift = fixed.length ? { x: 0, y: 0 } : {
+            x: anchor.x + shelfX - rowWidth / 2 + area.w / 2 - area.x,
+            y: anchor.y + shelfY + area.h / 2 - area.y,
+        };
+        for (const [id, point] of local) points.set(id, translate(point, shift));
+        if (!fixed.length) {
+            shelfX += area.w + options.groupGap * 2;
+            shelfHeight = Math.max(shelfHeight, area.h);
+        }
+        diagnostics.push({ ...engine, members: members.map(block => block.id), skeleton: trunk.map(block => block.id),
+            placement: compound ? 'compound' : radial ? 'sector' : 'bilateral', elapsedMs: performance.now() - began });
+    }
+    return { points, diagnostics };
+}
+
+export function placeBackbone(blocks, initial, routes, rank, options, limit, obstacles = []) {
     if (!blocks.length) return { points: new Map(), method: 'empty', trials: 0, accepted: 0 };
     const byId = new Map(blocks.map(block => [block.id, block]));
     const ordered = blocks.map(block => ({ ...block,
         priority: Number(rank.get(block.id).core) * 10000 + rank.get(block.id).priority }));
+    const preserveStructure = options.strategy === 'structure';
     const current = new Map(blocks.map(block => [block.id, block]));
     const seeded = new Map(blocks.map(block => [block.id, initial.get(block.id) || block]));
-    const blend = new Map(blocks.map(block => {
-        const target = seeded.get(block.id);
-        const retain = mode === 'hybrid' ? options.intent === 'structure' ? 0.93 : 0.55 : 0.06;
-        return [block.id, { x: target.x * (1 - retain) + block.x * retain, y: target.y * (1 - retain) + block.y * retain }];
-    }));
     const connected = new Map(blocks.map(block => [block.id, []]));
     for (const route of routes) {
         connected.get(route.source).push({ route, self: route.from, peer: route.to, id: route.target });
         connected.get(route.target).push({ route, self: route.to, peer: route.from, id: route.source });
     }
-    const weights = options.intent === 'crossings' ? { crossing: 12, corridor: 16, length: 0.65, area: 0.6 }
-        : options.intent === 'compact' ? { crossing: 6, corridor: 9, length: 0.9, area: 2 }
-            : { crossing: 7, corridor: 16, length: 1.25, area: 0.95 };
+    const weights = options.intent === 'crossings' ? { crossing: 12, corridor: 24, length: 1.15, area: 0.65 }
+        : { crossing: 8, corridor: 24, length: 1.25, area: 1.10 };
     const gap = options.groupGap;
     const pairs = [];
     // Stable pairs shared across all trials. Small contracted graphs get exact
@@ -85,10 +217,11 @@ export function placeBackbone(blocks, initial, routes, rank, options, mode, limi
         const cost = length * weights.length / count + diagonal * 0.17 / count + corridor * weights.corridor * gap / count
             + crossing * weights.crossing * gap / Math.max(1, Math.sqrt(pairs.length))
             + weights.area * scale * (1 + 0.22 * Math.max(0, aspect - 2.3) + 0.65 * balance - 0.22 * density)
-            + displacement / blocks.length * (options.intent === 'structure' ? 0.65 : mode === 'hybrid' ? 0.21 : 0.035);
-        return { cost, corridor, crossing, length, balance, width: area.w, height: area.h };
+            + (preserveStructure ? displacement * 0.9 / blocks.length : 0);
+        return { cost, corridor, crossing, length, balance, displacement, width: area.w, height: area.h };
     }
     let best, metrics, method, trials = 0, accepted = 0;
+    const audit = [];
     function consider(name, points) {
         const measured = evaluate(points);
         if (metrics && measured.cost >= metrics.cost - 1e-6) return;
@@ -96,16 +229,31 @@ export function placeBackbone(blocks, initial, routes, rank, options, mode, limi
     }
     function propose(name, desired) {
         trials++;
-        const packed = pack([...ordered, ...obstacles], desired, limit, gap, options.grid);
+        const began = performance.now();
+        const packed = pack([...ordered, ...obstacles], desired, limit, gap, options.grid, {
+            cost: (item, point, placed) => (connected.get(item.id) || []).reduce((sum, link) => {
+                const other = placed.get(link.id) || desired.get(link.id);
+                return other ? sum + Math.hypot(point.x + link.self.x - other.x - link.peer.x,
+                    point.y + link.self.y - other.y - link.peer.y) * 0.08 : sum;
+            }, 0),
+        });
+        if (options.audit) {
+            const moved = packed && blocks.filter(block => {
+                const previous = desired.get(block.id), next = packed.get(block.id);
+                return Math.hypot(previous.x - next.x, previous.y - next.y) > 1e-6;
+            });
+            audit.push({ name, elapsedMs: performance.now() - began, moved: moved?.length,
+                skeletonMoved: moved?.filter(block => rank.get(block.id).core).length,
+                before: evaluate(desired), after: packed && evaluate(packed),
+                beforePoints: Object.fromEntries(desired), afterPoints: packed && Object.fromEntries(packed) });
+        }
         if (!packed) return;
         for (const obstacle of obstacles) packed.delete(obstacle.id);
         consider(name, packed);
     }
-    propose('topology', seeded);
-    propose('blended', blend);
-    if (mode === 'hybrid' || blocks.some(block => block.group.some(item => item.group))) propose('original-centres', current);
-    if (!best) return { points: blend, method: 'bounded-section', trials, accepted };
-    if (blocks.length > 150 || !routes.length) return { points: best, method, trials, accepted, metrics };
+    propose(preserveStructure ? 'original-centres' : 'topology', preserveStructure ? current : seeded);
+    if (!best) return { points: seeded, method: 'bounded-section', trials, accepted, audit };
+    if (blocks.length > 150 || !routes.length) return { points: best, method, trials, accepted, metrics, audit };
     const order = ordered.filter(block => !block.fixed && connected.get(block.id).length)
         .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
     const peripheral = order.filter(block => !rank.get(block.id).core);
@@ -170,7 +318,34 @@ export function placeBackbone(blocks, initial, routes, rank, options, mode, limi
             consider('free-corridor', desired);
         }
     }
-    return { points: best, method, trials, accepted, metrics };
+    // Swapping two neighbours is useful when each has a clear place on the
+    // opposite side of the other's attachment. Test the swap against the
+    // existing corridors without repacking the rest of the map.
+    for (const block of compounds) {
+        const at = best.get(block.id);
+        const neighbours = peripheral.filter(other => other !== block).sort((a, b) => {
+            const p = best.get(a.id), q = best.get(b.id);
+            return Math.hypot(p.x - at.x, p.y - at.y) - Math.hypot(q.x - at.x, q.y - at.y);
+        }).slice(0, 3);
+        for (const other of neighbours) {
+            const first = best.get(block.id), second = best.get(other.id);
+            const firstBox = rectangle(block, second, gap / 4), secondBox = rectangle(other, first, gap / 4);
+            if (!contains(limit, rectangle(block, second)) || !contains(limit, rectangle(other, first))) continue;
+            const occupied = boxIndex();
+            for (const item of blocks) {
+                if (item !== block && item !== other) occupied.insert(rectangle(item, best.get(item.id), gap / 4));
+            }
+            for (const obstacle of obstacles) occupied.insert(rectangle(obstacle, obstacle, gap / 4));
+            if (occupied.overlaps(firstBox, true) || occupied.overlaps(secondBox, true)) continue;
+            occupied.insert(firstBox);
+            if (occupied.overlaps(secondBox, true)) continue;
+            const desired = new Map(best);
+            desired.set(block.id, second); desired.set(other.id, first);
+            trials++;
+            consider('neighbour-swap', desired);
+        }
+    }
+    return { points: best, method, trials, accepted, metrics, audit };
 }
 
 export function orientGroups(graph, groupPlans, positions, groupBounds, limit, intent = 'balanced') {
@@ -230,7 +405,7 @@ export function orientGroups(graph, groupPlans, positions, groupBounds, limit, i
             for (const node of nodes) {
                 const at = transform(positions.get(node.id) || node);
                 if (!contains(limit, bodyRectangle(node, at))) { valid = false; break; }
-                if (Math.hypot(at.x - node.x, at.y - node.y) <= 1e-6) trialNodes.delete(node.id);
+                if (!node.coordinateMissing && Math.hypot(at.x - node.x, at.y - node.y) <= 1e-6) trialNodes.delete(node.id);
                 else trialNodes.set(node.id, at);
             }
             if (!valid) continue;

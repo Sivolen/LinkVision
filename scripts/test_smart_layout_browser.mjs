@@ -208,7 +208,7 @@ async function image(name, canvas) {
             if (bundle.example) {
                 preview.present(bundle.example.topology, bundle.example.result);
                 await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
-                await image('ring', canvas);
+                await image(bundle.example.name || 'ring', canvas);
             }
             if (bundle.results.hybrid) {
                 for (const name of Object.keys(bundle.results).filter(name => name !== 'grid' && name !== 'cose')) {
@@ -230,6 +230,13 @@ async function image(name, canvas) {
         })));
         const mesh = await requestLayout({ nodes: meshNodes, edges: meshEdges, groups: [] }, 'full', { profile: 'mesh' });
         check('fCoSE executes in the browser worker', mesh.candidates?.[1]?.strategies.some(segment => segment.actual === 'fCoSE'));
+        const discovered = Array.from({ length: 10 }, (_, id) => ({ id }));
+        const fresh = await requestLayout({ nodes: discovered,
+            edges: discovered.slice(1).map(node => ({ source: 0, target: node.id })) }, 'full', {}, true);
+        const freshCandidate = fresh.candidates?.[fresh.preferred];
+        check('worker accepts a prepared graph with no layers, groups, sizes or coordinates',
+            freshCandidate?.applicable && Object.keys(freshCandidate.positions).length === discovered.length
+            && !Object.keys(freshCandidate.groupBounds).length && freshCandidate.metrics.after.overlaps === 0);
         await fetch('/report', { method:'POST', body: JSON.stringify({ checks, engineChecks, browser: navigator.userAgent }) });
     } catch (error) {
         await fetch('/report', { method:'POST', body: JSON.stringify({ checks, error: error.stack || String(error), browser: navigator.userAgent }) });
@@ -259,7 +266,7 @@ const server = createServer(async (req, res) => {
         for await (const chunk of req) buffers.push(chunk);
         res.writeHead(204).end();
         complete(JSON.parse(Buffer.concat(buffers)));
-    } else if (req.method === 'POST' && /^\/image\/((original|previous|(?:previous-|full-)?(?:hybrid|full|preserve|crossings|structure|compact))(-fit)?|grid|cose|hybrid-dark|ring)$/.test(req.url)) {
+    } else if (req.method === 'POST' && /^\/image\/((original|previous|recommended|(?:pre|post)-orientation|(?:previous-|full-)?(?:hybrid|full|preserve|crossings|structure|compact|backbone|layered|multiCenter|force))(-fit)?|grid|cose|hybrid-dark|ring|skeleton)$/.test(req.url)) {
         const buffers = [];
         for await (const chunk of req) buffers.push(chunk);
         await writeFile(join(out, `${basename(req.url)}.png`), Buffer.concat(buffers));

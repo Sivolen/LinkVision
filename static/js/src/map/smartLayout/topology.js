@@ -1,14 +1,19 @@
-export function normalize(topology) {
+export function normalize(topology, { prepared = false } = {}) {
     const nodes = new Map(), groups = new Map(), adjacency = new Map(), pairs = new Map();
     const order = (a, b) => String(a.id).localeCompare(String(b.id), 'en');
-    for (const raw of [...topology.groups, ...topology.nodes].sort(order)) {
+    const items = [...(topology.groups || []).map(group => ({ ...group, group: true })), ...topology.nodes];
+    for (const source of items.sort(order)) {
+        const missing = prepared && source.x == null && source.y == null;
+        const raw = prepared ? { ...source, w: source.w ?? source.iconW ?? (source.group ? 120 : 54),
+            h: source.h ?? source.iconH ?? (source.group ? 90 : 54),
+            ...(missing && { x: 0, y: 0, unplaced: true }) } : source;
         const id = String(raw.id);
-        if (nodes.has(id) || groups.has(id) || !id || ![raw.x, raw.y, raw.w, raw.h].every(Number.isFinite)
+        if (raw.id == null || nodes.has(id) || groups.has(id) || !id || ![raw.x, raw.y, raw.w, raw.h].every(Number.isFinite)
             || Math.abs(raw.x) > 1e7 || Math.abs(raw.y) > 1e7 || raw.w <= 0 || raw.h <= 0 || raw.w > 1e6 || raw.h > 1e6) {
             throw new Error('invalid-topology');
         }
         const dimension = (body, fallback) => Number.isFinite(body) && body > 0 && body <= 1e6 ? body : fallback;
-        const item = { ...raw, id, parent: raw.parent == null ? null : String(raw.parent) };
+        const item = { ...raw, id, parent: raw.parent == null ? null : String(raw.parent), coordinateMissing: missing };
         if (!item.group) {
             // Older callers may supply a combined label footprint in w/h.
             item.iconW = item.w = dimension(raw.iconW, raw.w);
@@ -32,10 +37,10 @@ export function normalize(topology) {
     if (postorder.length !== groups.size + nodes.size) throw new Error('invalid-hierarchy');
     postorder.reverse();
     const seen = new Set();
-    for (const edge of [...topology.edges].sort(order)) {
+    for (const edge of [...(topology.edges || [])].sort(order)) {
         const a = String(edge.source), b = String(edge.target);
-        if (seen.has(edge.id) || edge.visible === false || edge.service || a === b || !adjacency.has(a) || !adjacency.has(b)) continue;
-        seen.add(edge.id);
+        if (edge.id != null && seen.has(edge.id) || edge.visible === false || edge.service || a === b || !adjacency.has(a) || !adjacency.has(b)) continue;
+        if (edge.id != null) seen.add(edge.id);
         const source = a < b ? a : b, target = a < b ? b : a;
         const key = JSON.stringify([source, target]);
         let pair = pairs.get(key);
@@ -159,6 +164,75 @@ export function communities(ids, adjacency, roles) {
         result.get(label).push(id);
     }
     return [...result.values()];
+}
+
+export function analyzeUnorganized(graph, roles) {
+    // User groups stay outside the inferred partition. Edges to them remain
+    // in the actual graph and are used for attachment in the contracted model.
+    const nodes = [...graph.nodes.values()].filter(item => item.parent == null && item.visible !== false && !item.shape);
+    const ids = new Set(nodes.map(item => item.id));
+    const adjacency = new Map(nodes.map(item => [
+        item.id, new Map([...graph.adjacency.get(item.id)].filter(([peer]) => ids.has(peer))),
+    ]));
+    const parts = components([...ids], adjacency);
+    const { bridges, articulation } = structuralStats([...ids], adjacency);
+    const articulationIds = new Set(articulation), separators = new Map();
+    const cut = new Map([...adjacency].map(([id, peers]) => [id, new Map(peers)]));
+    for (const [source, target] of bridges) {
+        // A bridge to an endpoint is an access link belonging with its switch.
+        if (adjacency.get(source).size <= 1 || adjacency.get(target).size <= 1) continue;
+        cut.get(source).delete(target);
+        cut.get(target).delete(source);
+        separators.set(source, (separators.get(source) || 0) + 1);
+        separators.set(target, (separators.get(target) || 0) + 1);
+    }
+    const backbone = new Set(), clusters = [];
+    for (const part of parts) {
+        const flow = transitScores(adjacency, part), peak = Math.max(1, ...flow.values());
+        const islands = components(part, cut);
+        const partition = islands.flatMap(island => {
+            if (island.length <= 8 || island.every(id => cut.get(id).size === 2)) return [island];
+            // Existing bounded propagation handles the redundant portions
+            // where bridge decomposition alone cannot expose communities.
+            return communities(island, cut, roles).flatMap(unit => components(unit, cut));
+        });
+        const affiliation = new Map();
+        for (const [index, unit] of partition.entries()) for (const id of unit) affiliation.set(id, index);
+        for (const id of part) {
+            const node = graph.nodes.get(id), peers = adjacency.get(id);
+            const upstream = [...peers.keys()].filter(peer => adjacency.get(peer).size > 1);
+            const external = new Set(upstream.map(peer => affiliation.get(peer)).filter(label => label !== affiliation.get(id)));
+            const namedRegions = new Set([...graph.adjacency.get(id).keys()].map(peer =>
+                graph.groups.get(peer)?.id || graph.nodes.get(peer)?.parent).filter(Boolean));
+            const transit = (flow.get(id) || 0) / peak;
+            const explicitlyCore = ['Core', 'Spine', 'Border', 'Transit'].includes(node.role);
+            const accessFanout = peers.size >= 4 && upstream.length <= peers.size * 0.65
+                && !separators.has(id) && !namedRegions.size;
+            const structurallyCore = !accessFanout && upstream.length + namedRegions.size >= 2 && transit >= 0.18
+                && (external.size + namedRegions.size >= 2 || articulationIds.has(id) && separators.get(id) >= 1);
+            if (explicitlyCore || !node.role && structurallyCore || node.fixed) {
+                backbone.add(id);
+                if (!node.role && structurallyCore) roles[id] = {
+                    role: external.size + namedRegions.size >= 2 && upstream.length + namedRegions.size >= 3 ? 'Core' : 'Transit',
+                    confidence: Math.min(0.9, 0.62 + transit * 0.25),
+                };
+            } else if (!node.role && (accessFanout || upstream.length <= 1 && peers.size > 2)) {
+                roles[id] = { role: 'Hub', confidence: 0.8 };
+            }
+        }
+        // Keep simple stars and rings intact. Redundant regions use the
+        // connected partition, with protected transit vertices factored out.
+        const simple = part.length < 4 || part.every(id => adjacency.get(id).size === 2)
+            || part.some(id => adjacency.get(id).size === part.length - 1
+                && part.filter(peer => adjacency.get(peer).size === 1).length >= part.length - 2);
+        for (const unit of simple ? [part] : partition) {
+            const free = unit.filter(id => !backbone.has(id));
+            for (const segment of components(free, adjacency)) {
+                if (segment.length >= 2) clusters.push(segment);
+            }
+        }
+    }
+    return { clusters, backbone, components: parts.map(part => part.length), bridgeCount: bridges.length };
 }
 
 export function structuralStats(ids, adjacency) {

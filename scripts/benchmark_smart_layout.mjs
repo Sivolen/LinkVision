@@ -1,17 +1,40 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import cytoscape from 'cytoscape';
-import { calculateLayout } from '../static/js/src/map/smartLayout/calculate.js';
+import { calculateLayout, layoutPreparedTopology } from '../static/js/src/map/smartLayout/calculate.js';
+import { generateCandidates } from '../static/js/src/map/smartLayout/candidates.js';
 import ELK from "elkjs/lib/elk.bundled.js";
 import { createHierarchy, mesh } from '../static/js/src/map/smartLayout/engines.js';
 import { score } from '../static/js/src/map/smartLayout/packing.js';
 import { normalize } from '../static/js/src/map/smartLayout/topology.js';
+import { zeroStateTopology } from '../tests/js/fixtures/zeroStateTopology.mjs';
 
 const hierarchy = createHierarchy(new ELK());
 const args = process.argv.slice(2);
-const [out, fixture, baseline] = args.filter(arg => arg !== '--reference-only');
+const [out, fixture, baseline] = args.filter(arg => !arg.startsWith('--'));
 if (!out) throw new Error('Provide a results directory and optionally an anonymized topology JSON.');
 await mkdir(out, { recursive: true });
+
+if (args.includes('--zero-state')) {
+    const results = [];
+    for (const count of [100, 400, 1000]) {
+        const topology = zeroStateTopology(count), times = [];
+        let result;
+        for (let i = 0; i < 3; i++) {
+            result = await layoutPreparedTopology(topology, { hierarchy, mesh });
+            times.push(Math.round(result.diagnostics.totalMs));
+        }
+        const { applicable, metrics, diagnostics } = result;
+        const row = { count, edges: topology.edges.length, times, applicable, metrics,
+            virtualTopology: diagnostics.virtualTopology, fallbacks: diagnostics.fallbacks };
+        results.push(row);
+        console.log(count, { times, applicable, overlaps: metrics.after.overlaps,
+            clusters: diagnostics.virtualTopology.clusters.length, components: diagnostics.virtualTopology.components.length });
+        if (!applicable || metrics.after.overlaps) process.exitCode = 1;
+    }
+    await writeFile(join(out, 'zero-state-results.json'), JSON.stringify(results));
+    process.exit(process.exitCode || 0);
+}
 
 function mixed(count) {
     const nodes = [], groups = [], edges = [];
@@ -60,6 +83,7 @@ if (reference) sizes.push(['reference', reference]);
 if (!sizes.length) throw new Error('Provide a topology JSON for --reference-only.');
 const old = baseline ? JSON.parse(await readFile(baseline, 'utf8')).find(row => row.name === 'reference') : null;
 const output = [];
+let evaluations;
 for (const [name, topology] of sizes) {
     const samples = {};
     for (const mode of ['preserve', 'hybrid', 'full', 'incremental']) {
@@ -85,6 +109,15 @@ for (const [name, topology] of sizes) {
             samples[`previous-${mode}`] = { ...result, metrics: { ...result.metrics, before: samples[mode].metrics.before, after } };
         }
     }
+    if (name === 'reference' && args.includes('--audit')) {
+        const request = { topology, mode: 'full', settings: { audit: true } };
+        const engines = { hierarchy, mesh };
+        evaluations = {};
+        for (const mode of ['hybrid', 'full']) {
+            evaluations[mode] = await generateCandidates({ ...request, mode }, true, engines);
+        }
+        await writeFile(join(out, 'candidate-audit.json'), JSON.stringify(evaluations));
+    }
     output.push({ name, nodes: topology.nodes.length, groups: topology.groups.length, edges: topology.edges.length, samples });
     console.log(name, topology.nodes.length, topology.edges.length, Object.fromEntries(['preserve', 'hybrid', 'full'].map(mode =>
         [mode, { times: samples[mode].times.map(Math.round), moved: samples[mode].metrics.moved, applicable: samples[mode].applicable }])));
@@ -96,7 +129,37 @@ if (reference) {
     const ringEdges = ringNodes.map((item, index) => ({ id: index, source: item.id, target: String((index + 1) % ringNodes.length), enabled: true }));
     const topology = { nodes: ringNodes, groups: [], edges: ringEdges };
     const result = await calculateLayout({ topology, mode: 'full', settings: { profile: 'ring' } }, { hierarchy, mesh });
-    const { grid, cose, preserve, hybrid, full, 'previous-full': previous } = output.at(-1).samples;
+    const { grid, cose, preserve, hybrid, full, 'previous-full': previous, 'previous-hybrid': previousHybrid } = output.at(-1).samples;
+    if (evaluations) {
+        const byStrategy = Object.fromEntries(evaluations.full.candidates.filter(item => item.variant !== 'original')
+            .map(item => [item.diagnostics.strategy, item]));
+        const backbone = byStrategy['backbone-first'];
+        const root = backbone?.diagnostics.global.find(item => item.scope === null);
+        const trunk = new Set(root?.skeleton.flatMap(part => part.skeleton));
+        const candidate = evaluations.hybrid.candidates[evaluations.hybrid.preferred];
+        const lookup = (item, stage) => item?.diagnostics.stages?.[stage];
+        const results = {
+            original: null, preserve, 'previous-hybrid': previousHybrid, 'previous-full': previous,
+            hybrid: evaluations.hybrid.candidates.find(item => item.variant === 'hybrid'),
+            full: backbone, layered: byStrategy['compound-layered'], multiCenter: byStrategy['multi-center'],
+            recommended: candidate, 'pre-orientation': lookup(backbone, 'beforeOrientation'),
+            'post-orientation': lookup(backbone, 'afterOrientation'),
+        };
+        const scene = root && {
+            nodes: root.compounds.map(block => ({
+                id: block.id, ...root.initial[block.id], iconW: block.w, iconH: block.h, w: block.w, h: block.h,
+                name: `${block.id} · ${block.members.length}`, labelW: 88,
+                color: trunk.has(block.id) ? '#1f4e70' : '#9eb6c4', visible: true,
+            })),
+            groups: [],
+            edges: root.routes.map(edge => ({ source: edge.source, target: edge.target, enabled: true,
+                color: trunk.has(edge.source) && trunk.has(edge.target) ? '#1f4e70' : '#8fa4af' })),
+        };
+        await writeFile(join(out, 'comparison-data.json'), JSON.stringify({
+            topology: reference, renderOnly: true, results: Object.fromEntries(Object.entries(results).filter(([, value]) => value !== undefined)),
+            example: scene && { name: 'skeleton', topology: scene, result: { positions: {}, groupBounds: {} } },
+        }));
+    }
     await writeFile(join(out, 'preview-data.json'), JSON.stringify({
         topology: reference, results: { original: null, grid, cose, preserve, hybrid, full, ...(previous && { previous }) }, example: { topology, result },
     }));

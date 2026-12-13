@@ -2523,3 +2523,18 @@ msgstr "Use original positions as anchors"
 
 msgid "Размещение в границах области"
 msgstr "Fit into the existing area"
+
+msgid "Сначала магистраль"
+msgstr "Backbone first"
+
+msgid "Уровни магистрали"
+msgstr "Compound layered"
+
+msgid "Несколько центров"
+msgstr "Multiple centres"
+
+msgid "Свободная группировка"
+msgstr "Compound force"
+
+msgid "Перестановка соседних сегментов"
+msgstr "Swap neighbouring segments"
