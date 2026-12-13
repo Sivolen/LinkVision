@@ -1,224 +1,416 @@
-// layout.js – авто‑раскладка (grid, circle, cose и т.д.)
-import { getCy } from './core.js';
-import { t } from '../i18n/i18n.js';
-import { boundNodePosition, getBgDimensions } from './background.js';
-import { showToast } from '../utils/toast.js';
-import { http } from '../utils/http.js';
-import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
-import { registerCleanup } from './moduleRegistry.js';
-import { flushPendingDragSaves } from './interactions.js';
+import { getBgDimensions } from './background.js';
 import { isDragLocked } from './lock.js';
-import { selectedVisibleDevices } from './bulk.js';
+import { enqueuePositionWrite, flushPendingDragSaves, putPosition } from './interactions.js';
+import { beginSelfUpdate, endSelfUpdate, rememberLocalOperation } from '../utils/state.js';
+import { registerCleanup } from './moduleRegistry.js';
+import { updateGroupsForNodes } from './groupResize.js';
+import { updateEdgeLabelsForNodes } from './edgeLabels.js';
+import { updateEdgeCurves } from './edgeBundling.js';
+import { captureTopology, topologyBounds } from './smartLayout/snapshot.js';
+import { createPreview } from './smartLayout/preview.js';
+import { getLayoutLayerMembership } from './layers.js';
+import { isLinkMode, resetLinkMode, setMode } from './modes.js';
 
-let layoutRunning = false;
-let activeCy = null;
-let activeLayout = null;
-let cancelLayout = null;
-let detachLockListener = null;
+let closeLayout;
 
-export function initLayout(cy) {
+export function initLayout(cy, prepareState) {
     cleanup();
-    activeCy = cy;
-    const mapId = window.currentMapId;
-
-    const applyLayout = (layoutName, direction = null, selectedDevices = null) => {
-        if (activeCy !== cy || String(window.currentMapId) !== String(mapId)) return;
-        if (window.canEditMap !== true || isDragLocked()) {
-            showToast(t('toast.errorTitle'), t('common.accessDenied'), 'error');
-            return;
-        }
-        if (layoutRunning) return;
-        layoutRunning = true;
-        const partial = Boolean(selectedDevices && selectedDevices.length);
-        const selectedIds = partial ? new Set(selectedDevices.map(node => node.id())) : null;
-        const layoutElements = partial
-            ? selectedDevices.union(cy.edges().filter(edge =>
-                selectedIds.has(edge.data('source')) && selectedIds.has(edge.data('target'))
-            ))
-            : cy.elements();
-        const initialBounds = partial ? selectedDevices.boundingBox({ includeLabels: false }) : null;
-        const layoutOptions = {
-            name: layoutName,
-            animate: true,
-            animationDuration: 500,
-            fit: !partial,
-            padding: 30,
-            ...(partial ? {
-                boundingBox: {
-                    x1: initialBounds.x1 - 40,
-                    y1: initialBounds.y1 - 40,
-                    x2: initialBounds.x2 + 40,
-                    y2: initialBounds.y2 + 40
-                }
-            } : {})
-        };
-        if (layoutName === 'cose') {
-            // ... существующие параметры ...
-        } else if (layoutName === 'breadthfirst') {
-            layoutOptions.directed = true;
-            layoutOptions.spacingFactor = 1.5;
-            // Добавляем направление, если оно передано
-            if (direction) {
-                // Важно: в Cy 3.33+ параметр называется 'direction', а не 'orient'
-                layoutOptions.direction = direction;   // 'top-bottom', 'bottom-top', 'left-right', 'right-left'
-            }
-            // Можно также указать корневой узел, если нужно (layoutOptions.roots = [...])
-        }
-        const originalPositions = layoutElements.nodes().filter(node => !node.data('isGroup')).map(node => ({ node, position: { ...node.position() } }));
-        let cancelled = false;
-        cancelLayout = () => {
-            cancelled = true;
-            layout.stop();
-        };
-        const layout = layoutElements.layout(layoutOptions);
-        activeLayout = layout;
-        layout.on('layoutstop', () => {
-            if (activeLayout === layout) activeLayout = null;
-            cancelLayout = null;
-            layoutRunning = false;
-            if (cancelled || isDragLocked()) {
-                if (activeCy === cy) cy.batch(() => originalPositions.forEach(({ node, position }) => { if (!node.removed()) node.position(position); }));
-                return;
-            }
-            if (activeCy === cy && String(window.currentMapId) === String(mapId)) {
-                if (partial) separateFromStationary(cy, selectedDevices);
-                saveAllPositions(cy, mapId, partial ? selectedDevices : null, originalPositions);
-            }
-        });
-        layout.run();
+    const dialog = document.getElementById('smartLayoutDialog');
+    const opener = document.getElementById('smartLayoutOpen');
+    const picker = document.getElementById('smartLayoutPicker');
+    if (!dialog || !opener || !picker) return;
+    const field = name => dialog.querySelector(`[data-layout="${name}"]`);
+    const pickField = name => picker.querySelector(`[data-pick="${name}"]`);
+    const mapId = String(window.currentMapId);
+    const allowed = () => !cy.destroyed() && mapId === String(window.currentMapId) && window.canEditMap === true && !isDragLocked();
+    const number = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 2 });
+    const key = `linkvision:layout-pins:${window.currentUserId}:${mapId}`;
+    let pins;
+    try { pins = new Set(JSON.parse(localStorage.getItem(key)) || []); }
+    catch { pins = new Set(); }
+    let state, job, preview, picking, pickFrame = 0, applying = false, launching = false, active = true;
+    const events = new AbortController();
+    const { signal } = events;
+    const strings = dialog.dataset;
+    const message = (text, error = false) => {
+        field('status').textContent = text;
+        field('status').classList.toggle('text-danger', error);
     };
-
-    const confirmLayout = async (layoutName, direction = null) => {
-        if (window.canEditMap !== true || isDragLocked()) {
-            showToast(t('toast.errorTitle'), t('common.accessDenied'), 'error');
-            return;
-        }
-        const names = {
-            grid: t('layout.grid'),
-            circle: t('layout.circle'),
-            concentric: t('layout.concentric'),
-            breadthfirst: t('layout.tree'),
-            cose: t('layout.force')
-        };
-        let msg = t('layout.applyPrompt', { name: names[layoutName] || layoutName });
-        const currentSelection = selectedVisibleDevices(cy);
-        if (cy.$(':selected').length && currentSelection.length < 2) {
-            showToast(t('toast.infoTitle'), t('layout.selectAtLeastTwo'), 'info');
-            return;
-        }
-        if (currentSelection.length >= 2) {
-            msg += ` ${t('layout.selectedDevicesPrompt', { count: currentSelection.length })}`;
-        }
-        if (direction) {
-            const dirNames = {
-                'top-bottom': t('layout.dirTopBottom'),
-                'bottom-top': t('layout.dirBottomTop'),
-                'left-right': t('layout.dirLeftRight'),
-                'right-left': t('layout.dirRightLeft')
-            };
-            msg += ` (${dirNames[direction]})`;
-        }
-        const confirmed = await window.confirmAction({
-            title: t('layout.confirmTitle'),
-            message: msg + '?',
-            confirmText: t('layout.apply'),
-            variant: 'primary'
-        });
-        if (!confirmed) return;
-        await flushPendingDragSaves();
-        if (activeCy !== cy || String(window.currentMapId) !== String(mapId)) return;
-        const confirmedSelection = selectedVisibleDevices(cy);
-        if (currentSelection.length !== confirmedSelection.length
-            || currentSelection.some(node => node.removed() || !confirmedSelection.has(node))) {
-            showToast(t('toast.infoTitle'), t('bulk.selectionChanged'), 'info');
-            return;
-        }
-        applyLayout(layoutName, direction, currentSelection.length ? currentSelection : null);
+    const selected = () => cy.nodes(':selected').filter(node => node.visible() && !node.data('isShape')).map(node => node.id());
+    const countText = count => count ? `${strings.selectionCount} ${number.format(count)}` : strings.selectionEmpty;
+    const toggleBusy = busy => {
+        const partial = field('scope').value === 'selected';
+        const count = partial && allowed() ? selected().length : 0;
+        const hasResult = Boolean(state?.result);
+        field('selection').hidden = !partial;
+        field('selection-count').textContent = countText(count);
+        field('mode-hint').textContent = field(`hint-${field('mode').value}`).textContent;
+        field('calculate').disabled = busy || applying || !allowed() || partial && !count;
+        field('calculate').classList.toggle('btn-primary', !hasResult);
+        field('calculate').classList.toggle('btn-outline-secondary', hasResult);
+        field('apply').hidden = !hasResult;
+        field('apply').disabled = busy || applying || !allowed() || field('before').checked
+            || !state?.result?.applicable || !state.result.metrics.moved;
+        field('cancel-job').hidden = !busy;
+        field('close').disabled = applying;
+        field('settings').disabled = busy || applying;
+        field('compare').disabled = busy || applying || !hasResult;
+        field('compare').hidden = !hasResult;
+        field('preview-hint').hidden = hasResult;
     };
-    const onLockChange = event => { if (event.detail?.locked && cancelLayout) cancelLayout(); };
-    window.addEventListener('linkvision:drag-lock-changed', onLockChange);
-    detachLockListener = () => window.removeEventListener('linkvision:drag-lock-changed', onLockChange);
-    window.applyLayout = applyLayout;
-    window.confirmLayout = confirmLayout;
-}
-
-async function saveAllPositions(cy, mapId, selectedDevices = null, originalPositions = []) {
-    if (!cy || getCy() !== cy || String(window.currentMapId) !== String(mapId)) return;
-    const devices = selectedDevices || cy.nodes().filter(n => !n.data('isGroup') && !n.data('isShape'));
-    const updates = devices.map(device => {
-        let pos = device.position();
+    const resetResult = () => {
+        if (state) { state.result = null; state.candidates = null; }
+        field('variants').replaceChildren();
+        field('summary').replaceChildren();
+        field('metrics').replaceChildren();
+        field('quality').hidden = true;
+        field('quality').open = false;
+        field('diagnostics').hidden = true;
+        field('segments').replaceChildren();
+        field('before').checked = false;
+        if (state && preview) preview.present(state.topology, null, topologyBounds(state.topology), false);
+        toggleBusy(Boolean(job));
+    };
+    function stopJob() {
+        if (!job) return;
+        clearTimeout(job.timer);
+        job.worker.terminate();
+        job = null;
+        toggleBusy(false);
+    }
+    function disposePreview() {
+        stopJob();
+        preview?.destroy(); preview = null;
+        state = null;
+    }
+    function pinSelected(remove) {
+        const ids = selected();
+        if (!ids.length) { message(strings.selectionEmpty); return; }
+        if (remove) for (const id of ids) pins.delete(id);
+        else for (const id of ids) pins.add(id);
+        try { localStorage.setItem(key, JSON.stringify([...pins])); } catch { /* Optional storage. */ }
+        resetResult();
+        message(`${strings.pins} ${number.format(pins.size)}`);
+    }
+    function capture(includeCards) {
+        return captureTopology(cy, pins, includeCards, getLayoutLayerMembership());
+    }
+    function placementBounds() {
         const { width, height } = getBgDimensions();
-        if (width && height) {
-            const bounded = boundNodePosition(pos);
-            if (bounded.x !== pos.x || bounded.y !== pos.y) device.position(bounded);
-            pos = device.position();
-        }
-        return { id: device.id(), x: Math.round(pos.x), y: Math.round(pos.y) };
-    });
-    if (!updates.length) return;
-    const toast = showToast(t('layout.saving'), t('layout.savingPositions'), 'info', { autoHide: false });
-    beginSelfUpdate();
-    try {
-        const data = await http.put('/api/devices/positions', { positions: updates, operation: 'layout' });
-        if (getCy() !== cy || String(window.currentMapId) !== String(mapId)) return;
-        showToast(t('toast.successTitle'), t('layout.savedPositions', { count: data.updated }), 'success');
-        if (typeof window.saveState === 'function') window.saveState('Авто-раскладка');
-    } catch (err) {
-        console.error(err);
-        if (getCy() === cy && String(window.currentMapId) === String(mapId)) {
-            cy.batch(() => originalPositions.forEach(({ node, position }) => { if (!node.removed()) node.position(position); }));
-        }
-        showToast(t('toast.errorTitle'), err.message, 'error');
-    } finally {
-        endSelfUpdate();
-        if (toast && toast.hide) toast.hide();
+        return width && height ? { x1: 0, y1: 0, x2: width, y2: height } : undefined;
     }
-}
-
-// If the new layout overlaps stationary nodes, move the selected set together
-// to the nearest free slot, preserving the layout and its edge geometry.
-function separateFromStationary(cy, selectedDevices) {
-    const selectedIds = new Set(selectedDevices.map(node => node.id()));
-    const stationary = cy.nodes().filter(node =>
-        !selectedIds.has(node.id()) && !node.data('isGroup')
-    ).map(node => node.boundingBox({ includeLabels: true }));
-    const selectedBoxes = selectedDevices.map(node => node.boundingBox({ includeLabels: true }));
-    const overlaps = (dx, dy) => selectedDevices.some((_node, index) => {
-        const box = selectedBoxes[index];
-        return stationary.some(obstacle => {
-            return box.x1 + dx < obstacle.x2 + 12 && box.x2 + dx > obstacle.x1 - 12 &&
-                box.y1 + dy < obstacle.y2 + 12 && box.y2 + dy > obstacle.y1 - 12;
+    function showCandidate() {
+        const result = state?.candidates?.[Number(field('variants').value)];
+        if (!result) return;
+        state.result = result;
+        const before = field('before').checked;
+        const scene = before ? null : { ...result, highlight: field('highlight').checked };
+        preview.present(state.topology, scene, topologyBounds(state.topology, scene), false);
+        const { metrics } = result;
+        const summary = field('summary'), details = field('metrics');
+        summary.replaceChildren();
+        details.replaceChildren();
+        const add = (title, value, target = details) => {
+            const item = document.createElement('li');
+            const label = document.createElement('span'), text = document.createElement('strong');
+            label.textContent = title;
+            text.textContent = value;
+            item.append(label, text);
+            target.append(item);
+        };
+        for (const metric of ['moved', 'fixed', 'groups']) add(strings[metric], number.format(metrics[metric]), summary);
+        add(strings.overlaps, `${metrics.before.overlaps} → ${metrics.after.overlaps}`);
+        for (const metric of ['labelOverlaps', 'deviceLabelOverlaps', 'groupOverlaps', 'boundary', 'edgeNode', 'edgeLabel', 'edgeForeignGroup', 'externalLength', 'displacement']) {
+            add(strings[metric], `${number.format(metrics.before[metric])} → ${number.format(metrics.after[metric])}`);
+        }
+        add(metrics.after.exact ? strings.crossings : strings.crossingRate, metrics.after.exact
+            ? `${metrics.before.crossings} → ${metrics.after.crossings}`
+            : `${number.format(metrics.before.crossingRate * 100)}% → ${number.format(metrics.after.crossingRate * 100)}%`);
+        const external = metric => metric.exact ? number.format(metric.externalCrossings)
+            : `${number.format(100 * metric.externalCrossings / Math.max(1, metric.externalTested))}%`;
+        add(strings.externalCrossings, `${external(metrics.before)} → ${external(metrics.after)}`);
+        const dimensions = part => `${number.format(part.width)} × ${number.format(part.height)}`;
+        add(strings.area, `${dimensions(metrics.before)} → ${dimensions(metrics.after)}`);
+        add(strings.elapsed, `${number.format(result.diagnostics.totalMs)} ms`);
+        add(strings.profiles, result.detectedTopology.map(profile =>
+            field('profile').querySelector(`option[value="${profile}"]`)?.textContent || strings.incremental).join(', ') || '—');
+        for (const warning of result.warnings) {
+            const code = warning.code.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            const group = state.topology.groups.find(item => item.id === warning.group)?.name;
+            add(strings[code] || strings.failed, group || warning.count || '', summary);
+        }
+        field('quality').hidden = false;
+        field('diagnostics').hidden = result.variant === 'original';
+        renderSegments();
+        let status = '';
+        if (!result.applicable) status = strings.conflict;
+        else if (before && result.metrics.moved) status = strings.showingOriginal;
+        else if (result.variant === 'original' && state.preferred === 0) status = strings.originalRecommended;
+        else if (!result.metrics.moved) status = strings.noMovement;
+        else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate) status = strings.tradeoff;
+        message(status, !result.applicable);
+        toggleBusy(false);
+    }
+    function renderSegments() {
+        const list = field('segments');
+        list.replaceChildren();
+        if (!field('diagnostics').open || !state?.result) return;
+        const diagnostics = state.result.diagnostics;
+        const display = value => strings[value?.replace(/[ -]([a-z])/g, (_, c) => c.toUpperCase())] || value;
+        const timing = document.createElement('p');
+        timing.textContent = [
+            [strings.snapshotTime, state.snapshotMs], [strings.workerTime, state.workerMs],
+            [strings.localTime, diagnostics.localMs], [strings.packingTime, diagnostics.packingMs],
+            [strings.qualityTime, diagnostics.assessmentMs], [strings.backboneTime, diagnostics.backboneMs],
+            [strings.orientationTime, diagnostics.orientationMs], [strings.analysisTime, diagnostics.analysisMs],
+            [strings.clusteringTime, diagnostics.clusteringMs],
+        ].filter(([, value]) => Number.isFinite(value)).map(([label, value]) => `${label} ${number.format(value)} ms`).join(' · ');
+        list.append(timing);
+        const groups = new Map(state.topology.groups.map(group => [group.id, group.name]));
+        const entries = [...state.result.strategies].sort((a, b) => Number(Boolean(b.fallback)) - Number(Boolean(a.fallback))
+            || Number(Boolean(b.adaptation)) - Number(Boolean(a.adaptation)));
+        const overview = document.createElement('p');
+        overview.textContent = [
+            `${strings.segmentsCount} ${entries.filter(entry => !entry.backbone).length}`,
+            `${strings.engineFailures} ${entries.filter(entry => entry.fallback).length}`,
+            `${strings.strategyAdaptations} ${entries.filter(entry => entry.adaptation).length}`,
+        ].join(' · ');
+        list.append(overview);
+        if (diagnostics.orientation?.trials) {
+            const orientation = document.createElement('p');
+            orientation.textContent = `${strings.orientationTime} ${strings.layoutTrials} ${diagnostics.orientation.trials} · ${strings.layoutAccepted} ${diagnostics.orientation.accepted}`;
+            list.append(orientation);
+        }
+        const names = new Map(state.topology.nodes.map(node => [node.id, node.name]));
+        for (const region of [...diagnostics.global || []].reverse().slice(0, 20)) {
+            const line = document.createElement('p');
+            const backbone = region.backbone.map(item => `${names.get(item.id) || item.id} (${number.format(item.confidence * 100)}%)`);
+            line.textContent = [strings.globalLayout, groups.get(region.scope) || strings.rootSegment,
+                display(region.method), `${strings.layoutTrials} ${region.trials}`, `${strings.layoutAccepted} ${region.accepted}`,
+                `${strings.boundaryNodes} ${region.ports.length}`,
+                backbone.length && `${strings.backboneNodes} ${backbone.slice(0, 12).join(', ')}`].filter(Boolean).join(' · ');
+            list.append(line);
+        }
+        for (const [index, segment] of entries.slice(0, 100).entries()) {
+            const line = document.createElement('li');
+            const id = groups.get(segment.scope) || segment.scope || strings.rootSegment;
+            const profile = field('profile').querySelector(`option[value="${segment.profile}"]`)?.textContent || segment.profile;
+            line.textContent = [`${id} #${index + 1}`, profile,
+                segment.confidence == null ? '' : `${number.format(segment.confidence * 100)}%`,
+                `${strings.movedObjects} ${segment.nodes || 0} / ${strings.groups} ${segment.groups || 0}`,
+                segment.actual && `${display(segment.planned)} → ${display(segment.actual)}`,
+                Number.isFinite(segment.elapsedMs) && `${number.format(segment.elapsedMs)} ms`,
+                segment.width && `${number.format(segment.width)} × ${number.format(segment.height)}`,
+                display(segment.reason)
+            ].filter(Boolean).join(' · ');
+            list.append(line);
+        }
+        if (entries.length > 100) list.append(document.createTextNode(`… ${number.format(entries.length - 100)}`));
+    }
+    function calculate() {
+        if (!allowed() || job || applying) return;
+        const mode = field('mode').value;
+        const ids = field('scope').value === 'selected' ? selected() : null;
+        if (ids && !ids.length) return;
+        const settings = { profile: field('profile').value, orientation: field('orientation').value };
+        for (const name of ['gap', 'levelGap', 'groupGap', 'padding']) settings[name] = Number(field(name).value);
+        for (const name of ['allowGroupGrowth', 'fixCore', 'avoidShapes', 'grid', 'respectTiers']) settings[name] = field(name).checked;
+        resetResult();
+        const snapshotStarted = performance.now();
+        const snapshot = capture(field('cards').checked);
+        state = { ...snapshot, background: placementBounds(), snapshotMs: performance.now() - snapshotStarted };
+        state.area = topologyBounds(state.topology);
+        preview.present(state.topology, null, state.area);
+        let worker;
+        try { worker = new Worker(dialog.dataset.worker); }
+        catch { message(strings.failed, true); return; }
+        const workerStarted = performance.now();
+        job = { worker, timer: setTimeout(() => { stopJob(); message(strings.timeout, true); }, 30000) };
+        toggleBusy(true);
+        message(strings.working);
+        worker.onmessage = ({ data }) => {
+            if (job?.worker !== worker) return;
+            stopJob();
+            if (data.error || !data.candidates?.length) { message(strings.failed, true); return; }
+            state.candidates = data.candidates;
+            state.preferred = data.preferred;
+            state.workerMs = performance.now() - workerStarted;
+            for (const [index, result] of data.candidates.entries()) {
+                const title = strings['variant' + result.variant[0].toUpperCase() + result.variant.slice(1)];
+                const option = new Option(index === data.preferred ? `${title} · ${strings.recommended}` : title, String(index));
+                option.dataset.applicable = String(result.applicable && result.metrics.moved > 0);
+                field('variants').append(option);
+            }
+            field('variants').value = String(data.preferred);
+            const result = data.candidates[data.preferred];
+            preview.present(state.topology, result);
+            showCandidate();
+        };
+        worker.onerror = () => {
+            if (job?.worker !== worker) return;
+            stopJob(); message(strings.failed, true);
+        };
+        worker.postMessage({ topology: snapshot.topology, scope: ids ? { ids } : null, mode, settings, alternatives: field('alternatives').checked,
+            constraints: { bounds: state.background } });
+    }
+    async function apply() {
+        const plan = state;
+        if (applying || field('before').checked || !plan?.result?.applicable || !allowed()) return;
+        applying = true;
+        toggleBusy(false);
+        message(strings.applying);
+        try {
+            await enqueuePositionWrite(async () => {
+                if (!active || !allowed() || capture(false).signature !== plan.signature
+                    || JSON.stringify(placementBounds()) !== JSON.stringify(plan.background)) throw new Error(strings.stale);
+                const original = new Map(plan.topology.nodes.map(item => [item.id, item]));
+                const movement = [];
+                for (const [id, after] of Object.entries(plan.result.positions)) {
+                    const item = original.get(id), node = cy.getElementById(id);
+                    if (!item || item.fixed || item.shape || !item.visible || !node.length || node.locked()
+                        || ![after.x, after.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1e7)) throw new Error(strings.conflict);
+                    movement.push({ id, before: { x: item.x, y: item.y }, after });
+                }
+                if (!movement.length) return;
+                const operationId = window.crypto?.randomUUID?.() || `layout-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                const record = prepareState(strings.title, movement);
+                rememberLocalOperation(operationId);
+                beginSelfUpdate();
+                try {
+                    await putPosition('/api/devices/positions', { operation: 'layout', operation_id: operationId,
+                        positions: movement.map(({ id, after }) => ({ id, ...after })) });
+                    if (!active || cy.destroyed()) return;
+                    cy.batch(() => {
+                        for (const { id, after } of movement) cy.getElementById(id).position(after);
+                    });
+                    const moved = cy.collection(movement.map(({ id }) => cy.getElementById(id)));
+                    updateGroupsForNodes(moved);
+                    updateEdgeLabelsForNodes(moved);
+                    updateEdgeCurves();
+                    record();
+                } finally { endSelfUpdate(); }
+            });
+            if (active && dialog.open) dialog.close();
+        } catch (error) {
+            if (active) message(error.message || strings.failed, true);
+        } finally {
+            applying = false;
+            if (active) toggleBusy(false);
+        }
+    }
+    function showDialog() {
+        dialog.showModal();
+        preview = createPreview(field('canvas'));
+        const { topology } = capture(field('cards').checked);
+        preview.present(topology, null);
+        resetResult();
+        message('');
+    }
+    function updatePicker() {
+        if (!picking || pickFrame) return;
+        pickFrame = requestAnimationFrame(() => {
+            pickFrame = 0;
+            if (!picking) return;
+            const count = selected().length;
+            pickField('count').textContent = countText(count);
+            pickField('done').disabled = !count;
         });
-    });
-    if (!overlaps(0, 0)) return;
-
-    let offset = null;
-    for (let radius = 1; radius <= 20 && !offset; radius++) {
-        const candidates = [
-            [radius, 0], [-radius, 0], [0, radius], [0, -radius],
-            [radius, radius], [radius, -radius], [-radius, radius], [-radius, -radius]
-        ];
-        offset = candidates.map(([x, y]) => ({ x: x * 40, y: y * 40 }))
-            .find(candidate => !overlaps(candidate.x, candidate.y));
     }
-    if (!offset) return;
-    cy.batch(() => selectedDevices.forEach(node => node.position({
-        x: node.position('x') + offset.x,
-        y: node.position('y') + offset.y
-    })));
+    function endPicker(accept, reopen = true) {
+        if (!picking) return;
+        const previous = picking;
+        if (accept && !selected().length) return;
+        picking = null;
+        cancelAnimationFrame(pickFrame);
+        pickFrame = 0;
+        picker.hidden = true;
+        cy.off('select unselect add remove', 'node', updatePicker);
+        if (!cy.destroyed()) {
+            cy.autoungrabify(previous.autoungrabify);
+            if (!accept) {
+                cy.batch(() => {
+                    cy.elements(':selected').unselect();
+                    previous.selection.select();
+                });
+            }
+            if (window.currentMode === 'select') setMode(previous.mode);
+        }
+        if (reopen && active && allowed()) {
+            field('scope').value = 'selected';
+            showDialog();
+            field('pick').focus();
+        }
+    }
+    function startPicker() {
+        if (picking || !allowed() || job || applying) return;
+        if (isLinkMode()) resetLinkMode();
+        picking = { mode: window.currentMode || 'pan', selection: cy.elements(':selected'), autoungrabify: cy.autoungrabify() };
+        dialog.close();
+        disposePreview();
+        setMode('select');
+        cy.autoungrabify(true);
+        picker.hidden = false;
+        cy.on('select unselect add remove', 'node', updatePicker);
+        updatePicker();
+        pickField('cancel').focus();
+    }
+    async function open() {
+        if (!allowed() || launching || dialog.open || applying || picking) return;
+        launching = true;
+        try {
+            await flushPendingDragSaves();
+            if (!active || !allowed()) return;
+            field('scope').value = selected().length ? 'selected' : 'map';
+            field('mode').value = 'preserve';
+            showDialog();
+        } finally { launching = false; }
+    }
+    opener.addEventListener('click', open, { signal });
+    field('calculate').addEventListener('click', calculate, { signal });
+    field('apply').addEventListener('click', apply, { signal });
+    field('settings').addEventListener('change', () => { resetResult(); message(''); }, { signal });
+    field('pick').addEventListener('click', startPicker, { signal });
+    pickField('done').addEventListener('click', () => endPicker(true), { signal });
+    pickField('cancel').addEventListener('click', () => endPicker(false), { signal });
+    window.addEventListener('keydown', event => {
+        if (!picking || event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        endPicker(false);
+    }, { capture: true, signal });
+    window.addEventListener('linkvision:mode-changed', event => {
+        if (picking && event.detail.mode !== 'select') endPicker(false);
+    }, { signal });
+    field('cancel-job').addEventListener('click', () => { stopJob(); message(strings.cancelled); }, { signal });
+    field('variants').addEventListener('change', showCandidate, { signal });
+    field('before').addEventListener('change', showCandidate, { signal });
+    field('highlight').addEventListener('change', showCandidate, { signal });
+    field('diagnostics').addEventListener('toggle', renderSegments, { signal });
+    field('fit').addEventListener('click', () => preview?.fit(), { signal });
+    field('pin').addEventListener('click', () => pinSelected(false), { signal });
+    field('unpin').addEventListener('click', () => pinSelected(true), { signal });
+    field('close').addEventListener('click', () => dialog.close(), { signal });
+    dialog.addEventListener('cancel', event => { if (applying) event.preventDefault(); }, { signal });
+    dialog.addEventListener('close', () => { if (!dialog.open) disposePreview(); }, { signal });
+    const permissions = () => {
+        if (allowed()) return;
+        endPicker(false, false);
+        if (!applying && dialog.open) dialog.close();
+    };
+    window.addEventListener('linkvision:drag-lock-changed', permissions, { signal });
+    window.addEventListener('linkvision:edit-permission-changed', permissions, { signal });
+    closeLayout = () => {
+        active = false;
+        events.abort();
+        endPicker(false, false);
+        if (dialog.open) dialog.close();
+        disposePreview();
+    };
 }
 
 export function cleanup() {
-    const layout = activeLayout;
-    activeLayout = null;
-    activeCy = null;
-    detachLockListener?.();
-    detachLockListener = null;
-    cancelLayout = null;
-    layoutRunning = false;
-    if (layout) layout.stop();
-    delete window.applyLayout;
-    delete window.confirmLayout;
+    closeLayout?.();
+    closeLayout = null;
 }
 
 registerCleanup(cleanup);

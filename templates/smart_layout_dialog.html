@@ -1,0 +1,167 @@
+<dialog id="smartLayoutDialog" class="smart-layout-dialog" aria-labelledby="smartLayoutTitle"
+        data-worker="{{ url_for('static', filename='js/dist/layout-worker.min.js', v=asset_version) }}"
+        data-title="{{ _('Автоматическая расстановка') }}"
+        data-working="{{ _('Расчёт раскладки…') }}"
+        data-applying="{{ _('Сохранение координат…') }}"
+        data-cancelled="{{ _('Расчёт отменён.') }}"
+        data-timeout="{{ _('Расчёт превысил лимит времени.') }}"
+        data-failed="{{ _('Не удалось рассчитать раскладку.') }}"
+        data-stale="{{ _('Карта изменилась. Рассчитайте раскладку повторно.') }}"
+        data-conflict="{{ _('Вариант нарушает ограничения и не может быть применён.') }}"
+        data-selection-empty="{{ _('Ничего не выделено') }}"
+        data-selection-count="{{ _('Выделено объектов:') }}"
+        data-pins="{{ _('Закреплено для расстановки:') }}"
+        data-moved="{{ _('Перемещаются:') }}" data-fixed="{{ _('Остаются на месте:') }}"
+        data-groups="{{ _('Группы:') }}" data-overlaps="{{ _('Наложения устройств:') }}"
+        data-label-overlaps="{{ _('Наложения подписей:') }}" data-device-label-overlaps="{{ _('Подписи поверх устройств:') }}"
+        data-group-overlaps="{{ _('Наложения групп:') }}" data-boundary="{{ _('Выходы за границы групп:') }}"
+        data-edge-node="{{ _('Связи через посторонние устройства:') }}" data-edge-foreign-group="{{ _('Связи через посторонние группы:') }}"
+        data-external-crossings="{{ _('Пересечения межгрупповых связей:') }}" data-external-length="{{ _('Длина межгрупповых связей:') }}"
+        data-displacement="{{ _('Суммарное смещение:') }}" data-group-boundary="{{ _('Обнаружен новый конфликт границ групп.') }}"
+        data-snapshot-time="{{ _('Подготовка снимка:') }}" data-worker-time="{{ _('Все варианты и обмен с Worker:') }}"
+        data-local-time="{{ _('Расчёт сегментов:') }}" data-packing-time="{{ _('Размещение:') }}" data-quality-time="{{ _('Проверка качества:') }}"
+        data-root-segment="{{ _('Верхний уровень') }}" data-moved-objects="{{ _('Устройства:') }}"
+        data-original-recommended="{{ _('Исходная схема получила лучшую оценку. Чтобы применить другую раскладку, выберите вариант в списке.') }}"
+        data-showing-original="{{ _('Сейчас показана исходная схема. Снимите отметку, чтобы применить выбранный вариант.') }}"
+        data-no-movement="{{ _('Этот вариант не меняет расположение устройств.') }}"
+        data-tradeoff="{{ _('Часть показателей ухудшилась. Сравните вариант с исходной схемой.') }}"
+        data-recommended="{{ _('Рекомендуется') }}" data-variant-original="{{ _('Исходная схема') }}"
+        data-variant-preserve="{{ _('Бережная') }}" data-variant-hybrid="{{ _('Гибридная') }}"
+        data-variant-full="{{ _('Полная интеллектуальная') }}" data-variant-incremental="{{ _('Инкрементальная') }}"
+        data-variant-compact="{{ _('Компактный') }}"
+        data-variant-crossings="{{ _('Меньше пересечений') }}" data-variant-structure="{{ _('Ближе к исходной схеме') }}"
+        data-edge-label="{{ _('Связи через посторонние подписи:') }}"
+        data-global-layout="{{ _('Глобальная раскладка') }}" data-segments-count="{{ _('Сегменты:') }}"
+        data-backbone-nodes="{{ _('Узлы магистрали:') }}" data-boundary-nodes="{{ _('Точки подключения:') }}"
+        data-layout-trials="{{ _('Проверено перестановок:') }}" data-layout-accepted="{{ _('Принято:') }}"
+        data-orientation-time="{{ _('Ориентация групп:') }}" data-backbone-time="{{ _('Магистраль:') }}"
+        data-analysis-time="{{ _('Анализ топологии:') }}" data-clustering-time="{{ _('Выделение сегментов:') }}"
+        data-engine-failures="{{ _('Ошибки движков:') }}" data-strategy-adaptations="{{ _('Штатная смена стратегии:') }}"
+        data-port-barycenter="{{ _('Сближение точек подключения') }}" data-corridor-search="{{ _('Поиск коридоров для связей') }}"
+        data-free-corridor="{{ _('Перенос группы к свободному коридору') }}"
+        data-original-centres="{{ _('Исходные центры групп') }}" data-topology="{{ _('По структуре топологии') }}"
+        data-blended="{{ _('С учётом исходных позиций') }}" data-bounded-section="{{ _('Размещение в границах области') }}"
+        data-preserve-coordinates="{{ _('Сохранение координат') }}" data-bounded-levels="{{ _('Расстановка по уровням') }}"
+        data-singleton="{{ _('Одиночный объект') }}" data-radial-hub="{{ _('Радиальная звезда') }}"
+        data-multi-row-fanout="{{ _('Веер в несколько рядов') }}" data-no-ring="{{ _('В сегменте не найдено замкнутое кольцо.') }}"
+        data-segment-size-limit="{{ _('Сегмент превышает лимит движка.') }}" data-adapter-unavailable="{{ _('Движок недоступен.') }}"
+        data-crossings="{{ _('Пересечения:') }}" data-crossing-rate="{{ _('Пересечения (доля в выборке):') }}"
+        data-area="{{ _('Размер области:') }}" data-elapsed="{{ _('Время расчёта:') }}"
+        data-profiles="{{ _('Стратегии:') }}" data-no-space="{{ _('В текущих границах недостаточно места.') }}"
+        data-invalid-position="{{ _('Координаты выходят за допустимые границы.') }}"
+        data-new-overlap="{{ _('Новые положения создали наложение.') }}"
+        data-kept-conflicts="{{ _('Оставлены на месте из-за пересечений:') }}"
+        data-engine-fallback="{{ _('Для части графа использована резервная раскладка.') }}"
+        data-fixed-overlap="{{ _('Существующие наложения неподвижных объектов:') }}"
+        data-manual-routes="{{ _('Ручные маршруты сохраняются. Проверьте линии у перемещаемых устройств.') }}"
+        data-balanced="{{ _('Сбалансированный') }}" data-compact="{{ _('Компактный') }}"
+        data-alternate="{{ _('Другая ориентация') }}" data-incremental="{{ _('Инкрементальная') }}">
+    <header class="smart-layout-header">
+        <i class="fas fa-project-diagram smart-layout-icon" aria-hidden="true"></i>
+        <h2 id="smartLayoutTitle">{{ _('Автоматическая расстановка') }}</h2>
+        <button type="button" class="toolbar-btn" data-layout="close" aria-label="{{ _('Закрыть') }}"><i class="fas fa-times" aria-hidden="true"></i></button>
+    </header>
+    <div class="smart-layout-body">
+        <fieldset class="smart-layout-options" data-layout="settings">
+            <label>{{ _('Область применения') }}
+                <select class="form-select form-select-sm" data-layout="scope">
+                    <option value="map">{{ _('Вся карта') }}</option><option value="selected">{{ _('Часть карты') }}</option>
+                </select>
+            </label>
+            <div class="smart-layout-selection" data-layout="selection" hidden>
+                <span data-layout="selection-count" role="status"></span>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-layout="pick"><i class="fas fa-crosshairs me-1" aria-hidden="true"></i>{{ _('Выделить на карте') }}</button>
+            </div>
+            <label>{{ _('Режим расстановки') }}
+                <select class="form-select form-select-sm" data-layout="mode">
+                    <option value="preserve">{{ _('Бережная') }}</option><option value="hybrid">{{ _('Гибридная') }}</option>
+                    <option value="full">{{ _('Полная интеллектуальная') }}</option><option value="incremental">{{ _('Инкрементальная') }}</option>
+                </select>
+            </label>
+            <p class="smart-layout-help" data-layout="mode-hint"></p>
+            <div hidden>
+                <span data-layout="hint-preserve">{{ _('Сохраняет расположение групп и улучшает размещение внутри них.') }}</span>
+                <span data-layout="hint-hybrid">{{ _('Может перемещать группы. Учитывает магистраль и связи между группами.') }}</span>
+                <span data-layout="hint-full">{{ _('Строит схему заново. Подходит для новой карты.') }}</span>
+                <span data-layout="hint-incremental">{{ _('Размещает выбранные или новые устройства. Остальные остаются на месте.') }}</span>
+            </div>
+            <details class="smart-layout-details">
+                <summary>{{ _('Параметры раскладки') }}</summary>
+                <div class="smart-layout-advanced">
+                    <label>{{ _('Профиль топологии') }}
+                        <select class="form-select form-select-sm" data-layout="profile">
+                            <option value="auto">{{ _('Автоматически') }}</option>
+                            <optgroup label="{{ _('Сетевые топологии') }}">
+                                <option value="leaf-spine">Leaf-Spine</option><option value="hierarchy">Core–Distribution–Access</option>
+                                <option value="ring">{{ _('Кольцо') }}</option><option value="hub">{{ _('Звезда') }}</option>
+                                <option value="mesh">Mesh</option><option value="cluster">{{ _('Кластеры') }}</option>
+                            </optgroup>
+                            <optgroup label="{{ _('Базовая расстановка') }}">
+                                <option value="grid">{{ _('Сетка') }}</option><option value="circle">{{ _('Круг') }}</option>
+                            </optgroup>
+                        </select>
+                    </label>
+                    <label>{{ _('Ориентация') }}
+                        <select class="form-select form-select-sm" data-layout="orientation">
+                            <option value="vertical">{{ _('Вертикально') }}</option><option value="horizontal">{{ _('Горизонтально') }}</option>
+                        </select>
+                    </label>
+                    <label>{{ _('Расстояние между устройствами') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="28" data-layout="gap"></label>
+                    <label>{{ _('Расстояние между уровнями') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="75" data-layout="levelGap"></label>
+                    <label>{{ _('Расстояние между группами') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="95" data-layout="groupGap"></label>
+                    <label>{{ _('Внутренний отступ группы') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="24" data-layout="padding"></label>
+                    <label><input class="form-check-input" type="checkbox" checked data-layout="cards"> {{ _('Учитывать карточки устройств') }}</label>
+                    <label><input class="form-check-input" type="checkbox" checked data-layout="respectTiers"> {{ _('Учитывать уровни магистрали') }}</label>
+                    <label><input class="form-check-input" type="checkbox" data-layout="fixCore"> {{ _('Сохранить положение магистральных устройств') }}</label>
+                    <label><input class="form-check-input" type="checkbox" data-layout="allowGroupGrowth"> {{ _('Разрешить расширение групп') }}</label>
+                    <label><input class="form-check-input" type="checkbox" data-layout="avoidShapes"> {{ _('Обходить декоративные фигуры') }}</label>
+                    <label><input class="form-check-input" type="checkbox" data-layout="grid"> {{ _('Привязка к сетке') }}</label>
+                    <label><input class="form-check-input" type="checkbox" data-layout="alternatives"> {{ _('Рассчитать дополнительные варианты') }}</label>
+                    <div class="smart-layout-actions">
+                        <button class="btn btn-sm btn-outline-secondary" type="button" data-layout="pin">{{ _('Закрепить выделенные') }}</button>
+                        <button class="btn btn-sm btn-outline-secondary" type="button" data-layout="unpin">{{ _('Открепить выделенные') }}</button>
+                    </div>
+                </div>
+            </details>
+        </fieldset>
+        <section class="smart-layout-result">
+            <h3>{{ _('Предпросмотр') }}</h3>
+            <p class="smart-layout-help" data-layout="preview-hint">{{ _('Создайте предпросмотр, чтобы сравнить варианты перед применением.') }}</p>
+            <fieldset class="smart-layout-actions" data-layout="compare" disabled>
+                <label>{{ _('Вариант') }} <select class="form-select form-select-sm" data-layout="variants"></select></label>
+                <label><input class="form-check-input" type="checkbox" data-layout="before"> {{ _('Показать исходную схему') }}</label>
+                <button class="btn btn-sm btn-outline-secondary" type="button" data-layout="fit">{{ _('Вместить в окно') }}</button>
+            </fieldset>
+            <canvas tabindex="0" data-layout="canvas" aria-label="{{ _('Предпросмотр раскладки. Стрелки перемещают карту, плюс и минус меняют масштаб.') }}"></canvas>
+            <ul class="smart-layout-summary" data-layout="summary"></ul>
+            <details class="smart-layout-details" data-layout="quality" hidden>
+                <summary>{{ _('Показатели и диагностика') }}</summary>
+                <ul class="smart-layout-summary" data-layout="metrics"></ul>
+                <details class="smart-layout-diagnostics smart-layout-details" data-layout="diagnostics" hidden>
+                    <summary>{{ _('Диагностика сегментов') }}</summary>
+                    <label class="form-check"><input class="form-check-input" type="checkbox" data-layout="highlight"> {{ _('Подсветить магистраль и проблемные группы') }}</label>
+                    <div data-layout="segments"></div>
+                </details>
+            </details>
+        </section>
+    </div>
+    <footer class="smart-layout-footer">
+        <div role="status" data-layout="status"></div>
+        <div class="smart-layout-actions">
+            <button type="button" class="btn btn-outline-secondary" data-layout="cancel-job" hidden>{{ _('Отменить расчёт') }}</button>
+            <button type="button" class="btn btn-primary" data-layout="calculate">{{ _('Создать предпросмотр') }}</button>
+            <button type="button" class="btn btn-primary" data-layout="apply" disabled hidden>{{ _('Применить раскладку') }}</button>
+        </div>
+    </footer>
+</dialog>
+<aside id="smartLayoutPicker" class="smart-layout-picker" aria-label="{{ _('Выделение для расстановки') }}" hidden>
+    <div>
+        <strong>{{ _('Выделение для расстановки') }}</strong>
+        <p>{{ _('Потяните рамку с пустого места карты или щёлкните группу либо устройство. Shift добавляет объекты к выделению.') }}</p>
+        <span data-pick="count" role="status"></span>
+    </div>
+    <div class="smart-layout-actions">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-pick="cancel">{{ _('Отмена') }}</button>
+        <button type="button" class="btn btn-sm btn-primary" data-pick="done" disabled>{{ _('Готово') }}</button>
+    </div>
+</aside>

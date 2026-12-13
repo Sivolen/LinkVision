@@ -1,0 +1,270 @@
+import { controlPosition } from '../linkGeometry.js';
+
+export function rectangle(item, point = item, pad = 0) {
+    return { x1: point.x - item.w / 2 - pad, x2: point.x + item.w / 2 + pad,
+        y1: point.y - item.h / 2 - pad, y2: point.y + item.h / 2 + pad };
+}
+
+export function bounds(items, padding = 0) {
+    if (!items.length) return { x: 0, y: 0, w: 1, h: 1 };
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const box of items) {
+        left = Math.min(left, box.x1); right = Math.max(right, box.x2);
+        top = Math.min(top, box.y1); bottom = Math.max(bottom, box.y2);
+    }
+    return { x: (left + right) / 2, y: (top + bottom) / 2,
+        w: Math.max(1, right - left + padding * 2), h: Math.max(1, bottom - top + padding * 2) };
+}
+
+const intersects = (a, b) => a.x1 < b.x2 - 1e-7 && a.x2 > b.x1 + 1e-7 && a.y1 < b.y2 - 1e-7 && a.y2 > b.y1 + 1e-7;
+export const contains = (container, box) => !container || box.x1 >= container.x1 - 1e-7 && box.x2 <= container.x2 + 1e-7
+    && box.y1 >= container.y1 - 1e-7 && box.y2 <= container.y2 + 1e-7;
+
+export function boxIndex(cellSize = 192) {
+    const cells = new Map(), large = [], all = [];
+    function keys(box) {
+        const x1 = Math.floor(box.x1 / cellSize), x2 = Math.floor(box.x2 / cellSize);
+        const y1 = Math.floor(box.y1 / cellSize), y2 = Math.floor(box.y2 / cellSize);
+        if ((x2 - x1 + 1) * (y2 - y1 + 1) > 80) return null;
+        const keys = [];
+        for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) keys.push(`${x}:${y}`);
+        return keys;
+    }
+    return {
+        insert(box) {
+            all.push(box);
+            const slots = keys(box);
+            if (!slots) { large.push(box); return; }
+            for (const key of slots) {
+                if (!cells.has(key)) cells.set(key, []);
+                cells.get(key).push(box);
+            }
+        },
+        overlaps(box, firstOnly = false) {
+            const slots = keys(box);
+            if (!slots) return firstOnly ? all.some(item => intersects(item, box)) : all.filter(item => intersects(item, box));
+            const result = firstOnly ? null : new Set();
+            const visit = list => {
+                for (const item of list) {
+                    if (!intersects(item, box)) continue;
+                    if (firstOnly) return true;
+                    result.add(item);
+                }
+                return false;
+            };
+            if (visit(large)) return true;
+            for (const key of slots) if (visit(cells.get(key) || [])) return true;
+            return firstOnly ? false : [...result];
+        },
+    };
+}
+
+export function pack(items, proposed, limit, gap, grid = 0) {
+    const gridPoint = point => grid ? { x: Math.round(point.x / grid) * grid, y: Math.round(point.y / grid) * grid } : point;
+    const occupied = boxIndex();
+    const result = new Map();
+    for (const item of items.filter(item => item.fixed)) {
+        occupied.insert(rectangle(item, item, gap / 4));
+        result.set(item.id, { x: item.x, y: item.y });
+    }
+    const size = bounds(items.map(item => rectangle(item)), gap);
+    const moving = items.filter(item => !item.fixed).sort((a, b) => (b.priority || 0) - (a.priority || 0) || b.w * b.h - a.w * a.h);
+    let overflowY = size.y - size.h / 2;
+    for (const item of moving) {
+        const at = proposed.get(item.id) || item;
+        const test = point => {
+            const snapped = gridPoint(point);
+            const box = rectangle(item, snapped);
+            return contains(limit, box) && !occupied.overlaps(rectangle(item, snapped, gap / 4), true) ? snapped : null;
+        };
+        let point = test(at);
+        const stepX = item.w / 2 + gap, stepY = item.h / 2 + gap;
+        for (let ring = 1; !point && ring <= 7; ring++) {
+            for (let d = -ring; !point && d <= ring; d++) {
+                for (const [x, y] of [[ring, d], [-ring, d], [d, ring], [d, -ring]]) {
+                    point = test({ x: at.x + x * stepX, y: at.y + y * stepY });
+                    if (point) break;
+                }
+            }
+        }
+        point ||= test(item);
+        if (!point && !limit) {
+            const x = size.x + size.w / 2 + item.w / 2 + gap + grid;
+            for (let attempt = 0; !point && attempt < 32; attempt++) {
+                point = test({ x, y: overflowY + item.h / 2 });
+                overflowY += item.h + gap + grid;
+            }
+        }
+        if (!point) return null;
+        occupied.insert(rectangle(item, point, gap / 4));
+        result.set(item.id, point);
+    }
+    return result;
+}
+
+export function bodyRectangle(item, point = item) {
+    return rectangle({ w: item.iconW || item.w, h: item.iconH || item.h }, point);
+}
+
+const orient = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+export const crosses = (a, b, c, d) => orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0;
+
+export function throughRectangle(p, q, box) {
+    let enter = 0, leave = 1;
+    for (const [axis, min, max] of [['x', 'x1', 'x2'], ['y', 'y1', 'y2']]) {
+        const delta = q[axis] - p[axis];
+        if (!delta) {
+            if (p[axis] <= box[min] || p[axis] >= box[max]) return false;
+            continue;
+        }
+        const a = (box[min] - p[axis]) / delta, b = (box[max] - p[axis]) / delta;
+        enter = Math.max(enter, Math.min(a, b));
+        leave = Math.min(leave, Math.max(a, b));
+        if (enter >= leave) return false;
+    }
+    return true;
+}
+
+export function spatialBalance(boxes, area) {
+    const areas = [0, 0, 0, 0];
+    for (const box of boxes) {
+        const left = Math.max(0, Math.min(box.x2, area.x) - box.x1), right = box.x2 - box.x1 - left;
+        const top = Math.max(0, Math.min(box.y2, area.y) - box.y1), bottom = box.y2 - box.y1 - top;
+        areas[0] += left * top; areas[1] += right * top;
+        areas[2] += left * bottom; areas[3] += right * bottom;
+    }
+    const total = areas.reduce((sum, part) => sum + part, 0);
+    return areas.reduce((sum, part) => sum + Math.abs(part - total / 4), 0) / Math.max(1, total);
+}
+
+function routeSegments(p, q, route) {
+    if (!route) return [[p, q]];
+    if (route.reverse) [p, q] = [q, p];
+    const controls = route.points.map(point => controlPosition(p, q, point));
+    const points = [p];
+    if (route.mode === 'bezier') {
+        for (const [i, control] of controls.entries()) {
+            const start = points.at(-1), next = controls[i + 1];
+            const end = next ? { x: (control.x + next.x) / 2, y: (control.y + next.y) / 2 } : q;
+            for (const t of [0.25, 0.5, 0.75, 1]) {
+                const u = 1 - t;
+                points.push({ x: u * u * start.x + 2 * t * u * control.x + t * t * end.x,
+                    y: u * u * start.y + 2 * t * u * control.y + t * t * end.y });
+            }
+        }
+    } else points.push(...controls, q);
+    return points.slice(1).map((point, index) => [points[index], point]);
+}
+
+export function score(graph, positions, groupBounds = new Map(), violations) {
+    const current = item => positions.get(item.id) || item;
+    const occupied = boxIndex(), labels = boxIndex(), groups = boxIndex();
+    let overlaps = 0, labelOverlaps = 0, deviceLabelOverlaps = 0, groupOverlaps = 0, boundary = 0;
+    let displacement = 0, fixedOverlaps = 0;
+    const visible = [...graph.nodes.values()].filter(item => item.visible !== false && !item.shape);
+    const ancestry = new Map();
+    for (const item of graph.postorder.slice().reverse()) {
+        ancestry.set(item.id, new Set(item.parent == null ? [] : [...ancestry.get(item.parent), item.parent]));
+    }
+    for (const item of graph.groups.values()) {
+        if (item.visible === false) continue;
+        const group = { ...rectangle(groupBounds.get(item.id) || item), id: item.id };
+        const parent = graph.groups.get(item.parent);
+        if (parent && !contains(rectangle(groupBounds.get(parent.id) || parent), group)) {
+            boundary++;
+            violations?.add(JSON.stringify(['boundary', item.id, parent.id]));
+        }
+        for (const hit of groups.overlaps(group)) {
+            if (ancestry.get(item.id).has(hit.id) || ancestry.get(hit.id).has(item.id)) continue;
+            groupOverlaps++;
+            violations?.add(JSON.stringify([item.id, hit.id].sort()));
+        }
+        groups.insert(group);
+    }
+    for (const item of visible) {
+        const point = current(item);
+        const rect = { ...bodyRectangle(item, point), fixed: item.fixed, id: item.id };
+        for (const hit of occupied.overlaps(rect)) {
+            overlaps++;
+            if (rect.fixed && hit.fixed) fixedOverlaps++;
+        }
+        occupied.insert(rect);
+        if (item.label) {
+            const label = { ...rectangle(item.label, { x: point.x + item.label.x, y: point.y + item.label.y }), id: item.id };
+            labelOverlaps += labels.overlaps(label).length;
+            labels.insert(label);
+        }
+        const parent = graph.groups.get(item.parent);
+        if (parent && !contains(rectangle(groupBounds.get(parent.id) || parent), rect)) {
+            boundary++;
+            violations?.add(JSON.stringify(['boundary', item.id, parent.id]));
+        }
+        displacement += Math.hypot(point.x - item.x, point.y - item.y);
+    }
+    for (const item of visible) {
+        deviceLabelOverlaps += labels.overlaps(bodyRectangle(item, current(item))).filter(label => label.id !== item.id).length;
+    }
+    const layoutBoxes = [...graph.children.get(null)].filter(item => item.visible !== false && (!item.shape || item.portal))
+        .map(item => item.group ? rectangle(groupBounds.get(item.id) || item) : bodyRectangle(item, current(item)));
+    const area = bounds([...layoutBoxes, ...visible.map(item => bodyRectangle(item, current(item)))]);
+    let length = 0, externalLength = 0, externalDiagonal = 0;
+    const edges = graph.pairs.filter(edge => graph.nodes.has(edge.source) && graph.nodes.has(edge.target)
+        && graph.nodes.get(edge.source).visible !== false && graph.nodes.get(edge.target).visible !== false);
+    const lines = edges.map(({ source, target, route }) => {
+        const a = graph.nodes.get(source), b = graph.nodes.get(target);
+        const p = current(a), q = current(b);
+        const segments = routeSegments(p, q, route);
+        const distance = segments.reduce((sum, [a, b]) => sum + Math.hypot(a.x - b.x, a.y - b.y), 0);
+        length += distance;
+        const external = a.parent !== b.parent;
+        if (external) {
+            externalLength += distance;
+            externalDiagonal += Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
+        }
+        return { source, target, segments, external, distance };
+    });
+    const exact = lines.length <= 700;
+    let crossings = 0, tested = 0, externalCrossings = 0, externalTested = 0;
+    let edgeNode = 0, edgeLabel = 0, edgeForeignGroup = 0, inspectedEdges = 0, lengthVariance = 0;
+    const mean = length / Math.max(1, lines.length);
+    const inspectStride = Math.max(1, Math.ceil(lines.length / 900));
+    for (let i = 0; i < lines.length; i++) {
+        const a = lines[i];
+        lengthVariance += (a.distance - mean) ** 2;
+        if (i % inspectStride === 0) {
+            const boxes = a.segments.flat();
+            const box = { x1: Math.min(...boxes.map(p => p.x)) - 0.001, y1: Math.min(...boxes.map(p => p.y)) - 0.001,
+                x2: Math.max(...boxes.map(p => p.x)) + 0.001, y2: Math.max(...boxes.map(p => p.y)) + 0.001 };
+            const hit = object => a.segments.some(([p, q]) => throughRectangle(p, q, object));
+            const foreign = item => item.id !== a.source && item.id !== a.target && hit(item);
+            edgeNode += occupied.overlaps(box).filter(foreign).length;
+            edgeLabel += labels.overlaps(box).filter(foreign).length;
+            edgeForeignGroup += groups.overlaps(box).filter(group => !ancestry.get(a.source).has(group.id)
+                && !ancestry.get(a.target).has(group.id) && hit(group)).length;
+            inspectedEdges++;
+        }
+        const first = exact ? i + 1 : 0;
+        const count = exact ? lines.length - first : 24;
+        const sampled = exact ? null : new Set();
+        for (let s = 0; s < count; s++) {
+            const j = exact ? first + s : (Math.imul(i + 1, 2654435761) + Math.imul(s + 1, 1597334677) >>> 0) % lines.length;
+            if (j <= i || sampled?.has(j)) continue;
+            sampled?.add(j);
+            const b = lines[j];
+            if (a.source === b.source || a.source === b.target || a.target === b.source || a.target === b.target) continue;
+            tested++;
+            if (a.external && b.external) externalTested++;
+            if (a.segments.some(([p, q]) => b.segments.some(([r, s]) => crosses(p, q, r, s)))) {
+                crossings++;
+                if (a.external && b.external) externalCrossings++;
+            }
+        }
+    }
+    return { overlaps, fixedOverlaps, labelOverlaps, deviceLabelOverlaps, groupOverlaps, boundary,
+        crossings, crossingRate: tested ? crossings / tested : 0, tested, exact,
+        externalCrossings, externalTested, edgeNode, edgeLabel, edgeForeignGroup, inspectedEdges, externalDiagonal,
+        balance: spatialBalance(layoutBoxes, area),
+        length, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,
+        aspect: Math.max(area.w / area.h, area.h / area.w),
+        spread: mean > 0 ? Math.sqrt(lengthVariance / lines.length) / mean : 0 };
+}

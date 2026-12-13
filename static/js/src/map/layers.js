@@ -15,6 +15,7 @@ let deviceLayers = new Map(), linkLayers = new Map();
 let layersLoaded = false, layerRequest = null;
 const effectiveIds = () => viewVisibleIds ?? visibleIds;
 export const getVisibleLayerIds = () => layers.filter(layer => effectiveIds().has(layer.id)).map(layer => layer.id);
+export const getLayoutLayerMembership = () => ({ nodes: deviceLayers, edges: linkLayers });
 export async function waitForLayerVisibility() {
     while (visibilitySave) await visibilitySave.catch(() => {});
 }

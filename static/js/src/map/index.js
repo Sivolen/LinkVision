@@ -198,7 +198,7 @@ export function initMap(id) {
     initNewNodeFeedback(cy);
     initModes(cy);
     initViewport(cy);
-    initLayout(cy);
+    initLayout(cy, prepareState);
     initVisibility(cy);
     initSearch(cy);
     initLayers(id);

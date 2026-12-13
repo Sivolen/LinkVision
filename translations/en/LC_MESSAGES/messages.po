@@ -2103,3 +2103,423 @@ msgstr "High"
 
 msgid "Удерживайте Alt при перемещении, чтобы временно отключить магнитную привязку."
 msgstr "Hold Alt while dragging to temporarily disable magnetic snapping."
+
+msgid "Автоматическая расстановка"
+msgstr "Automatic layout"
+
+msgid "Расчёт раскладки…"
+msgstr "Calculating layout…"
+
+msgid "Сохранение координат…"
+msgstr "Saving positions…"
+
+msgid "Расчёт отменён."
+msgstr "Calculation cancelled."
+
+msgid "Расчёт превысил лимит времени."
+msgstr "The calculation exceeded its time limit."
+
+msgid "Не удалось рассчитать раскладку."
+msgstr "Could not calculate the layout."
+
+msgid "Карта изменилась. Рассчитайте раскладку повторно."
+msgstr "The map changed. Calculate the layout again."
+
+msgid "Вариант нарушает ограничения и не может быть применён."
+msgstr "This variant violates placement constraints."
+
+msgid "Сначала выделите устройства или группы на карте."
+msgstr "Select devices or groups on the map first."
+
+msgid "Закреплено для расстановки:"
+msgstr "Pinned for layout:"
+
+msgid "Перемещаются:"
+msgstr "Moving:"
+
+msgid "Остаются на месте:"
+msgstr "Stationary:"
+
+msgid "Группы:"
+msgstr "Groups:"
+
+msgid "Наложения:"
+msgstr "Overlaps:"
+
+msgid "Пересечения:"
+msgstr "Crossings:"
+
+msgid "Пересечения (доля в выборке):"
+msgstr "Crossings (sample rate):"
+
+msgid "Размер области:"
+msgstr "Area dimensions:"
+
+msgid "Время расчёта:"
+msgstr "Calculation time:"
+
+msgid "Стратегии:"
+msgstr "Strategies:"
+
+msgid "В текущих границах недостаточно места."
+msgstr "The current boundary has insufficient space."
+
+msgid "Координаты выходят за допустимые границы."
+msgstr "Positions exceed the allowed bounds."
+
+msgid "Новые положения создали наложение."
+msgstr "The new positions introduce an overlap."
+
+msgid "Существующие наложения неподвижных объектов:"
+msgstr "Existing overlaps between stationary objects:"
+
+msgid "Ручные маршруты сохраняются. Проверьте линии у перемещаемых устройств."
+msgstr "Manual routes are retained. Review links attached to moved devices."
+
+msgid "Сбалансированный"
+msgstr "Balanced"
+
+msgid "Компактный"
+msgstr "Compact"
+
+msgid "Другая ориентация"
+msgstr "Alternate orientation"
+
+msgid "Инкрементальная"
+msgstr "Incremental"
+
+msgid "Область применения"
+msgstr "Scope"
+
+msgid "Вся карта"
+msgstr "Whole map"
+
+msgid "Выделенные устройства и группы"
+msgstr "Selected devices and groups"
+
+msgid "Режим расстановки"
+msgstr "Layout mode"
+
+msgid "Бережная"
+msgstr "Preserve groups"
+
+msgid "Гибридная"
+msgstr "Hybrid"
+
+msgid "Полная интеллектуальная"
+msgstr "Full smart layout"
+
+msgid "Профиль топологии"
+msgstr "Topology profile"
+
+msgid "Автоматически"
+msgstr "Automatic"
+
+msgid "Сетевые топологии"
+msgstr "Network topologies"
+
+msgid "Кольцо"
+msgstr "Ring"
+
+msgid "Звезда"
+msgstr "Hub & spoke"
+
+msgid "Кластеры"
+msgstr "Clusters"
+
+msgid "Базовая расстановка"
+msgstr "Basic layouts"
+
+msgid "Сетка"
+msgstr "Grid"
+
+msgid "Вертикально"
+msgstr "Vertical"
+
+msgid "Дополнительные параметры"
+msgstr "Advanced options"
+
+msgid "Расстояние между устройствами"
+msgstr "Device spacing"
+
+msgid "Расстояние между уровнями"
+msgstr "Layer spacing"
+
+msgid "Расстояние между группами"
+msgstr "Group spacing"
+
+msgid "Внутренний отступ группы"
+msgstr "Group padding"
+
+msgid "Учитывать карточки устройств"
+msgstr "Include device cards"
+
+msgid "Учитывать уровни магистрали"
+msgstr "Respect backbone tiers"
+
+msgid "Сохранить положение магистральных устройств"
+msgstr "Keep backbone devices in place"
+
+msgid "Разрешить расширение групп"
+msgstr "Allow groups to grow"
+
+msgid "Обходить декоративные фигуры"
+msgstr "Avoid decorative shapes"
+
+msgid "Рассчитать три варианта"
+msgstr "Calculate three variants"
+
+msgid "Закрепить выделенные"
+msgstr "Pin selection"
+
+msgid "Открепить выделенные"
+msgstr "Unpin selection"
+
+msgid "Вариант"
+msgstr "Variant"
+
+msgid "Показать исходную схему"
+msgstr "Show original layout"
+
+msgid "Вместить в окно"
+msgstr "Fit to view"
+
+msgid "Предпросмотр раскладки. Стрелки перемещают карту, плюс и минус меняют масштаб."
+msgstr "Layout preview. Use arrow keys to pan and plus or minus to zoom."
+
+msgid "Отменить расчёт"
+msgstr "Cancel calculation"
+
+msgid "Рассчитать"
+msgstr "Calculate"
+
+msgid "Оставлены на месте из-за пересечений:"
+msgstr "Kept in place because of overlaps:"
+
+msgid "Для части графа использована резервная раскладка."
+msgstr "A fallback layout was used for part of the graph."
+
+msgid "Наложения устройств:"
+msgstr "Device overlaps:"
+
+msgid "Наложения подписей:"
+msgstr "Label overlaps:"
+
+msgid "Подписи поверх устройств:"
+msgstr "Labels over devices:"
+
+msgid "Наложения групп:"
+msgstr "Group overlaps:"
+
+msgid "Выходы за границы групп:"
+msgstr "Group boundary violations:"
+
+msgid "Связи через посторонние устройства:"
+msgstr "Edges through unrelated devices:"
+
+msgid "Связи через посторонние группы:"
+msgstr "Edges through unrelated groups:"
+
+msgid "Пересечения межгрупповых связей:"
+msgstr "Intergroup edge crossings:"
+
+msgid "Длина межгрупповых связей:"
+msgstr "Intergroup edge length:"
+
+msgid "Суммарное смещение:"
+msgstr "Total displacement:"
+
+msgid "Обнаружен новый конфликт границ групп."
+msgstr "The layout introduces a group boundary conflict."
+
+msgid "Подготовка снимка:"
+msgstr "Snapshot preparation:"
+
+msgid "Все варианты и обмен с Worker:"
+msgstr "All candidates including worker transfer:"
+
+msgid "Расчёт сегментов:"
+msgstr "Segment layout:"
+
+msgid "Размещение:"
+msgstr "Packing:"
+
+msgid "Проверка качества:"
+msgstr "Quality assessment:"
+
+msgid "Верхний уровень"
+msgstr "Top level"
+
+msgid "Устройства:"
+msgstr "Devices:"
+
+msgid "Исходная схема получила лучшую оценку. Рассчитанные варианты доступны для сравнения."
+msgstr "The original layout scored highest. Calculated variants are available for comparison."
+
+msgid "Часть показателей ухудшилась. Сравните вариант с исходной схемой."
+msgstr "Some metrics worsened. Compare this option with the original layout."
+
+msgid "Рекомендуется"
+msgstr "Recommended"
+
+msgid "Исходная схема"
+msgstr "Original layout"
+
+msgid "Рассчитать дополнительные варианты"
+msgstr "Calculate additional variants"
+
+msgid "Подсветить магистраль и проблемные группы"
+msgstr "Highlight backbone and groups with issues"
+
+msgid "Диагностика сегментов"
+msgstr "Segment diagnostics"
+
+msgid "Сохранение координат"
+msgstr "Preserve coordinates"
+
+msgid "Расстановка по уровням"
+msgstr "Bounded level layout"
+
+msgid "Одиночный объект"
+msgstr "Single object"
+
+msgid "Радиальная звезда"
+msgstr "Radial hub"
+
+msgid "Веер в несколько рядов"
+msgstr "Multi-row fanout"
+
+msgid "В сегменте не найдено замкнутое кольцо."
+msgstr "The segment contains no closed ring."
+
+msgid "Сегмент превышает лимит движка."
+msgstr "The segment exceeds the engine size limit."
+
+msgid "Движок недоступен."
+msgstr "The engine adapter is unavailable."
+
+msgid "Ничего не выделено"
+msgstr "Nothing selected"
+
+msgid "Выделено объектов:"
+msgstr "Objects selected:"
+
+msgid "Часть карты"
+msgstr "Part of the map"
+
+msgid "Выделить на карте"
+msgstr "Select on the map"
+
+msgid "Сохраняет расположение групп и улучшает размещение внутри них."
+msgstr "Keeps groups in place and improves placement within them."
+
+msgid "Может перемещать группы. Учитывает магистраль и связи между группами."
+msgstr "Can move groups based on the backbone and connections between groups."
+
+msgid "Строит схему заново. Подходит для новой карты."
+msgstr "Rebuilds the layout from scratch. Best for a new map."
+
+msgid "Размещает выбранные или новые устройства. Остальные остаются на месте."
+msgstr "Places selected or new devices and keeps the rest in place."
+
+msgid "Параметры раскладки"
+msgstr "Layout settings"
+
+msgid "Предпросмотр"
+msgstr "Preview"
+
+msgid "Создайте предпросмотр, чтобы сравнить варианты перед применением."
+msgstr "Generate a preview to compare layouts before applying."
+
+msgid "Показатели и диагностика"
+msgstr "Metrics and diagnostics"
+
+msgid "Создать предпросмотр"
+msgstr "Generate preview"
+
+msgid "Применить раскладку"
+msgstr "Apply layout"
+
+msgid "Выделение для расстановки"
+msgstr "Select objects for layout"
+
+msgid "Потяните рамку с пустого места карты или щёлкните группу либо устройство. Shift добавляет объекты к выделению."
+msgstr "Drag from an empty area to draw a box, or click a device or group. Hold Shift to add to your selection."
+
+msgid "Готово"
+msgstr "Done"
+
+msgid "Исходная схема получила лучшую оценку. Чтобы применить другую раскладку, выберите вариант в списке."
+msgstr "The original layout scored highest. Select another option from the list to apply it."
+
+msgid "Сейчас показана исходная схема. Снимите отметку, чтобы применить выбранный вариант."
+msgstr "The original layout is displayed. Clear the checkbox to apply the selected option."
+
+msgid "Этот вариант не меняет расположение устройств."
+msgstr "This option leaves devices in their current positions."
+
+msgid "Меньше пересечений"
+msgstr "Fewer crossings"
+
+msgid "Ближе к исходной схеме"
+msgstr "Closer to original"
+
+msgid "Связи через посторонние подписи:"
+msgstr "Links through unrelated labels:"
+
+msgid "Глобальная раскладка"
+msgstr "Global layout"
+
+msgid "Сегменты:"
+msgstr "Segments:"
+
+msgid "Узлы магистрали:"
+msgstr "Backbone nodes:"
+
+msgid "Точки подключения:"
+msgstr "Attachment points:"
+
+msgid "Проверено перестановок:"
+msgstr "Placements tested:"
+
+msgid "Принято:"
+msgstr "Accepted:"
+
+msgid "Ориентация групп:"
+msgstr "Group orientation:"
+
+msgid "Магистраль:"
+msgstr "Backbone:"
+
+msgid "Анализ топологии:"
+msgstr "Topology analysis:"
+
+msgid "Выделение сегментов:"
+msgstr "Segment detection:"
+
+msgid "Ошибки движков:"
+msgstr "Engine failures:"
+
+msgid "Штатная смена стратегии:"
+msgstr "Planned strategy changes:"
+
+msgid "Сближение точек подключения"
+msgstr "Bring attachment points closer"
+
+msgid "Поиск коридоров для связей"
+msgstr "Search for link corridors"
+
+msgid "Перенос группы к свободному коридору"
+msgstr "Move group towards an open corridor"
+
+msgid "Исходные центры групп"
+msgstr "Original group centres"
+
+msgid "По структуре топологии"
+msgstr "Follow topology structure"
+
+msgid "С учётом исходных позиций"
+msgstr "Use original positions as anchors"
+
+msgid "Размещение в границах области"
+msgstr "Fit into the existing area"

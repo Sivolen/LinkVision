@@ -13,6 +13,8 @@ ERRORS=0
 for bundle in \
     static/js/dist/base.min.js \
     static/js/dist/common.min.js \
+    static/js/dist/layout-worker.min.js \
+    static/js/dist/layout-elk.min.js \
     static/js/dist/map.min.js \
     static/js/dist/modal.min.js; do
     if [ ! -f "$bundle" ]; then

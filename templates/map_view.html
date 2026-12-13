@@ -162,19 +162,7 @@
             {% if current_user.is_admin %}<li><button type="button" class="dropdown-item" onclick="openPermissionsModal({{ map.id }}, {{ map.name|tojson|forceescape }})"><i class="fas fa-users-cog fa-fw me-2" aria-hidden="true"></i>{{ _('Права доступа') }}</button></li>{% endif %}
             {% if can_toggle_lock or can_edit %}
             <li><hr class="dropdown-divider"></li>
-            <li class="dropend map-layout-menu">
-                <button type="button" class="dropdown-item dropdown-toggle" aria-expanded="false" onclick="event.stopPropagation(); const menu=this.nextElementSibling; const expanded=menu.classList.toggle('show'); this.setAttribute('aria-expanded', expanded);">{{ _('Автораскладка карты') }}</button>
-                <ul class="dropdown-menu">
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('grid')">{{ _('Сетка (grid)') }}</button></li>
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('circle')">{{ _('Круг (circle)') }}</button></li>
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('concentric')">{{ _('Концентрический (concentric)') }}</button></li>
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('breadthfirst', 'downward')">{{ _('Дерево (сверху → вниз)') }}</button></li>
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('breadthfirst', 'upward')">{{ _('Дерево (снизу → вверх)') }}</button></li>
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('breadthfirst', 'rightward')">{{ _('Дерево (слева → направо)') }}</button></li>
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('breadthfirst', 'leftward')">{{ _('Дерево (справа → налево)') }}</button></li>
-                    <li><button type="button" class="dropdown-item" onclick="confirmLayout('cose')">{{ _('Силовой (cose)') }}</button></li>
-                </ul>
-            </li>
+            <li class="map-layout-menu"><button type="button" class="dropdown-item" id="smartLayoutOpen"><i class="fas fa-project-diagram fa-fw me-2" aria-hidden="true"></i>{{ _('Автоматическая расстановка') }}</button></li>
             {% endif %}
         </ul>
         <div id="mapLinkLabelsPanel" class="map-link-label-panel" role="group" aria-label="{{ _('Подписи соединений') }}" hidden>
@@ -1090,6 +1078,7 @@
 <div class="modal-body" data-discovery-summary></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _('Отмена') }}</button><button type="button" class="btn btn-primary" data-discovery-confirm>{{ _('Создать') }}</button></div>
 </div></div></div>
 <script src="{{ url_for('static', filename='js/dist/map.min.js', v=asset_version) }}"></script>
+{% if can_toggle_lock or can_edit %}{% include 'smart_layout_dialog.html' %}{% endif %}
 <script src="{{ url_for('static', filename='js/dist/modal.min.js', v=asset_version) }}"></script>
 <script>
     const toolbarShell = document.querySelector('.toolbar-shell');

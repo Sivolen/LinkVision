@@ -13,6 +13,8 @@ _BUILD_ID_FILES = (
     "static/js/dist/common.min.js",
     "static/js/dist/base.min.js",
     "static/js/dist/map.min.js",
+    "static/js/dist/layout-worker.min.js",
+    "static/js/dist/layout-elk.min.js",
     "static/js/dist/modal.min.js",
     "static/js/dist/snmp.min.js",
     "static/css/bootstrap.min.css",
@@ -78,7 +80,7 @@ class Config:
     BABEL_DEFAULT_LOCALE = "ru"
     BABEL_TRANSLATION_DIRECTORIES = "translations"
 
-    VERSION = "2.11.0-dev"
+    VERSION = "2.12.0-dev"
     SNMP_ENCRYPTION_KEY = os.getenv("SNMP_ENCRYPTION_KEY")
     # Хеш собранных фронтенд-файлов. Позволяет клиентам заметить обновление
     # (и обойти кэш браузера), даже если VERSION забыли поднять. Считается один
