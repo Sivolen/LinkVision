@@ -1,10 +1,11 @@
 import { stateLabel } from '../modal/snmpPresentation.js';
-import { linkLabelAngle } from './linkGeometry.js';
+import { linkLabelAngle, linkLabelPath } from './linkGeometry.js';
 import { getSnmpEdgeView } from './snmpEdgeView.js';
 
 const thresholds = [0.3, 0.5, 0.8];
 const margin = 0.025;
 const viewportIdleMs = 110;
+const alternateFractions = [0.4, 0.6, 0.3, 0.7, 0.2, 0.8];
 const trafficUnits = {
     ru: ['бит/с', 'Кбит/с', 'Мбит/с', 'Гбит/с', 'Тбит/с'],
     en: ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'],
@@ -67,6 +68,26 @@ export function linkLabelContent(edge, level, mode = 'auto', locale = 'ru') {
     if (!ports && !detail) return null;
     return { ports: level === 1 && mode === 'auto' ? '' : ports, detail,
         state: view?.level || 'unknown' };
+}
+
+function labelBox(x, y, w, h, angle = 0) {
+    const ux = Math.cos(angle), uy = Math.sin(angle), hw = w / 2, hh = h / 2;
+    const dx = Math.abs(ux) * hw + Math.abs(uy) * hh;
+    const dy = Math.abs(uy) * hw + Math.abs(ux) * hh;
+    return { x, y, ux, uy, hw, hh, left: x - dx, right: x + dx, top: y - dy, bottom: y + dy };
+}
+
+function labelsOverlap(a, b) {
+    if (a.left >= b.right || a.right <= b.left || a.top >= b.bottom || a.bottom <= b.top) return false;
+    if (a.uy === 0 && b.uy === 0) return true;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const extent = (box, x, y) => Math.abs(x * box.ux + y * box.uy) * box.hw
+        + Math.abs(y * box.ux - x * box.uy) * box.hh;
+    // The spatial index uses screen-aligned bounds. Test the actual rotated
+    // rectangles on both labels' axes before treating them as a collision.
+    const separated = (x, y) => Math.abs(dx * x + dy * y) >= extent(a, x, y) + extent(b, x, y);
+    return !separated(a.ux, a.uy) && !separated(-a.uy, a.ux)
+        && !separated(b.ux, b.uy) && !separated(-b.uy, b.ux);
 }
 
 export function initLinkLabels(cy) {
@@ -162,9 +183,7 @@ export function initLinkLabels(cy) {
             return keys;
         }
         function intersects(rect) {
-            return cells(rect).some(key => (occupied.get(key) || []).some(other =>
-                rect.left < other.right && rect.right > other.left
-                && rect.top < other.bottom && rect.bottom > other.top));
+            return cells(rect).some(key => (occupied.get(key) || []).some(other => labelsOverlap(rect, other)));
         }
         function reserve(rect) {
             for (const key of cells(rect)) {
@@ -173,7 +192,8 @@ export function initLinkLabels(cy) {
             }
         }
         for (const element of container.querySelectorAll('.lv-dev-label:not([hidden], .lv-labels--off *)')) {
-            reserve(element.getBoundingClientRect());
+            const { left, top, width, height } = element.getBoundingClientRect();
+            if (width > 0 && height > 0) reserve(labelBox(left + width / 2, top + height / 2, width, height));
         }
         const containerRect = container.getBoundingClientRect();
         const candidates = [];
@@ -191,24 +211,41 @@ export function initLinkLabels(cy) {
         // do not allocate elements or force browser layout.
         const pending = document.createDocumentFragment();
         candidates.sort((a, b) => Number(b.edge.selected()) - Number(a.edge.selected()));
-        for (const { edge, point, content } of candidates) {
-            const x = Math.round(point.x * zoom + panX);
-            const y = Math.round(point.y * zoom + panY);
+        const along = orientationControl?.value === 'line';
+        const placements = [], blocked = [];
+        function place(candidate, point, angle, fraction) {
+            const { edge, w, h } = candidate;
+            const x = Math.round(point.x * zoom + panX), y = Math.round(point.y * zoom + panY);
+            const rect = labelBox(containerRect.left + x, containerRect.top + y, w, h, angle);
+            if (fraction != null && (rect.left < containerRect.left || rect.top < containerRect.top
+                || rect.right > containerRect.right || rect.bottom > containerRect.bottom)) return false;
+            if (!edge.selected() && intersects(rect)) return false;
+            reserve(rect);
+            placements.push({ ...candidate, x, y, angle, fraction });
+            return true;
+        }
+        for (const candidate of candidates) {
+            const { edge, point, content } = candidate;
             const { font, detailFont } = linkLabelTypography(edge.data('font_size'), requestedSize, zoom);
             const metricFont = content.ports ? detailFont : font;
-            const angle = orientationControl?.value === 'line' ? linkLabelAngle(edge) : 0;
-            const cosine = Math.abs(Math.cos(angle)), sine = Math.abs(Math.sin(angle));
             // Same line height, padding and gap as .lv-link-label in style.css.
             const w = Math.min(290, Math.ceil(Math.max(textWidth(content.ports, 600, font),
                 textWidth(content.detail, 500, metricFont))) + 10);
             const h = Math.ceil(1.18 * ((content.ports ? font : 0) + (content.detail ? metricFont : 0)))
                 + (content.ports && content.detail ? 5 : 4);
-            const halfW = (w * cosine + h * sine) / 2;
-            const halfH = (w * sine + h * cosine) / 2;
-            const left = containerRect.left + x - halfW, top = containerRect.top + y - halfH;
-            const rect = { left, top, right: left + 2 * halfW, bottom: top + 2 * halfH };
-            if (!edge.selected() && intersects(rect)) continue;
-            reserve(rect);
+            const measured = { ...candidate, w, h, font, metricFont };
+            if (!place(measured, point, along ? linkLabelAngle(edge) : 0)) blocked.push(measured);
+        }
+        // Keep unobstructed labels at their midpoints. Only collision losers
+        // compete for alternate positions so existing labels need not move.
+        for (const candidate of blocked) {
+            const onPath = linkLabelPath(candidate.edge);
+            for (const fraction of alternateFractions) {
+                const point = onPath(fraction);
+                if (point && place(candidate, point, along ? point.angle : 0, fraction)) break;
+            }
+        }
+        for (const { edge, content, font, metricFont, x, y, angle, fraction } of placements) {
             active.add(edge.id());
 
             let card = cards.get(edge.id()) || spare.pop();
@@ -243,6 +280,7 @@ export function initLinkLabels(cy) {
             if (card.detail.textContent !== content.detail) card.detail.textContent = content.detail;
             card.ports.hidden = !content.ports;
             card.detail.hidden = !content.detail;
+            card.fraction = fraction;
             card.element.dataset.state = content.state;
             card.element.style.fontSize = `${font}px`;
             card.detail.style.fontSize = `${metricFont}px`;
@@ -271,9 +309,10 @@ export function initLinkLabels(cy) {
             const { zoom, panX, panY } = layoutViewport;
             for (const edge of movingEdges) {
                 const card = cards.get(edge.id());
-                const point = card && !edge.removed() && edge.midpoint();
+                if (!card || edge.removed()) continue;
+                const point = (card.fraction == null ? null : linkLabelPath(edge)(card.fraction)) || edge.midpoint();
                 if (!point) continue;
-                const angle = orientationControl?.value === 'line' ? linkLabelAngle(edge) : 0;
+                const angle = orientationControl?.value === 'line' ? point.angle ?? linkLabelAngle(edge) : 0;
                 const x = Math.round(point.x * zoom + panX), y = Math.round(point.y * zoom + panY);
                 card.element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${angle}rad)`;
             }

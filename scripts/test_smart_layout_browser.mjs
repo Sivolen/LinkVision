@@ -14,6 +14,7 @@ const template = (await readFile('templates/smart_layout_dialog.html', 'utf8'))
 const fixture = String.raw`
 import { initLayout, cleanup } from './static/js/src/map/layout.js';
 import { initModes } from './static/js/src/map/modes.js';
+import { initLinkLabels } from './static/js/src/map/linkLabels.js';
 import { initUndoRedo } from './static/js/src/map/undoRedo.js';
 import { createPreview } from './static/js/src/map/smartLayout/preview.js';
 import { topologyBounds } from './static/js/src/map/smartLayout/snapshot.js';
@@ -263,6 +264,65 @@ async function image(name, canvas) {
                 await image('hybrid-dark', canvas);
             }
             preview.destroy();
+        }
+        const labelMap = document.createElement('div');
+        labelMap.style.cssText = 'position:relative;width:700px;height:340px';
+        document.body.append(labelMap);
+        const labelGraph = cytoscape({
+            container: labelMap, layout: { name: 'preset', fit: false },
+            elements: [
+                node('pa', 90, 90), node('pb', 530, 90), node('sa', 90, 230), node('sb', 290, 230),
+                { data: { id: 'p1', source: 'pa', target: 'pb', srcIface: 'P1', tgtIface: 'P2' } },
+                { data: { id: 'p2', source: 'pa', target: 'pb', srcIface: 'P3', tgtIface: 'P4' } },
+                { data: { id: 's1', source: 'sa', target: 'sb', srcIface: 'S1', tgtIface: 'S2' } },
+            ],
+            style: [
+                { selector: 'edge', style: { 'curve-style': 'unbundled-bezier', 'control-point-weights': 0.5, 'control-point-distances': 4 } },
+                { selector: '#p2', style: { 'control-point-distances': -4 } },
+                { selector: '#s1', style: { 'curve-style': 'straight' } },
+            ],
+        });
+        const deviceLabel = document.createElement('div');
+        deviceLabel.className = 'lv-dev-label';
+        deviceLabel.style.cssText = 'position:absolute;left:174px;top:219px;width:32px;height:22px;transform:none';
+        labelMap.append(deviceLabel);
+        const orientation = document.createElement('select');
+        orientation.id = 'linkLabelOrientation';
+        for (const value of ['horizontal', 'line']) orientation.add(new Option(value, value));
+        document.body.append(orientation);
+        const stopLabels = initLinkLabels(labelGraph);
+        try {
+            const labels = () => [...labelMap.querySelectorAll('.lv-link-label')];
+            await until(() => labels().length > 0);
+            const portCards = labels().map(label => label.textContent);
+            check('both parallel links retain distinct interface labels', portCards.includes('P1 ↔ P2') && portCards.includes('P3 ↔ P4'));
+            const shortLabel = labels().find(label => label.textContent === 'S1 ↔ S2');
+            const left = deviceLabel.getBoundingClientRect().left, right = deviceLabel.getBoundingClientRect().right;
+            const shortRect = shortLabel?.getBoundingClientRect();
+            check('short link label moves along its line to clear a device card',
+                shortRect && (shortRect.right <= left + 1 || shortRect.left >= right - 1));
+
+            orientation.value = 'line';
+            orientation.dispatchEvent(new Event('change'));
+            labelGraph.add([
+                node('d1', 385, 120), node('d2', 635, 300),
+                node('d3', 385, 146), node('d4', 635, 326),
+                { data: { id: 'diag1', source: 'd1', target: 'd2', srcIface: '10GE1/0/1', tgtIface: '10GE1/0/2' } },
+                { data: { id: 'diag2', source: 'd3', target: 'd4', srcIface: '10GE2/0/1', tgtIface: '10GE2/0/2' } },
+            ]);
+            await until(() => labels().some(label => label.textContent.startsWith('10GE1/0/1')));
+            for (const [id, prefix] of [['diag1', '10GE1/0/1'], ['diag2', '10GE2/0/1']]) {
+                const mid = labelGraph.getElementById(id).midpoint();
+                const transform = labels().find(label => label.textContent.startsWith(prefix))?.style.transform;
+                check('rotated label stays centred on ' + id + ' when only its axis-aligned bounds overlap',
+                    transform?.startsWith('translate(' + Math.round(mid.x) + 'px, ' + Math.round(mid.y) + 'px)')
+                    && Number(transform.match(/rotate\(([^)]+)rad\)/)?.[1]) > 0.5);
+            }
+        } finally {
+            orientation.remove();
+            stopLabels();
+            labelGraph.destroy();
+            labelMap.remove();
         }
         const meshNodes = Array.from({ length: 5 }, (_, i) => ({ id: String(i), x: i * 50, y: 80, w: 40, h: 36 }));
         const meshEdges = meshNodes.flatMap((source, i) => meshNodes.slice(i + 1).map(target => ({
