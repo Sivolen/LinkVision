@@ -837,21 +837,7 @@
   </div></div>
 </div>
 
-<div class="modal fade" id="snmpBatchModal" tabindex="-1" aria-labelledby="snmpBatchTitle">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
-        <div class="modal-header"><h5 class="modal-title" id="snmpBatchTitle"></h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
-        <div class="modal-body">
-            <label class="form-label d-block"><span data-batch-scope-label></span><select class="form-select form-select-sm" data-batch-scope><option value="selected"></option><option value="all"></option></select></label>
-            <p class="small snmp-batch-muted" data-batch-preview></p>
-            <p class="small snmp-batch-muted" data-batch-note></p>
-            <div class="small mb-2" role="status" data-batch-status></div>
-            <progress class="w-100" data-batch-progress max="1" value="0" hidden></progress>
-            <p class="small" data-batch-summary></p>
-            <div class="list-group" data-batch-items></div>
-        </div>
-        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-batch-cancel hidden></button><button type="button" class="btn btn-primary" data-batch-start></button></div>
-    </div></div>
-</div>
+{% include 'topology_discovery_dialog.html' %}
 
 <div class="modal fade" id="bulkEditModal" tabindex="-1">
     <div class="modal-dialog">

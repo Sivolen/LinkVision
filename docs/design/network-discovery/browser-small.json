@@ -1,0 +1,23 @@
+{
+  "checks": [
+    "overlapping scope counted once",
+    "job continues after closing and reopening the modal",
+    "9 responding addresses become 8 devices",
+    "working map untouched while scanning",
+    "existing Smart Layout Worker calculates zero-state preview",
+    "atomic import creates 8 devices and 7 links",
+    "repeat discovery imports zero duplicate devices or links without requiring new positions",
+    "new map discovery, layout and import work without an existing Cytoscape editor"
+  ],
+  "errors": [],
+  "topology": {
+    "nodes": 8,
+    "edges": 7
+  },
+  "measurements": {
+    "discoveryMs": 1080,
+    "previewMs": 112,
+    "importAndRenderMs": 292,
+    "importServerMs": 15
+  }
+}

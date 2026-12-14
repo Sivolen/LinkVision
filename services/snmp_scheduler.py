@@ -387,6 +387,8 @@ class SnmpScheduler:
                 try:
                     snmp_periodic.plan(self.app)
                     snmp_jobs.dispatch(self.app)
+                    from services.network_discovery import dispatch as dispatch_network
+                    dispatch_network(self.app)
                     await self.cycle(sessions)
                 except Exception as error:
                     self.health["errors"] += 1

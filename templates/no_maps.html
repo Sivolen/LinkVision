@@ -6,4 +6,11 @@
     <hr>
     <p class="mb-0">{{ _('Вы можете вернуться на главную страницу позже.') }} <a href="{{ url_for('main.dashboard') }}">{{ _('На главную') }}</a></p>
 </div>
+{% if current_user.is_admin %}
+<button type="button" class="btn btn-primary" id="networkDiscoveryCreate">{{ 'Discover network and create map' if current_locale == 'en' else 'Обнаружить сеть и создать карту' }}</button>
+{% include 'topology_discovery_dialog.html' %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if current_user.is_admin %}<script src="{{ url_for('static', filename='js/dist/network-discovery.min.js', v=asset_version) }}"></script>{% endif %}
 {% endblock %}

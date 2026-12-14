@@ -1,0 +1,23 @@
+[
+  {
+    "devices": 100,
+    "addresses": 300,
+    "links": 200,
+    "identity_seconds": 0.027,
+    "links_seconds": 0.007
+  },
+  {
+    "devices": 400,
+    "addresses": 1200,
+    "links": 800,
+    "identity_seconds": 0.342,
+    "links_seconds": 0.028
+  },
+  {
+    "devices": 1000,
+    "addresses": 3000,
+    "links": 2000,
+    "identity_seconds": 3.406,
+    "links_seconds": 0.202
+  }
+]

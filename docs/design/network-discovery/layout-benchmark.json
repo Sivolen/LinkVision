@@ -1,0 +1,26 @@
+[
+  {
+    "count": 100,
+    "edges": 200,
+    "seconds": 0.04,
+    "applicable": true,
+    "overlaps": 0,
+    "positions": 100
+  },
+  {
+    "count": 400,
+    "edges": 800,
+    "seconds": 0.09,
+    "applicable": true,
+    "overlaps": 0,
+    "positions": 400
+  },
+  {
+    "count": 1000,
+    "edges": 2000,
+    "seconds": 0.19,
+    "applicable": true,
+    "overlaps": 0,
+    "positions": 1000
+  }
+]

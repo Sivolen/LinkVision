@@ -15,6 +15,7 @@ SYSTEM_OIDS = dict(
     sysObjectID="1.3.6.1.2.1.1.2.0",
     sysUpTime="1.3.6.1.2.1.1.3.0",
     sysName="1.3.6.1.2.1.1.5.0",
+    sysLocation="1.3.6.1.2.1.1.6.0",
 )
 
 
@@ -176,6 +177,8 @@ async def _request(config, oids, operation="get", raw=False):
             for _ in range(10001):
                 variable = snmp.ObjectType(snmp.ObjectIdentity(cursor))
                 try:
+                    if config.get("_request_gate"):
+                        await config["_request_gate"]()
                     response = (
                         await snmp.next_cmd(*args, variable)
                         if use_next
@@ -210,6 +213,8 @@ async def _request(config, oids, operation="get", raw=False):
                     if len(result) >= 10000:
                         raise ValueError("SNMP walk exceeded row limit")
             raise ValueError("SNMP walk exceeded row limit")
+        if config.get("_request_gate"):
+            await config["_request_gate"]()
         if operation == "bulk":
             return checked(await snmp.bulk_cmd(*args, 0, 25, *variables), raw)
         command = snmp.get_cmd if operation == "get" else snmp.next_cmd
@@ -223,9 +228,18 @@ async def _request(config, oids, operation="get", raw=False):
 
 async def request(config, oids, operation="get", raw=False):
     try:
-        return await asyncio.wait_for(
-            _request(config, oids, operation, raw), timeout=60
-        )
+        # Discovery's request gate must see retransmissions too. Existing polling
+        # keeps PySNMP's transport retry policy; gated jobs retry explicitly.
+        retries = config.get("retries", 0) if config.get("_request_gate") else 0
+        effective = {**config, "retries": 0} if config.get("_request_gate") else config
+        async def execute():
+            for attempt in range(retries + 1):
+                try:
+                    return await _request(effective, oids, operation, raw)
+                except SnmpRequestError as error:
+                    if error.reason != "RequestTimedOut" or attempt == retries or isinstance(error, SnmpWalkError):
+                        raise
+        return await asyncio.wait_for(execute(), timeout=60)
     except asyncio.TimeoutError:
         raise ValueError("SNMP operation exceeded time limit") from None
 

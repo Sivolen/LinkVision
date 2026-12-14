@@ -14,6 +14,7 @@ def test_required_frontend_bundles_exist_and_are_nonempty():
         "static/js/dist/common.min.js",
         "static/js/dist/map.min.js",
         "static/js/dist/modal.min.js",
+        "static/js/dist/network-discovery.min.js",
     ):
         path = ROOT / relative
         assert path.is_file(), f"Missing frontend bundle: {relative}"
@@ -303,6 +304,16 @@ def test_bundles_are_not_stale_relative_to_sources():
         (
             "static/js/dist/map.min.js",
             sorted((ROOT / "static/js/src/map").glob("*.js")),
+        ),
+        (
+            "static/js/dist/network-discovery.min.js",
+            [
+                ROOT / "static/js/src/networkDiscoveryEntry.js",
+                ROOT / "static/js/src/map/networkDiscovery.js",
+                ROOT / "static/js/src/map/linkGeometry.js",
+                ROOT / "static/js/src/map/snmpEdgeView.js",
+                *sorted((ROOT / "static/js/src/map/smartLayout").glob("*.js")),
+            ],
         ),
     ]
     for bundle_rel, sources in cases:

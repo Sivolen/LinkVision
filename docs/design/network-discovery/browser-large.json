@@ -1,0 +1,21 @@
+{
+  "checks": [
+    "overlapping scope counted once",
+    "job continues after closing and reopening the modal",
+    "1000 responding addresses become 1000 devices",
+    "working map untouched while scanning",
+    "existing Smart Layout Worker calculates zero-state preview",
+    "atomic import creates 1000 devices and 2000 links",
+    "large map opens a visible key-node area"
+  ],
+  "errors": [],
+  "topology": {
+    "nodes": 1000,
+    "edges": 2000
+  },
+  "measurements": {
+    "discoveryMs": 23070,
+    "previewMs": 2332,
+    "importAndRenderMs": 17931
+  }
+}

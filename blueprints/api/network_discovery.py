@@ -1,0 +1,156 @@
+"""Administrative discovery API. Results and secrets have separate lifetimes."""
+import copy
+from datetime import datetime
+from uuid import uuid4
+
+from flask import Blueprint, jsonify, request
+from flask_login import login_required, current_user
+
+from models import DeviceType, Map, NetworkDiscoveryJob, SnmpConfiguration, db
+from services import network_discovery as engine, network_import
+from services.permissions import can_edit_map
+from services.map_service import invalidate_map_elements_cache
+from services.notifications import notify_map_updated
+from services import log_map_action
+from services import snmp_configuration
+
+network_discovery_bp = Blueprint("network_discovery", __name__)
+
+
+def authorized(job=None):
+    if not current_user.is_admin:
+        return False
+    return job is None or job.owner_id == current_user.id
+
+
+@network_discovery_bp.post("/network-discovery/profiles")
+@login_required
+def credential_profile():
+    if not authorized():
+        return jsonify(error="Administrator permission required"), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) - {"name", "options", "secrets"}:
+        return jsonify(error="Invalid profile"), 400
+    try:
+        row = snmp_configuration.save_profile(dict(mode="individual", options=data.get("options", {}),
+            secrets=data.get("secrets", {})), discovery_name=data.get("name", ""))
+        return jsonify(id=row.scope, name=row.scope.split(":", 1)[1]), 201
+    except ValueError as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 400
+
+
+@network_discovery_bp.route("/network-discovery/scope", methods=["POST"])
+@login_required
+def scope():
+    if not authorized():
+        return jsonify(error="Administrator permission required"), 403
+    try:
+        settings = engine.validate_settings(request.get_json(silent=True))
+        return jsonify(count=len(settings["addresses"]))
+    except (ValueError, TypeError):
+        return jsonify(error="Invalid ranges or discovery limits"), 400
+
+
+@network_discovery_bp.route("/network-discovery/jobs", methods=["GET", "POST"])
+@login_required
+def jobs():
+    if not authorized():
+        return jsonify(error="Administrator permission required"), 403
+    if request.method == "GET":
+        rows = NetworkDiscoveryJob.query.filter_by(owner_id=current_user.id).order_by(
+            NetworkDiscoveryJob.created_at.desc()).limit(30).all()
+        return jsonify(jobs=[engine.public_job(row, False) for row in rows],
+            profiles=[dict(id=row.scope, name="Global" if row.scope == "global" else row.scope.removeprefix("discovery:"))
+                      for row in SnmpConfiguration.query.order_by(SnmpConfiguration.scope)],
+            types=[dict(id=row.id, name=row.name, icon=row.icon_filename, width=row.width, height=row.height)
+                   for row in DeviceType.query.order_by(DeviceType.name)])
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid job"), 400
+    try:
+        mid = data.get("map_id")
+        if mid is not None and (type(mid) is not int or not can_edit_map(mid) or db.session.get(Map, mid).is_locked):
+            return jsonify(error="Target map unavailable"), 403
+        if NetworkDiscoveryJob.query.filter(NetworkDiscoveryJob.status.in_(engine.ACTIVE)).count() >= 4:
+            return jsonify(error="Discovery queue is full"), 429
+        settings = engine.validate_settings({key: value for key, value in data.items() if key != "map_id"})
+        if settings["options"]["snmp"]:
+            engine.profiles_for(settings)
+        row = NetworkDiscoveryJob(id=str(uuid4()), owner_id=current_user.id, map_id=mid, settings=settings,
+                                  status="queued", results={}, progress={"total": len(settings["addresses"]), "checked": 0})
+        db.session.add(row)
+        db.session.commit()
+        log_map_action(action="network_discovery_start", map_id=mid, map_name="Network Discovery",
+                       new_values={"job_id": row.id, "addresses": len(settings["addresses"])})
+        return jsonify(engine.public_job(row)), 202
+    except ValueError as error:
+        db.session.rollback()
+        # Errors from configuration are intentionally safe and never include credentials.
+        return jsonify(error=str(error)), 400
+
+
+@network_discovery_bp.route("/network-discovery/jobs/<job_id>", methods=["GET", "DELETE", "PATCH"])
+@login_required
+def job(job_id):
+    row = db.session.get(NetworkDiscoveryJob, job_id)
+    if not row or not authorized(row):
+        return jsonify(error="Discovery not found"), 404
+    if request.method == "GET":
+        value = engine.public_job(row)
+        if row.map_id:
+            value["results"] = {**row.results, "devices": engine.reconcile(
+                copy.deepcopy(row.results.get("devices", [])), row.map_id)}
+        return jsonify(value)
+    if request.method == "DELETE":
+        if row.status in engine.ACTIVE:
+            row.status = "cancelled" if row.status == "queued" else "cancelling"
+            row.updated_at = datetime.now()
+            db.session.commit()
+        return jsonify(engine.public_job(row))
+    if row.status not in {"completed", "completed_with_warnings", "cancelled", "failed"}:
+        return jsonify(error="Results are not editable yet"), 409
+    try:
+        result = network_import.review(row, request.get_json(silent=True) or {})
+        db.session.commit()
+        return jsonify(results=result)
+    except (ValueError, TypeError, KeyError) as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 400
+
+
+@network_discovery_bp.post("/network-discovery/jobs/<job_id>/import")
+@login_required
+def import_job(job_id):
+    row = NetworkDiscoveryJob.query.filter_by(id=job_id).with_for_update().first()
+    if not row or not authorized(row):
+        return jsonify(error="Discovery not found"), 404
+    # Serialize imports in SQLite too: SELECT FOR UPDATE alone is ignored there.
+    NetworkDiscoveryJob.query.filter_by(id=job_id).update({NetworkDiscoveryJob.id: NetworkDiscoveryJob.id}, synchronize_session=False)
+    db.session.expire_all()
+    if row.imported:
+        db.session.rollback()
+        return jsonify(row.imported)
+    if row.status not in {"completed", "completed_with_warnings", "cancelled"}:
+        return jsonify(error="Discovery has not finished"), 409
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        db.session.rollback()
+        return jsonify(error="Invalid import"), 400
+    mid = data.get("map_id", row.map_id)
+    if mid and (type(mid) is not int or not can_edit_map(mid)):
+        return jsonify(error="Access denied"), 403
+    try:
+        result = network_import.import_results(row, data, current_user.id)
+        db.session.commit()
+    except (ValueError, TypeError, KeyError) as error:
+        db.session.rollback()
+        return jsonify(error=str(error)), 409
+    except Exception:
+        db.session.rollback()
+        return jsonify(error="Import failed; no changes were saved"), 500
+    invalidate_map_elements_cache(result["map_id"])
+    notify_map_updated(result["map_id"])
+    log_map_action(action="network_discovery_import", map_id=result["map_id"], map_name="Network Discovery",
+                   new_values={"job_id": row.id, "devices": len(result["devices"]), "links": len(result["links"])})
+    return jsonify(result)

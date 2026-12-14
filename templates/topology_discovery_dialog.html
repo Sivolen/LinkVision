@@ -1,0 +1,22 @@
+<div class="modal fade" id="snmpBatchModal" tabindex="-1" aria-labelledby="snmpBatchTitle">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><h5 class="modal-title" id="snmpBatchTitle">{{ _('Обнаружение топологии') }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
+        <div class="modal-body">
+            <div class="d-flex gap-2 mb-3">
+                {% if map is defined and map %}<button type="button" class="btn btn-outline-secondary btn-sm" data-network-mode="neighbors">{{ 'Existing device neighbors' if current_locale == 'en' else 'Соседи существующих устройств' }}</button>{% endif %}
+                {% if current_user.is_admin %}<button type="button" class="btn btn-outline-primary btn-sm" data-network-mode="network">Network Auto Discovery</button>{% endif %}
+            </div>
+            {% if current_user.is_admin %}{% include 'network_discovery_panel.html' %}{% endif %}
+            <div data-network-neighbors>
+            <label class="form-label d-block"><span data-batch-scope-label></span><select class="form-select form-select-sm" data-batch-scope><option value="selected"></option><option value="all"></option></select></label>
+            <p class="small snmp-batch-muted" data-batch-preview></p>
+            <p class="small snmp-batch-muted" data-batch-note></p>
+            <div class="small mb-2" role="status" data-batch-status></div>
+            <progress class="w-100" data-batch-progress max="1" value="0" hidden></progress>
+            <p class="small" data-batch-summary></p>
+            <div class="list-group" data-batch-items></div>
+            </div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-batch-cancel hidden></button><button type="button" class="btn btn-primary" data-batch-start></button></div>
+    </div></div>
+</div>

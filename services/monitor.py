@@ -48,6 +48,14 @@ _executor_worker_count = 0
 _lock = threading.Lock()
 _active_checks = 0
 _peak_active_checks = 0
+
+
+def monitoring_addresses(device):
+    """Discovery aliases are inventory, while legacy multi-IP policy is retained."""
+    addresses = [ip.ip_address for ip in device.ips]
+    identity = getattr(device, "network_identity", None)
+    primary = next((ip["address"] for ip in (identity.addresses if identity else []) if ip.get("primary")), None)
+    return [primary if primary in addresses else addresses[0]] if primary and addresses else addresses
 _active_checks_lock = threading.Lock()
 # If the ICMP socket backend fails on this host, switch to system ping once.
 _python_icmp_unusable = False
@@ -641,7 +649,7 @@ def monitor_loop():
                     )
 
                 devices = (
-                    Device.query.options(joinedload(Device.ips))
+                    Device.query.options(joinedload(Device.ips), joinedload(Device.network_identity))
                     .filter_by(monitoring_enabled=True)
                     .all()
                 )
@@ -656,7 +664,7 @@ def monitor_loop():
 
                 device_ips = {}
                 for dev in devices:
-                    device_ips[dev.id] = [ip.ip_address for ip in dev.ips]
+                    device_ips[dev.id] = monitoring_addresses(dev)
 
                 # Снимок состояния "как было" — берём его из ЭТИХ ЖЕ объектов
                 # (они уже в памяти после запроса выше, второй поход в БД не

@@ -216,6 +216,13 @@ def create_app(*, start_background_services=True, allow_unconfigured_admin=False
             socketio.server.disconnect(request.sid, namespace="/")
             return
 
+        if isinstance(room, str) and room.startswith("network-discovery:"):
+            from models import NetworkDiscoveryJob
+            job = db.session.get(NetworkDiscoveryJob, room.split(":", 1)[1])
+            if current_user.is_admin and job and job.owner_id == current_user.id:
+                join_room(room)
+            return
+
         # комнаты вида "map_<id>"
         try:
             map_id = int(str(room).split("_", 1)[1])

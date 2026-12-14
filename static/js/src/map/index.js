@@ -1,3 +1,4 @@
+import { initNetworkDiscovery } from './networkDiscovery.js';
 import { initLinkUtilization } from './linkUtilization.js';
 import { initNeighborDiscovery } from './neighborDiscovery.js';
 import { initSnmpBatch } from './snmpBatch.js';
@@ -217,6 +218,7 @@ export function initMap(id) {
     registerMapCleanup(initDeviceInspector(cy));
     registerMapCleanup(initLinkUtilization(cy, mapId));
     registerMapCleanup(initNeighborDiscovery(mapId));
+    registerMapCleanup(initNetworkDiscovery(cy, Number(mapId)));
     registerMapCleanup(initSnmpBatch(cy,mapId));
     registerMapCleanup(initSnmpEvents(cy,mapId));
 

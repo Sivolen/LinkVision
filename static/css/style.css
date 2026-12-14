@@ -5397,6 +5397,20 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 
 .snmp-page .snmp-device-search { margin-bottom:6px; }
 .snmp-page .form-control::placeholder { color:var(--text-secondary); opacity:1; }
+
+[data-network-panel] .table {
+  --bs-table-bg: var(--bg-secondary);
+  --bs-table-color: var(--text-primary);
+  --bs-table-border-color: var(--border-color);
+  --bs-table-striped-bg: var(--bg-secondary);
+  --bs-table-striped-color: var(--text-primary);
+  --bs-table-hover-bg: var(--bg-secondary);
+  --bs-table-hover-color: var(--text-primary);
+  color: var(--text-primary);
+  background-color: var(--bg-secondary);
+  border-color: var(--border-color);
+}
+[data-network-panel] .text-muted { color: var(--text-secondary) !important; }
 .snmp-page .snmp-target-field > small { display:block; margin-top:5px; }
 .snmp-page .snmp-target-field > label { margin:0; }
 .snmp-page .snmp-target-field option[hidden] { display:none; }

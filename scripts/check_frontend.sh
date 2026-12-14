@@ -16,7 +16,8 @@ for bundle in \
     static/js/dist/layout-worker.min.js \
     static/js/dist/layout-elk.min.js \
     static/js/dist/map.min.js \
-    static/js/dist/modal.min.js; do
+    static/js/dist/modal.min.js \
+    static/js/dist/network-discovery.min.js; do
     if [ ! -f "$bundle" ]; then
         echo "FAIL: missing bundle $bundle"
         ERRORS=$((ERRORS + 1))

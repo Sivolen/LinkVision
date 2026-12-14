@@ -1,0 +1,278 @@
+"""Review and transactional map import of normalized discovery snapshots."""
+import copy
+import math
+import time
+from datetime import datetime
+from uuid import uuid4
+
+from models import Device, DeviceIP, DeviceType, Link, Map, UserMapSettings, NetworkDeviceIdentity, NetworkLinkEvidence, SnmpConfiguration, SnmpInterface, SnmpInterfaceMonitor, SnmpLinkInterface, db
+from services.network_identity import port_key, resolve_links
+from services.network_discovery import inventory_revision, reconcile, reconcile_links
+from services import snmp_configuration, snmp_interfaces
+
+
+def review(job, data):
+    if not isinstance(data, dict):
+        raise ValueError("Invalid review")
+    if data.get("revision") != job.results.get("revision"):
+        raise ValueError("Results changed; reload the preview")
+    result = copy.deepcopy(job.results)
+    by_id = {d["id"]: d for d in result["devices"]}
+    patches = data.get("devices", [])
+    if not isinstance(patches, list) or len(patches) > 1000:
+        raise ValueError("Invalid device selection")
+    allowed = {"id", "name", "primary_ip", "type_id", "selected", "ips"}
+    for patch in patches:
+        if not isinstance(patch, dict) or set(patch) - allowed or patch.get("id") not in by_id:
+            raise ValueError("Invalid device edit")
+        row = by_id[patch["id"]]
+        for field in ("name", "primary_ip", "type_id", "selected"):
+            if field in patch:
+                row[field] = patch[field]
+        if not isinstance(row["name"], str) or not 1 <= len(row["name"].strip()) <= 64:
+            raise ValueError("Device name must be 1 to 64 characters")
+        row["name"] = row["name"].strip()
+        if type(row["selected"]) is not bool:
+            raise ValueError("Invalid device selection")
+        if "ips" in patch:
+            available = {ip["address"]: ip for ip in row["ips"]}
+            if not isinstance(patch["ips"], list) or not set(patch["ips"]) <= available.keys():
+                raise ValueError("Invalid additional address selection")
+            row["ips"] = [available[ip] for ip in dict.fromkeys(patch["ips"])]
+        if row["selected"] and row["primary_ip"] not in {ip["address"] for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")}:
+            raise ValueError("Choose a nonvirtual address of this device")
+        if row["type_id"] is not None and (type(row["type_id"]) is not int or not db.session.get(DeviceType, row["type_id"])):
+            raise ValueError("Choose an existing device type")
+    if "partitions" in data:
+        # Explicit admin decision. Every observed address must occur once.
+        partitions = data["partitions"]
+        observations = result.get("observations", [])
+        samples = {r["ip"]: r for r in observations}
+        if not isinstance(partitions, list) or not partitions or len(partitions) > 1000:
+            raise ValueError("Invalid identity partition")
+        flat = [ip for group in partitions if isinstance(group, list) for ip in group]
+        if len(flat) != len(samples) or set(flat) != set(samples) or len(set(flat)) != len(flat):
+            raise ValueError("Each observation must occur exactly once")
+        rebuilt = []
+        from services.network_identity import consolidate, stable_key, mark_address_ambiguity
+        for group in partitions:
+            if not group or len({samples[ip].get("context", "") for ip in group}) != 1:
+                raise ValueError("Partitions must contain observations from one context")
+            rows, _ = consolidate([samples[ip] for ip in group], False)
+            rows.sort(key=lambda row: not row["snmp"])
+            row = rows[0]
+            row["members"] = sorted(group)
+            row["id"] = stable_key(["manual", sorted(group)])
+            ips, interfaces, neighbors = {}, {}, []
+            for part in rows:
+                ips.update((ip["address"], ip) for ip in part["ips"])
+                for interface in part["interfaces"]:
+                    key = (interface["if_index"], interface.get("name"))
+                    interfaces[key] = interface
+                neighbors.extend(part["neighbors"])
+            row["ips"] = list(ips.values())
+            row["interfaces"], row["neighbors"] = list(interfaces.values()), neighbors
+            row["confidence"] = "manual"
+            rebuilt.append(row)
+        mark_address_ambiguity(rebuilt)
+        result["devices"] = reconcile(rebuilt, job.map_id)
+        result["links"], result["unresolved"] = resolve_links(result["devices"])
+    links = {link["id"]: link for link in result["links"]}
+    link_patches = data.get("links", [])
+    if not isinstance(link_patches, list) or len(link_patches) > 10000:
+        raise ValueError("Invalid link selection")
+    for patch in link_patches:
+        if not isinstance(patch, dict) or set(patch) - {"id", "selected", "source_interface", "target_interface", "confirm"} or patch.get("id") not in links:
+            raise ValueError("Invalid link edit")
+        row = links[patch["id"]]
+        if "selected" in patch and type(patch["selected"]) is not bool:
+            raise ValueError("Invalid link selection")
+        if "confirm" in patch and type(patch["confirm"]) is not bool:
+            raise ValueError("Invalid confirmation")
+        for field in ("source_interface", "target_interface"):
+            if field in patch and (not isinstance(patch[field], str) or not 1 <= len(patch[field]) <= 32):
+                raise ValueError("Interface labels must be 1 to 32 characters")
+        row.update(patch)
+        if patch.get("confirm") is True:
+            devices = {d["id"]: d for d in result["devices"]}
+            for side in ("source", "target"):
+                device = devices[row[side]]
+                port = row[side + "_interface"]
+                matches = [p for p in device["interfaces"] if port_key(p.get("name")) == port_key(port)]
+                if not port or device["snmp"] and len(matches) != 1:
+                    raise ValueError("Choose a known interface for each SNMP endpoint")
+                if any(p.get("if_type") == 161 for p in matches):
+                    raise ValueError("A logical aggregate is not a physical connection")
+            row["confidence"], row["selected"] = "manual", True
+        elif "source_interface" in patch or "target_interface" in patch:
+            if row["confidence"] != "manual":
+                row["confidence"], row["selected"] = "incomplete", False
+    result["revision"] = str(uuid4())
+    reconcile_links(result["links"], result["devices"], job.map_id)
+    result["inventory_revision"] = inventory_revision(job.map_id)
+    job.results = result
+    job.updated_at = datetime.now()
+    return result
+
+
+def import_results(job, data, owner_id):
+    """Caller owns the job lock and commits this entire transaction once."""
+    started = time.perf_counter()
+    if not isinstance(data, dict):
+        raise ValueError("Invalid import")
+    if job.imported:
+        return job.imported
+    if data.get("revision") != job.results.get("revision"):
+        raise ValueError("Preview changed; reload before import")
+    map_id = data.get("map_id", job.map_id)
+    if map_id:
+        if type(map_id) is not int:
+            raise ValueError("Invalid target map")
+        map_obj = db.session.get(Map, map_id)
+        if not map_obj or map_obj.is_locked:
+            raise ValueError("Target map unavailable")
+        Map.query.filter_by(id=map_id).update({Map.id: Map.id}, synchronize_session=False)
+        db.session.expire_all()
+        if map_id != job.map_id or job.results.get("inventory_revision") != inventory_revision(map_id):
+            raise ValueError("Map changed; calculate a fresh preview before importing")
+    else:
+        name = data.get("map_name", "")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 128:
+            raise ValueError("Provide a new map name")
+        map_obj = Map(name=name.strip(), owner_id=owner_id)
+        db.session.add(map_obj)
+        db.session.flush()
+        map_id = map_obj.id
+        viewport = data.get("viewport")
+        if viewport is not None:
+            if not isinstance(viewport, dict) or set(viewport) != {"pan_x", "pan_y", "zoom"} or any(
+                type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 1e8 for value in viewport.values()
+            ) or not .1 <= viewport["zoom"] <= 5:
+                raise ValueError("Invalid initial viewport")
+            db.session.add(UserMapSettings(user_id=owner_id, map_id=map_id, **viewport))
+    rows = copy.deepcopy(job.results.get("devices", []))
+    requested = {row["id"] for row in rows if row.get("selected")}
+    reconcile(rows, map_id)
+    if any(row["match"] == "conflict" and row["id"] in requested for row in rows):
+        raise ValueError("Resolve inventory identity conflicts before import")
+    selected = [r for r in rows if r["selected"]]
+    if not selected:
+        raise ValueError("Choose at least one device")
+    positions = data.get("positions", {})
+    if not isinstance(positions, dict):
+        raise ValueError("Invalid preview coordinates")
+    routes = data.get("routes", {})
+    if not isinstance(routes, dict) or set(routes) - {link["id"] for link in job.results.get("links", [])}:
+        raise ValueError("Invalid preview routes")
+    mapping, created, updated = {}, [], []
+    for row in selected:
+        if row.get("existing_id"):
+            device = db.session.get(Device, row["existing_id"])
+            # Existing map properties remain authoritative. Adding discovered
+            # addresses is an explicit import action controlled by this toggle.
+            if data.get("add_addresses") is True:
+                available = {ip.ip_address for ip in device.ips}
+                for ip in row["ips"]:
+                    if not ip.get("virtual") and not ip.get("ambiguous") and ip["address"] not in available:
+                        device.ips.append(DeviceIP(ip_address=ip["address"]))
+                        available.add(ip["address"])
+            if data.get("add_interfaces") is True and row["snmp"]:
+                current = SnmpInterface.query.filter_by(device_id=device.id).all()
+                names, indices = {p.name for p in current}, {p.if_index for p in current}
+                additions = [p for p in row["interfaces"] if p.get("name") not in names and p["if_index"] not in indices]
+                preserved = [{**(p.details or {}), "if_index": p.if_index, "name": p.name,
+                              "mac": p.mac, "description": p.description} for p in current if p.active]
+                if additions:
+                    snmp_interfaces.reconcile_inventory(device.id, preserved + additions, commit=False)
+            if row["snmp"] and (data.get("add_addresses") is True or data.get("add_interfaces") is True):
+                evidence = db.session.get(NetworkDeviceIdentity, device.id)
+                if evidence is None:
+                    db.session.add(NetworkDeviceIdentity(device_id=device.id, context=row["context"],
+                        evidence=row["identity"], addresses=row["ips"]))
+            updated.append(device.id)
+        else:
+            if row["type_id"] is None or not db.session.get(DeviceType, row["type_id"]):
+                raise ValueError("Choose a type for every new device")
+            point = positions.get(row["id"])
+            if not isinstance(point, dict) or any(type(point.get(k)) not in (int, float)
+                or not math.isfinite(point[k]) or abs(point[k]) > 1e7 for k in ("x", "y")):
+                raise ValueError("Calculate a preview before importing new devices")
+            device = Device(map_id=map_id, type_id=row["type_id"], name=row["name"][:64],
+                pos_x=point["x"], pos_y=point["y"], unplaced=False, monitoring_enabled=data.get("icmp_monitoring") is True)
+            db.session.add(device)
+            db.session.flush()
+            own_ips = [ip for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")]
+            own_ips.sort(key=lambda ip: ip["address"] != row["primary_ip"])
+            for ip in own_ips:
+                device.ips.append(DeviceIP(ip_address=ip["address"]))
+            evidence = NetworkDeviceIdentity(device_id=device.id, context=row["context"],
+                evidence=row["identity"], addresses=[{**ip, "primary": ip["address"] == row["primary_ip"]} for ip in row["ips"]])
+            db.session.add(evidence)
+            if row["snmp"]:
+                snmp_interfaces.reconcile_inventory(device.id, row["interfaces"], commit=False)
+                # Retain exact chosen credentials through existing encrypted
+                # overrides, but leave polling disabled unless explicitly asked.
+                source = db.session.get(SnmpConfiguration, row["profile"])
+                base = db.session.get(SnmpConfiguration, "global")
+                if source is None:
+                    raise ValueError("The discovered credential profile no longer exists")
+                import json
+                options = {**(base.options if base else {}), **(source.options if source else {})}
+                options["enabled"] = data.get("snmp_monitoring") is True
+                options["management_ip"] = row["primary_ip"]
+                secrets = {**snmp_configuration.decrypt(base), **snmp_configuration.decrypt(source)}
+                encrypted = snmp_configuration.cipher().encrypt(json.dumps(secrets).encode()).decode()
+                db.session.add(SnmpConfiguration(scope=f"device:{device.id}", device_id=device.id,
+                    mode="individual", options=options, encrypted_secrets=encrypted))
+                db.session.flush()
+                if options["enabled"]:
+                    snmp_configuration.resolve(device)
+            created.append(device.id)
+        mapping[row["id"]] = device.id
+    db.session.flush()
+    keys = set()
+    def key(a, b, source_port, target_port):
+        return tuple(sorted([(a, port_key(source_port)), (b, port_key(target_port))]))
+    for link in Link.query.filter_by(map_id=map_id):
+        keys.add(key(link.source_device_id, link.target_device_id, link.source_interface, link.target_interface))
+    new_links, monitoring_endpoints = [], 0
+    for row in job.results.get("links", []):
+        if not row.get("selected") or row["source"] not in mapping or row["target"] not in mapping:
+            continue
+        if row["confidence"] not in {"unidirectional", "bidirectional", "manual"}:
+            continue
+        a, b = mapping[row["source"]], mapping[row["target"]]
+        source_port, target_port = row["source_interface"], row["target_interface"]
+        if a == b or not source_port or not target_port or max(len(source_port), len(target_port)) > 32:
+            raise ValueError("Invalid physical endpoint")
+        physical = key(a, b, source_port, target_port)
+        if physical in keys:
+            continue
+        from services.link_service import create_link
+        route = routes.get(row["id"])
+        if route is not None and (not isinstance(route, dict) or route.get("origin") != "layout" or route.get("mode") != "segments"):
+            raise ValueError("Invalid automatic route")
+        link = create_link(map_id, a, b, source_port, target_port, manual_route=route, commit=False)
+        db.session.add(NetworkLinkEvidence(link_id=link.id, job_id=job.id, confidence=row["confidence"],
+            evidence=dict(protocols=row["protocols"], observations=row["evidence"])))
+        for side, device_id, port in (("source", a, source_port), ("target", b, target_port)):
+            matches = [interface for interface in SnmpInterface.query.filter_by(device_id=device_id, active=True)
+                       if port_key(interface.name) == port_key(port)]
+            if len(matches) != 1:
+                continue
+            interface = matches[0]
+            enabled = data.get("monitor_links") is True
+            if enabled:
+                snmp_configuration.resolve(interface.device)
+                if db.session.get(SnmpInterfaceMonitor, interface.id) is None:
+                    db.session.add(SnmpInterfaceMonitor(interface_id=interface.id, standalone=False,
+                        next_poll=time.time() + device_id % 10))
+                monitoring_endpoints += 1
+            db.session.add(SnmpLinkInterface(link_id=link.id, side=side, interface_id=interface.id, enabled=enabled))
+        keys.add(physical)
+        new_links.append(link.id)
+    result = dict(map_id=map_id, devices=created, existing_devices=updated, links=new_links,
+                  identities=mapping, monitoring_endpoints=monitoring_endpoints,
+                  elapsed_ms=round((time.perf_counter() - started) * 1000))
+    job.imported, job.status, job.updated_at = result, "imported", datetime.now()
+    return result

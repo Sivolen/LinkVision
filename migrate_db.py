@@ -263,6 +263,10 @@ def _ensure_supported_schema_objects(conn):
     _ensure_permission_tables(conn)
     _ensure_map_layers(conn)
     from models import SnmpEvent, MapView, UserMapViewDefault, SnmpConfiguration, SnmpInterface, SnmpDiscovery, SnmpDiscoveryBatch, SnmpDiscoveryBatchItem, SnmpDeviceSchedule, SnmpInterfaceMonitor, SnmpLinkInterface, SnmpInterfaceHistory
+    from models import NetworkDiscoveryJob, NetworkDeviceIdentity, NetworkLinkEvidence
+    NetworkDiscoveryJob.__table__.create(conn, checkfirst=True)
+    NetworkDeviceIdentity.__table__.create(conn, checkfirst=True)
+    NetworkLinkEvidence.__table__.create(conn, checkfirst=True)
     SnmpConfiguration.__table__.create(conn, checkfirst=True)
     SnmpInterface.__table__.create(conn, checkfirst=True)
     SnmpDiscovery.__table__.create(conn, checkfirst=True)

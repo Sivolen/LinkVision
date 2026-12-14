@@ -131,10 +131,17 @@ def public_profile(row):
     )
 
 
-def save_profile(data, device_id=None):
+def save_profile(data, device_id=None, *, discovery_name=None):
     if not isinstance(data, dict) or set(data) - {"mode", "options", "secrets"}:
         raise ValueError("Invalid configuration")
-    row = profile(device_id)
+    discovery_scope = None
+    if discovery_name is not None:
+        if device_id or not isinstance(discovery_name, str) or not 1 <= len(discovery_name) <= 50 or not all(
+            char.isalnum() or char in " _-" for char in discovery_name
+        ):
+            raise ValueError("Invalid discovery profile name")
+        discovery_scope = "discovery:" + discovery_name
+    row = db.session.get(SnmpConfiguration, discovery_scope) if discovery_scope else profile(device_id)
     mode = data.get("mode", row.mode if row else "inherit")
     if mode not in {"inherit", "individual", "disabled"}:
         raise ValueError("Invalid configuration mode")
@@ -146,7 +153,7 @@ def save_profile(data, device_id=None):
         raise ValueError("Management IP is a per-device setting")
     if not isinstance(secrets, dict) or set(secrets) - SECRETS:
         raise ValueError("Invalid secret fields")
-    if device_id and set(options) & GLOBAL_POLICY_KEYS:
+    if (device_id or discovery_scope) and set(options) & GLOBAL_POLICY_KEYS:
         raise ValueError("Global policy cannot be overridden by a device")
     previous_options = {**DEFAULTS, **(row.options if row else {})}
     updated = {**(row.options if row else {}), **options}
@@ -222,13 +229,13 @@ def save_profile(data, device_id=None):
     )
     if not row:
         row = SnmpConfiguration(
-            scope=f"device:{device_id}" if device_id else "global", device_id=device_id
+            scope=discovery_scope or (f"device:{device_id}" if device_id else "global"), device_id=device_id
         )
         db.session.add(row)
     row.mode, row.options, row.encrypted_secrets = mode, updated, encrypted
 
     changed_options = {key for key in options if merged[key] != previous_options[key]}
-    if not device_id and changed_options & {
+    if not device_id and not discovery_scope and changed_options & {
         "reconciliation_interval",
         "reconciliation_enabled",
         "reconciliation_map_ids",
@@ -245,7 +252,7 @@ def save_profile(data, device_id=None):
             },
             synchronize_session=False,
         )
-    if changed_options & {"interface_refresh", "interface_refresh_enabled"}:
+    if not discovery_scope and changed_options & {"interface_refresh", "interface_refresh_enabled"}:
         query = SnmpDeviceSchedule.query
         if device_id:
             query = query.filter_by(device_id=device_id)

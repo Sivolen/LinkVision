@@ -174,6 +174,8 @@ export function createPreview(canvas) {
     }, { signal });
     const observer = new ResizeObserver(fit);
     observer.observe(canvas);
+    const themeObserver = new MutationObserver(schedule);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return {
         present(topology, result, area = topologyBounds(topology, result), reset = true) {
             const nodes = topology.nodes.filter(item => item.visible), groups = topology.groups.filter(item => item.visible);
@@ -196,6 +198,7 @@ export function createPreview(canvas) {
             cancelAnimationFrame(frame);
             controller.abort();
             observer.disconnect();
+            themeObserver.disconnect();
             images.clear();
         },
     };

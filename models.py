@@ -514,7 +514,7 @@ class AuditLog(db.Model):
 
 
 class SnmpConfiguration(db.Model):
-    """One global profile or one override per device."""
+    """Global, per-device and named discovery credentials share one cipher."""
     scope = db.Column(db.String(64), primary_key=True)
     device_id = db.Column(db.Integer, db.ForeignKey("device.id", ondelete="CASCADE"), unique=True)
     mode = db.Column(db.String(16), nullable=False, default="inherit")
@@ -637,3 +637,35 @@ class SnmpEvent(db.Model):
     created_at = db.Column(db.Float, nullable=False, default=lambda: datetime.now().timestamp(), index=True)
     device = db.relationship('Device', backref=db.backref('snmp_events', cascade='all, delete-orphan'))
     interface = db.relationship('SnmpInterface', backref=db.backref('events', cascade='all, delete-orphan'))
+
+
+class NetworkDiscoveryJob(db.Model):
+    id = db.Column(db.String(36), primary_key=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), index=True)
+    map_id = db.Column(db.Integer, db.ForeignKey("map.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = db.Column(db.String(32), nullable=False, default="queued", index=True)
+    settings = db.Column(db.JSON, nullable=False, default=dict)
+    progress = db.Column(db.JSON, nullable=False, default=dict)
+    results = db.Column(db.JSON, nullable=False, default=dict)
+    imported = db.Column(db.JSON, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    error = db.Column(db.String(255), nullable=True)
+
+
+class NetworkDeviceIdentity(db.Model):
+    device_id = db.Column(db.Integer, db.ForeignKey("device.id", ondelete="CASCADE"), primary_key=True)
+    context = db.Column(db.String(255), nullable=False, default="")
+    evidence = db.Column(db.JSON, nullable=False, default=dict)
+    addresses = db.Column(db.JSON, nullable=False, default=list)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    device = db.relationship("Device", backref=db.backref("network_identity", uselist=False, cascade="all, delete-orphan"))
+
+
+class NetworkLinkEvidence(db.Model):
+    link_id = db.Column(db.Integer, db.ForeignKey("link.id", ondelete="CASCADE"), primary_key=True)
+    job_id = db.Column(db.String(36), db.ForeignKey("network_discovery_job.id", ondelete="SET NULL"), nullable=True)
+    confidence = db.Column(db.String(32), nullable=False)
+    evidence = db.Column(db.JSON, nullable=False, default=dict)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    link = db.relationship("Link", backref=db.backref("discovery_evidence", uselist=False, cascade="all, delete-orphan"))

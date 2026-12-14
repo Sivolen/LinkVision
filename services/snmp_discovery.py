@@ -107,6 +107,8 @@ def parse_lldp(values, interfaces):
             protocols=["LLDP"],
             local_port=interface.name if interface else port_id,
             local_interface_id=interface.id if interface else None,
+            local_port_subtype=number(port.get(2)),
+            local_port_description=text(port.get(4)),
             chassis_id=identifier(columns.get(5), chassis_type, 4),
             chassis_type=chassis_type,
             remote_port=identifier(columns.get(7), port_type, 3),
@@ -114,6 +116,8 @@ def parse_lldp(values, interfaces):
             port_description=text(columns.get(8)),
             system_name=text(columns.get(9)),
             system_description=text(columns.get(10)),
+            capabilities_supported=text(columns.get(11)),
+            capabilities_enabled=text(columns.get(12)),
             management_ips=sorted(addresses.get(index, [])),
         )
         if row["chassis_id"] and row["remote_port"]:
@@ -145,6 +149,7 @@ def parse_cdp(values, interfaces):
             port_description="",
             system_name=text(columns.get(6)),
             system_description=text(columns.get(8)),
+            capabilities=text(columns.get(9)),
             management_ips=ips,
         )
         if row["system_name"] and row["remote_port"]:
