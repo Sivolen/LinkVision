@@ -159,7 +159,7 @@ export function spatialBalance(boxes, area) {
     return areas.reduce((sum, part) => sum + Math.abs(part - total / 4), 0) / Math.max(1, total);
 }
 
-function routeSegments(p, q, route) {
+export function routeSegments(p, q, route) {
     if (!route) return [[p, q]];
     if (route.reverse) [p, q] = [q, p];
     const controls = route.points.map(point => controlPosition(p, q, point));
@@ -178,7 +178,8 @@ function routeSegments(p, q, route) {
     return points.slice(1).map((point, index) => [points[index], point]);
 }
 
-export function score(graph, positions, groupBounds = new Map(), violations) {
+export function score(graph, positions, groupBounds = new Map(), violations, scope, physical) {
+    const affects = (a, b) => !scope || scope.has(a) || scope.has(b);
     const current = item => positions.get(item.id) || item;
     const occupied = boxIndex(), labels = boxIndex(), groups = boxIndex();
     let overlaps = 0, labelOverlaps = 0, deviceLabelOverlaps = 0, groupOverlaps = 0, boundary = 0;
@@ -207,13 +208,14 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
         const point = current(item);
         const rect = { ...bodyRectangle(item, point), fixed: item.fixed, id: item.id };
         for (const hit of occupied.overlaps(rect)) {
+            if (!affects(item.id, hit.id)) continue;
             overlaps++;
             if (rect.fixed && hit.fixed) fixedOverlaps++;
         }
         occupied.insert(rect);
         if (item.label) {
             const label = { ...rectangle(item.label, { x: point.x + item.label.x, y: point.y + item.label.y }), id: item.id };
-            labelOverlaps += labels.overlaps(label).length;
+            labelOverlaps += labels.overlaps(label).filter(hit => affects(item.id, hit.id)).length;
             labels.insert(label);
         }
         const parent = graph.groups.get(item.parent);
@@ -224,22 +226,25 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
         displacement += Math.hypot(point.x - item.x, point.y - item.y);
     }
     for (const item of visible) {
-        deviceLabelOverlaps += labels.overlaps(bodyRectangle(item, current(item))).filter(label => label.id !== item.id).length;
+        deviceLabelOverlaps += labels.overlaps(bodyRectangle(item, current(item))).filter(label => label.id !== item.id && affects(item.id, label.id)).length;
     }
-    const layoutBoxes = [...graph.children.get(null)].filter(item => item.visible !== false && (!item.shape || item.portal))
+    const layoutBoxes = [...(scope ? graph.groups.values() : graph.children.get(null))].filter(item => (!scope || scope.has(item.id)) && item.visible !== false && (!item.shape || item.portal))
         .map(item => item.group ? rectangle(groupBounds.get(item.id) || item) : bodyRectangle(item, current(item)));
-    const area = bounds([...layoutBoxes, ...visible.map(item => bodyRectangle(item, current(item)))]);
+    const area = bounds([...layoutBoxes, ...visible.filter(item => !scope || scope.has(item.id)).map(item => bodyRectangle(item, current(item)))]);
     let length = 0, externalLength = 0, externalDiagonal = 0, externalCount = 0, gatewayDepth = 0, gatewayCount = 0;
-    const edges = graph.pairs.filter(edge => graph.nodes.has(edge.source) && graph.nodes.has(edge.target)
+    const edges = (physical?.edges || graph.pairs).filter(edge => graph.nodes.has(edge.source) && graph.nodes.has(edge.target)
         && graph.nodes.get(edge.source).visible !== false && graph.nodes.get(edge.target).visible !== false);
-    const lines = edges.map(({ source, target, route }) => {
+    const lines = edges.map(({ id, source, target, route }) => {
         const a = graph.nodes.get(source), b = graph.nodes.get(target);
         const p = current(a), q = current(b);
-        const segments = routeSegments(p, q, route);
+        const path = physical?.routes?.[id];
+        const segments = path?.length > 1
+            ? path.slice(1).map((point, index) => [path[index], point]) : routeSegments(p, q, route);
         const distance = segments.reduce((sum, [a, b]) => sum + Math.hypot(a.x - b.x, a.y - b.y), 0);
-        length += distance;
+        const affected = affects(source, target);
+        if (affected) length += distance;
         const external = a.parent !== b.parent;
-        if (external) {
+        if (external && affected) {
             externalLength += distance;
             externalCount++;
             externalDiagonal += Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y));
@@ -256,17 +261,18 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
                 }
             }
         }
-        return { source, target, segments, external, distance };
+        return { source, target, segments, external, distance, affected };
     });
     const exact = lines.length <= 700;
     let crossings = 0, tested = 0, externalCrossings = 0, externalTested = 0, localCrossings = 0;
     let edgeNode = 0, edgeLabel = 0, edgeForeignGroup = 0, inspectedEdges = 0, lengthVariance = 0;
-    const mean = length / Math.max(1, lines.length);
+    const affectedCount = lines.filter(line => line.affected).length;
+    const mean = length / Math.max(1, affectedCount);
     const inspectStride = Math.max(1, Math.ceil(lines.length / 900));
     for (let i = 0; i < lines.length; i++) {
         const a = lines[i];
-        lengthVariance += (a.distance - mean) ** 2;
-        if (i % inspectStride === 0) {
+        if (a.affected) lengthVariance += (a.distance - mean) ** 2;
+        if (a.affected && (scope || i % inspectStride === 0)) {
             const boxes = a.segments.flat();
             const box = { x1: Math.min(...boxes.map(p => p.x)) - 0.001, y1: Math.min(...boxes.map(p => p.y)) - 0.001,
                 x2: Math.max(...boxes.map(p => p.x)) + 0.001, y2: Math.max(...boxes.map(p => p.y)) + 0.001 };
@@ -286,7 +292,8 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
             if (j <= i || sampled?.has(j)) continue;
             sampled?.add(j);
             const b = lines[j];
-            if (a.source === b.source || a.source === b.target || a.target === b.source || a.target === b.target) continue;
+            if (!a.affected && !b.affected) continue;
+            if (!physical && (a.source === b.source || a.source === b.target || a.target === b.source || a.target === b.target)) continue;
             tested++;
             if (a.external && b.external) externalTested++;
             const hit = a.segments.length === 1 && b.segments.length === 1
@@ -299,7 +306,7 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
             }
         }
     }
-    const activeGroups = [...graph.groups.values()].filter(item => item.visible !== false && graph.children.get(item.id).length > 2);
+    const activeGroups = [...graph.groups.values()].filter(item => (!scope || scope.has(item.id)) && item.visible !== false && graph.children.get(item.id).length > 2);
     const groupAspect = activeGroups.reduce((sum, item) => {
         const { w, h } = groupBounds.get(item.id) || item;
         return sum + Math.max(0, Math.log(Math.max(w / h, h / w) / 2));
@@ -311,5 +318,5 @@ export function score(graph, positions, groupBounds = new Map(), violations) {
         balance: spatialBalance(layoutBoxes, area),
         length, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,
         aspect: Math.max(area.w / area.h, area.h / area.w),
-        spread: mean > 0 ? Math.sqrt(lengthVariance / lines.length) / mean : 0 };
+        spread: mean > 0 ? Math.sqrt(lengthVariance / affectedCount) / mean : 0 };
 }

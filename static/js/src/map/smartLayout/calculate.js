@@ -233,7 +233,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
     }
     const packStarted = performance.now();
     const obstacles = items.filter(item => item.shape && item.fixed);
-    const placement = planned && placeBackbone(blocks, planned.points, relations, rank, regionalOptions, limit, obstacles);
+    const placement = planned && placeBackbone(blocks, planned.points, relations, rank, regionalOptions, limit, obstacles, planned.diagnostics);
     if (placement && relations.length) {
         const ports = new Set(relations.flatMap(edge => [edge.sourcePort, edge.targetPort]));
         const backbone = blocks.filter(block => rank.get(block.id).core).flatMap(block => block.group
@@ -495,10 +495,31 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     const routingStarted = performance.now();
     const routing = applicable && settings.routing === 'orthogonal' && mode !== 'preserve'
         ? routeDiagram(topology, graph, positions, groupBounds, roles, { local: mode === 'incremental' || Boolean(scope?.ids) }) : null;
+    const scopeItems = selected && new Set([...selectedGroups, ...[...graph.nodes.values()]
+        .filter(item => selected.has(item.id) || selectedGroups.has(item.parent)).map(item => item.id)]);
+    const scoped = scopeItems && {
+        ids: [...scopeItems],
+        before: score(graph, new Map(), undefined, undefined, scopeItems),
+        after: score(graph, positions, groupBounds, undefined, scopeItems),
+    };
+    let geometry;
+    if (routing) {
+        const edges = (topology.edges || []).flatMap((edge, index) => {
+            const source = String(edge.source), target = String(edge.target);
+            if (edge.visible === false || edge.service || source === target) return [];
+            const route = edge.manual?.points?.length ? edge.manual
+                : edge.curve?.length ? { mode: 'bezier', points: edge.curve } : undefined;
+            return [{ id: String(edge.id ?? index), source, target, route }];
+        });
+        geometry = {
+            before: score(graph, new Map(), undefined, undefined, scopeItems, { edges }),
+            after: score(graph, positions, groupBounds, undefined, scopeItems, { edges, routes: routing.routes }),
+        };
+    }
     return {
         positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds), roles, applicable,
         ...(routing && { routes: routing.routes }),
-        metrics: { before: old, after: next, moved: positions.size, fixed: graph.nodes.size - positions.size,
+        metrics: { before: old, after: next, ...(scoped && { scoped }), ...(geometry && { geometry }), moved: positions.size, fixed: graph.nodes.size - positions.size,
             pinned: explicitlyPinned.size, groups: [...graph.groups.values()].filter(item => item.visible !== false).length },
         detectedTopology: [...new Set(strategies.map(item => item.profile))], strategies, warnings,
         diagnostics: { ...diagnostics, fallbacks, global: options.global, orientation, orientationMs, refinement, refinementMs, fixedGroups, groupGeometry, strategy: options.strategy,

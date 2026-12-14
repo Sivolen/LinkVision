@@ -51,6 +51,41 @@ function backboneAxis(items, graph, gap, horizontal) {
     return line.size === items.length ? line : null;
 }
 
+function placeAlongAxis(members, trunk, local, links, occupied, pending, horizontal, gap) {
+    const along = horizontal ? 'x' : 'y', across = horizontal ? 'y' : 'x';
+    const width = horizontal ? 'w' : 'h', height = horizontal ? 'h' : 'w';
+    const trunkIds = new Set(trunk.map(block => block.id));
+    const corridor = Math.max(...trunk.map(block => block[height] / 2));
+    const attachments = members.filter(block => pending.has(block)).flatMap(block => {
+        const ports = links.get(block.id).filter(link => trunkIds.has(link.id)).map(link => ({
+            coordinate: local.get(link.id)[along] + link.to[along] - link.from[along],
+            strength: link.strength,
+        })).sort((a, b) => a.coordinate - b.coordinate);
+        if (!ports.length) return [];
+        const middle = ports.reduce((sum, port) => sum + port.strength, 0) / 2;
+        let weight = 0;
+        const preferred = ports.find(port => (weight += port.strength) >= middle).coordinate;
+        return [{ block, preferred, span: Math.min(3, ports.length) }];
+    }).sort((a, b) => a.preferred - b.preferred || a.block.id.localeCompare(b.block.id));
+    const rows = [-1, 1].map(side => ({ side, right: -Infinity, area: 0 }));
+    const total = attachments.reduce((sum, { block }) => sum + block.w * block.h, 0);
+    for (const { block, preferred, span } of attachments) {
+        const candidates = rows.map(row => {
+            const position = Math.max(preferred, row.right + gap + block[width] / 2);
+            const point = { [along]: position, [across]: row.side * (corridor + gap * span + block[height] / 2) };
+            const cost = Math.abs(position - preferred) + gap * (row.area / Math.max(1, total));
+            return { row, position, point, cost };
+        }).sort((a, b) => a.cost - b.cost);
+        const choice = candidates.find(({ point }) => !occupied.overlaps(rectangle(block, point, gap / 3), true));
+        if (!choice) continue;
+        choice.row.right = choice.position + block[width] / 2;
+        choice.row.area += block.w * block.h;
+        local.set(block.id, choice.point);
+        occupied.insert({ ...rectangle(block, choice.point, gap / 3), id: block.id });
+        pending.delete(block);
+    }
+}
+
 export async function planBackbone(blocks, adjacency, routes, rank, options, engines, limit) {
     const byId = new Map(blocks.map(block => [block.id, block]));
     const points = new Map(), diagnostics = [];
@@ -123,6 +158,7 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
         const occupied = boxIndex();
         for (const block of trunk) occupied.insert({ ...rectangle(block, local.get(block.id), options.groupGap / 3), id: block.id });
         const pending = new Set(members.filter(block => !local.has(block.id)));
+        if (axis) placeAlongAxis(members, trunk, local, links, occupied, pending, direction, options.groupGap);
         const centerLoad = new Map(trunk.map(block => [block.id, Array(8).fill(0)]));
         const trunkCenter = fixedSeed || { x: 0, y: 0 };
         const radial = strategy === 'multi-center' || ['ring', 'hub', 'mesh'].includes(use);
@@ -196,7 +232,7 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
     return { points, diagnostics };
 }
 
-export function placeBackbone(blocks, initial, routes, rank, options, limit, obstacles = []) {
+export function placeBackbone(blocks, initial, routes, rank, options, limit, obstacles = [], skeletons = []) {
     if (!blocks.length) return { points: new Map(), method: 'empty', trials: 0, accepted: 0 };
     const byId = new Map(blocks.map(block => [block.id, block]));
     const ordered = blocks.map(block => ({ ...block,
@@ -204,6 +240,14 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
     const preserveStructure = options.strategy === 'structure';
     const current = new Map(blocks.map(block => [block.id, block]));
     const seeded = new Map(blocks.map(block => [block.id, initial.get(block.id) || block]));
+    const along = options.orientation === 'horizontal' ? 'x' : 'y';
+    const across = along === 'x' ? 'y' : 'x';
+    const axes = preserveStructure ? [] : skeletons.filter(run => run.actual === 'backbone-axis').map(run =>
+        run.skeleton.slice().sort((a, b) => initial.get(a)[along] - initial.get(b)[along]));
+    const followsAxes = points => axes.every(axis => axis.every((id, i) => !i ||
+        points.get(id)[along] > points.get(axis[i - 1])[along]
+        && Math.abs(points.get(id)[across] - points.get(axis[0])[across]) <= 1e-6));
+    let requireAxes = axes.length > 0;
     const connected = new Map(blocks.map(block => [block.id, []]));
     for (const route of routes) {
         connected.get(route.source).push({ route, self: route.from, peer: route.to, id: route.target });
@@ -274,6 +318,7 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
     let best, metrics, method, trials = 0, accepted = 0;
     const audit = [];
     function consider(name, points) {
+        if (requireAxes && !followsAxes(points)) return;
         const measured = evaluate(points);
         if (metrics && measured.cost >= metrics.cost - 1e-6) return;
         best = points; metrics = measured; method = name; accepted++;
@@ -303,6 +348,10 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
         consider(name, packed);
     }
     propose(preserveStructure ? 'original-centres' : 'topology', preserveStructure ? current : seeded);
+    if (!best && requireAxes) {
+        requireAxes = false;
+        propose('axis-conflict-repair', seeded);
+    }
     if (!best) return { points: seeded, method: 'bounded-section', trials, accepted, audit };
     if (blocks.length > 150 || !routes.length) return { points: best, method, trials, accepted, metrics, audit };
     const order = ordered.filter(block => !block.fixed && connected.get(block.id).length)
@@ -349,6 +398,31 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
     // corridors already selected elsewhere in the component.
     const compounds = peripheral.filter(block => block.group.some(item => item.group))
         .sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 7);
+    for (let i = 0; i < compounds.length; i++) {
+        const a = compounds[i], toward = barycenter(a, best);
+        const b = compounds.slice(i + 1).sort((left, right) => {
+            const distance = item => Math.hypot(best.get(item.id).x - toward.x, best.get(item.id).y - toward.y);
+            return distance(left) - distance(right);
+        })[0];
+        if (!b) continue;
+        const aPoint = best.get(b.id), bPoint = best.get(a.id);
+        const aBox = rectangle(a, aPoint, gap / 4), bBox = rectangle(b, bPoint, gap / 4);
+        const occupied = boxIndex();
+        if (!contains(limit, rectangle(a, aPoint)) || !contains(limit, rectangle(b, bPoint))) continue;
+        for (const other of [...blocks, ...obstacles]) {
+            if (other.id !== a.id && other.id !== b.id) occupied.insert(rectangle(other, best.get(other.id) || other, gap / 4));
+        }
+        if (occupied.overlaps(aBox, true)) continue;
+        occupied.insert(aBox);
+        // Each candidate sees the same fixed environment. No secondary packing
+        // is allowed to move the backbone or nearby groups during this trial.
+        if (occupied.overlaps(bBox, true)) continue;
+        trials++;
+        const desired = new Map(best);
+        desired.set(a.id, aPoint);
+        desired.set(b.id, bPoint);
+        consider('segment-swap', desired);
+    }
     for (const block of compounds) {
         const point = best.get(block.id), target = barycenter(block, best), occupied = boxIndex();
         for (const other of blocks) {

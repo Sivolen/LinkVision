@@ -110,14 +110,15 @@ export function initLayout(cy, prepareState) {
         const { width, height } = getBgDimensions();
         return width && height ? { x1: 0, y1: 0, x2: width, y2: height } : undefined;
     }
-    function showCandidate() {
+    function showCandidate(refit = false) {
         const result = state?.candidates?.[Number(field('variants').value)];
         if (!result) return;
         state.result = result;
         const before = field('before').checked;
         const scene = before ? null : { ...result, highlight: field('highlight').checked };
-        preview.present(state.topology, scene, topologyBounds(state.topology, scene), false);
-        const { metrics } = result;
+        const scope = result.metrics.scoped?.ids;
+        preview.present(state.topology, scene, topologyBounds(state.topology, scene, scope), refit);
+        const metrics = { ...result.metrics, ...result.metrics.scoped, ...result.metrics.geometry };
         const summary = field('summary'), details = field('metrics');
         summary.replaceChildren();
         details.replaceChildren();
@@ -271,10 +272,10 @@ export function initLayout(cy, prepareState) {
                 option.dataset.applicable = String(result.applicable && result.metrics.moved > 0 && !result.routes);
                 field('variants').append(option);
             }
-            field('variants').value = String(data.preferred);
-            const result = data.candidates[data.preferred];
-            preview.present(state.topology, result);
-            showCandidate();
+            const local = ids && data.preferred === 0 && data.candidates[0].variant === 'original'
+                ? data.candidates.findIndex(candidate => candidate.applicable && candidate.metrics.moved > 0) : -1;
+            field('variants').value = String(local >= 0 ? local : data.preferred);
+            showCandidate(true);
         };
         worker.onerror = () => {
             if (job?.worker !== worker) return;
@@ -418,9 +419,9 @@ export function initLayout(cy, prepareState) {
         if (picking && event.detail.mode !== 'select') endPicker(false);
     }, { signal });
     field('cancel-job').addEventListener('click', () => { stopJob(); message(strings.cancelled); }, { signal });
-    field('variants').addEventListener('change', showCandidate, { signal });
-    field('before').addEventListener('change', showCandidate, { signal });
-    field('highlight').addEventListener('change', showCandidate, { signal });
+    field('variants').addEventListener('change', () => showCandidate(), { signal });
+    field('before').addEventListener('change', () => showCandidate(), { signal });
+    field('highlight').addEventListener('change', () => showCandidate(), { signal });
     field('diagnostics').addEventListener('toggle', renderSegments, { signal });
     field('fit').addEventListener('click', () => preview?.fit(), { signal });
     field('pin').addEventListener('click', () => pinSelected(false), { signal });

@@ -58,10 +58,11 @@ export function captureTopology(cy, pins, includeCards, membership = {}) {
     return { topology: { groups, nodes, edges, labelScale: zoom }, signature: JSON.stringify(signature) };
 }
 
-export function topologyBounds(topology, result) {
-    const groups = topology.groups.filter(item => item.visible)
+export function topologyBounds(topology, result, scope) {
+    const included = scope && new Set(scope);
+    const groups = topology.groups.filter(item => item.visible && (!included || included.has(item.id)))
         .map(item => rectangle(result?.groupBounds?.[item.id] || item));
-    const devices = topology.nodes.filter(item => item.visible).flatMap(item => {
+    const devices = topology.nodes.filter(item => item.visible && (!included || included.has(item.id))).flatMap(item => {
         const point = result?.positions?.[item.id] || item;
         const w = item.iconW || item.w, h = item.iconH || item.h;
         const body = rectangle({ w, h }, point);
@@ -71,7 +72,8 @@ export function topologyBounds(topology, result) {
             x: point.x + (item.label?.x || 0), y: point.y + (item.label?.y ?? h / 2 + 12),
         })];
     });
-    const routePoints = Object.values(result?.routes || {}).flat()
+    const routePoints = (included ? topology.edges.filter(edge => included.has(edge.source) && included.has(edge.target))
+        .flatMap(edge => result?.routes?.[edge.id] || []) : Object.values(result?.routes || {}).flat())
         .map(point => rectangle({ w: 0, h: 0 }, point));
     return bounds([...groups, ...devices, ...routePoints], 36);
 }

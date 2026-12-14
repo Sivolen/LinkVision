@@ -5,9 +5,9 @@ import { components, networkRoles, normalize, structuralStats } from '../../stat
 import { detectProfile } from '../../static/js/src/map/smartLayout/strategies.js';
 import ELK from "elkjs/lib/elk.bundled.js";
 import { createHierarchy, mesh } from '../../static/js/src/map/smartLayout/engines.js';
-import { score } from '../../static/js/src/map/smartLayout/packing.js';
+import { rectangle, score, throughRectangle } from '../../static/js/src/map/smartLayout/packing.js';
 import { generateCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
-import { orientGroups } from '../../static/js/src/map/smartLayout/backbone.js';
+import { orientGroups, planBackbone, placeBackbone } from '../../static/js/src/map/smartLayout/backbone.js';
 import { routeDiagram } from '../../static/js/src/map/smartLayout/routing.js';
 import { zeroStateTopology } from './fixtures/zeroStateTopology.mjs';
 
@@ -379,4 +379,83 @@ test('pinned descendant and manual route are diagnosed without suppressing safe 
         assert.equal(row.manual, true);
     }
     assert.ok(plan.diagnostics.stages.sectionPacking.length);
+});
+
+test('scoped quality ignores untouched topology but counts crossings with its links', () => {
+    const topology = graph([
+        node('a', 0, 0), node('b', 200, 200),
+        node('c', 200, 0), node('d', 0, 200),
+        node('e', 0, 140), node('f', 200, 140),
+    ], [['a', 'b'], ['c', 'd'], ['e', 'f']]);
+    const network = normalize(topology);
+    const original = score(network, new Map());
+    const scoped = score(network, new Map(), undefined, undefined, new Set(['a']));
+    assert.equal(original.crossings, 3);
+    assert.equal(scoped.crossings, 2);
+    assert.equal(scoped.length, Math.hypot(200, 200));
+});
+
+test('scoped candidates include selected group descendants without moving outsiders', async () => {
+    const topology = graph([
+        node('a', 0, 0, { parent: 'sub' }), node('b', 15, 15, { parent: 'sub' }),
+        node('outside', 400, 0),
+    ], [['a', 'b'], ['a', 'outside']], [
+        node('root', 0, 0, { w: 300, h: 300 }),
+        node('sub', 0, 0, { w: 180, h: 180, parent: 'root' }),
+    ]);
+    const result = await generateCandidates({ topology, scope: { ids: ['sub'] }, mode: 'full', seed: 42 }, true,
+        { hierarchy, mesh });
+    const candidate = result.candidates.find(item => item.variant === 'full');
+    assert.ok(candidate.applicable && candidate.metrics.moved > 0);
+    assert.deepEqual(new Set(candidate.metrics.scoped.ids), new Set(['sub', 'a', 'b']));
+    assert.equal(candidate.positions.outside, undefined);
+});
+
+test('linear backbone packs both sides and keeps its planned axis through refinement', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const blocks = ids.map(id => node(id, 0, 0, { group: [node(id)] }));
+    const pairs = [['a', 'b'], ['b', 'c'], ['b', 'd'], ['b', 'e'], ['b', 'f']];
+    const adjacency = normalize(graph(blocks, pairs)).adjacency;
+    const offsets = { x: 0, y: 0 };
+    const routes = pairs.map(([source, target]) => ({ source, target, sourcePort: source, targetPort: target,
+        from: offsets, to: offsets }));
+    const rank = new Map(ids.map((id, i) => [id, { core: i < 3, priority: i < 3 ? 5 : 1 }]));
+    const options = { strategy: 'backbone-first', orientation: 'horizontal', groupGap: 60, levelGap: 100 };
+    const plan = await planBackbone(blocks, adjacency, routes, rank, options, { hierarchy, mesh });
+    const planned = plan.points;
+    assert.ok((planned.get('d').y - planned.get('b').y) * (planned.get('e').y - planned.get('b').y) < 0);
+    const { points } = placeBackbone(blocks, planned, routes, rank, options, undefined, [], plan.diagnostics);
+    assert.equal(points.get('a').y, points.get('b').y);
+    assert.equal(points.get('b').y, points.get('c').y);
+    assert.ok(points.get('a').x < points.get('b').x && points.get('b').x < points.get('c').x);
+});
+
+test('orthogonal search routes through an alternating corridor beyond direct doglegs', () => {
+    const geometry = [[-60, 0, 20, 350], [220, -170, 570, 20], [220, 170, 570, 20],
+        [120, -50, 20, 230], [220, 50, 20, 230], [320, -50, 20, 230], [420, 50, 20, 230]];
+    const groups = geometry.map(([x, y, w, h], i) => node('wall' + i, x, y, { w, h }));
+    const topology = graph([node('a', 0, 0), node('b', 500, 0)], [['a', 'b']], groups);
+    const result = routeDiagram(topology, normalize(topology), new Map(), new Map(), {});
+    assert.equal(result.metrics.fallback, 0);
+    assert.ok(result.metrics.bends > 3);
+    const path = result.routes['0'];
+    for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i];
+        assert.ok(a.x === b.x || a.y === b.y);
+        assert.ok(groups.every(group => !throughRectangle(a, b, rectangle(group))));
+    }
+});
+
+test('scoring an orthogonal preview uses its physical path rather than the diagonal', () => {
+    const topology = graph([
+        node('a', 0, 0), node('b', 200, 200),
+        node('c', 170, 30), node('d', 30, 170),
+    ], [['a', 'b'], ['c', 'd']]);
+    const network = normalize(topology);
+    const original = score(network, new Map(), undefined, undefined, undefined, { edges: topology.edges });
+    const routed = score(network, new Map(), undefined, undefined, undefined, { edges: topology.edges,
+        routes: { 0: [{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 200 }] } });
+    assert.equal(original.crossings, 1);
+    assert.equal(routed.crossings, 0);
+    assert.ok(routed.length > original.length);
 });

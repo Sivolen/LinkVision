@@ -1,4 +1,4 @@
-import { boxIndex, rectangle, throughRectangle } from './packing.js';
+import { boxIndex, crosses, rectangle, routeSegments, throughRectangle } from './packing.js';
 
 const length = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 const boundsOf = (a, b, pad = 0.01) => ({
@@ -34,11 +34,47 @@ function orthogonalConflict(a, b, c, d) {
         && h.y > Math.min(v.y, w.y) && h.y < Math.max(v.y, w.y) ? 1 : 0;
 }
 
+function searchRails(a, b, xRails, yRails, segmentCost) {
+    // Coordinates come from obstacle boundaries and candidate lanes. Build
+    // neighbours lazily and retain the incoming axis to price each bend.
+    const xs = [...xRails].sort((a, b) => a - b);
+    const ys = [...yRails].sort((a, b) => a - b);
+    const start = { x: xs.indexOf(a.x), y: ys.indexOf(a.y), axis: '', cost: 0, priority: length(a, b) };
+    const open = [start], visited = new Map();
+    const key = ({ x, y, axis }) => (y * xs.length + x) * 3 + (axis === 'x' ? 1 : axis === 'y' ? 2 : 0);
+    visited.set(key(start), 0);
+    for (let expanded = 0; open.length && expanded < 300; expanded++) {
+        let index = 0;
+        for (let i = 1; i < open.length; i++) if (open[i].priority < open[index].priority) index = i;
+        const [step] = open.splice(index, 1);
+        if (step.cost !== visited.get(key(step))) continue;
+        const p = { x: xs[step.x], y: ys[step.y] };
+        if (p.x === b.x && p.y === b.y) {
+            const path = [];
+            for (let entry = step; entry; entry = entry.previous) path.push({ x: xs[entry.x], y: ys[entry.y] });
+            return path.reverse();
+        }
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+            const x = step.x + dx, y = step.y + dy, axis = dx ? 'x' : 'y';
+            if (x < 0 || y < 0 || x >= xs.length || y >= ys.length) continue;
+            const q = { x: xs[x], y: ys[y] };
+            const cost = step.cost + segmentCost(p, q) + (step.axis && step.axis !== axis ? 18 : 0);
+            const next = { x, y, axis, cost, priority: cost + length(q, b), previous: step };
+            const id = key(next);
+            if (cost >= (visited.get(id) ?? Infinity)) continue;
+            visited.set(id, cost);
+            open.push(next);
+        }
+    }
+    return null;
+}
+
 export function routeDiagram(topology, graph, positions, frames, roles, { local = false } = {}) {
     const obstacles = boxIndex(), occupied = boxIndex(), routes = Object.create(null);
     const points = new Map(), parents = new Map(), connectionSets = new Map(), usedPaths = new Set();
     const metrics = { routed: 0, manual: 0, fallback: 0, crossings: 0, sharedSections: 0, totalLength: 0, bends: 0 };
     const failures = [];
+    let railSearches = 0;
     for (const item of graph.postorder.slice().reverse()) {
         parents.set(item.id, new Set(item.parent == null ? [] : [...parents.get(item.parent), item.parent]));
         if (item.visible === false) continue;
@@ -53,14 +89,21 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
     const edges = (topology.edges || []).map((edge, index) => ({
         ...edge, id: idOf(edge, index), source: String(edge.source), target: String(edge.target),
     })).filter(edge => edge.visible !== false && !edge.service && points.has(edge.source) && points.has(edge.target)
-        && (!local || positions.has(edge.source) || positions.has(edge.target)));
+        && (!local || edge.manual || positions.has(edge.source) || positions.has(edge.target)));
     const priority = id => ['Core', 'Spine', 'Transit', 'Gateway'].includes(roles[id]?.role) ? 2 : 0;
     const importance = edge => priority(edge.source) + priority(edge.target)
         + Number(graph.nodes.get(edge.source).parent !== graph.nodes.get(edge.target).parent);
     edges.sort((a, b) => importance(b) - importance(a) || a.id.localeCompare(b.id, 'en'));
+    for (const { manual, source, target } of edges) {
+        if (!manual || source === target) continue;
+        metrics.manual++;
+        for (const [p, q] of routeSegments(points.get(source), points.get(target), manual)) {
+            occupied.insert({ ...boundsOf(p, q), p, q, source, target });
+        }
+    }
     for (const edge of edges) {
         const { id, source, target } = edge;
-        if (edge.manual) { metrics.manual++; continue; }
+        if (edge.manual) continue;
         if (source === target) continue;
         const a = points.get(source), b = points.get(target);
         const allowed = new Set([...parents.get(source), ...parents.get(target), source, target]);
@@ -92,7 +135,8 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
                     if (other.source === source && other.target === target || other.source === target && other.target === source) {
                         if (i === 1 || i === path.length - 1) continue;
                     }
-                    const conflict = orthogonalConflict(p, q, other.p, other.q);
+                    const conflict = other.p.x !== other.q.x && other.p.y !== other.q.y
+                        ? Number(crosses(p, q, other.p, other.q)) : orthogonalConflict(p, q, other.p, other.q);
                     crossings += Number(conflict === 1);
                     shared += Number(conflict === 2);
                 }
@@ -108,6 +152,18 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
                 tryRoute([a, { x: mx, y: a.y }, { x: mx, y: my }, { x: b.x, y: my }, b]);
                 tryRoute([a, { x: a.x, y: my }, { x: mx, y: my }, { x: mx, y: b.y }, b]);
             }
+        }
+        if (!best && railSearches < 64) {
+            railSearches++;
+            const path = searchRails(a, b, xs, ys, (p, q) => {
+                const box = boundsOf(p, q);
+                if (obstacles.overlaps(box).some(item => forbidden(item) && throughRectangle(p, q, item))) return Infinity;
+                const sharing = occupied.overlaps(box).filter(other =>
+                    orthogonalConflict(p, q, other.p, other.q) === 2
+                    && (other.p.x === other.q.x || other.p.y === other.q.y)).length;
+                return length(p, q) + 75 * sharing;
+            });
+            if (path) tryRoute(path);
         }
         if (!best || (parallel && best.path.length === 2)) {
             metrics.fallback++;

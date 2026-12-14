@@ -126,6 +126,9 @@ async function image(name, canvas) {
         };
         field('calculate').click();
         await until(() => field('variants').options.length >= 2);
+        check('partial layout opens a movable candidate directly',
+            field('variants').selectedOptions[0].dataset.applicable === 'true');
+
         check('worker preview does not edit the graph or save', position() === old && writes === 0);
         check('an applicable candidate is available', pickApplicable());
         field('before').checked = true; field('before').dispatchEvent(new Event('change'));
