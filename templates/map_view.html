@@ -526,6 +526,13 @@
                     </div>
                 </div>
 
+                <div class="mb-3">
+                    <label class="form-label small" for="link_display_name">{{ 'Display name on map' if current_locale == 'en' else 'Отображаемое имя на карте' }}</label>
+                    <input type="text" id="link_display_name" class="form-control form-control-sm" maxlength="80"
+                           aria-describedby="link_display_name_hint">
+                    <div class="form-text" id="link_display_name_hint">{{ 'Leave blank to show abbreviated interface names.' if current_locale == 'en' else 'Если поле пустое, на карте отображаются сокращённые имена интерфейсов.' }}</div>
+                </div>
+
                 <!-- Предпросмотр связи -->
                 <div class="alert alert-info mb-3 py-2 small">
                     🔗 <span id="link_preview">eth0 ↔ eth0</span>

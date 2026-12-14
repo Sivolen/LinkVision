@@ -113,6 +113,7 @@ def create_link():
             font_size=data.get("font_size", 8),
             enabled=data.get("enabled", True),
             manual_route=data.get("manual_route"),
+            display_name=data.get("display_name"),
         )
 
         link_data = {
@@ -120,6 +121,7 @@ def create_link():
             "source_device_id": link.source_device_id,
             "target_device_id": link.target_device_id,
             "source_interface": link.source_interface,
+            "display_name": link.display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -163,6 +165,7 @@ def update_link(link_id):
         # Сохраняем старые значения для аудита
         old_values = {
             "source_interface": link.source_interface,
+            "display_name": link.display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -182,6 +185,7 @@ def update_link(link_id):
             "source_device_id": link.source_device_id,
             "target_device_id": link.target_device_id,
             "source_interface": link.source_interface,
+            "display_name": link.display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -196,6 +200,7 @@ def update_link(link_id):
         # Аудит
         new_values = {
             "source_interface": link.source_interface,
+            "display_name": link.display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -214,6 +219,8 @@ def update_link(link_id):
         )
 
         return jsonify({"id": link_id, "status": "updated"})
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
     except Exception:
         api_logger.exception("Error updating link")
         return jsonify({"error": "Internal server error"}), 500

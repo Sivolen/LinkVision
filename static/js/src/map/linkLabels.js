@@ -1,5 +1,6 @@
 import { stateLabel } from '../modal/snmpPresentation.js';
 import { linkLabelAngle, linkLabelPath } from './linkGeometry.js';
+import { visibleLinkName } from './linkLabelText.js';
 import { getSnmpEdgeView } from './snmpEdgeView.js';
 
 const thresholds = [0.3, 0.5, 0.8];
@@ -51,12 +52,7 @@ export function linkLabelContent(edge, level, mode = 'auto', locale = 'ru') {
     if (mode === 'hide' || level === 0) return null;
     const view = getSnmpEdgeView(edge);
     if (level === 1 && !view) return null;
-    const source = edge.data('srcIface') || '';
-    const target = edge.data('tgtIface') || '';
-    const portText = [source, target].filter(Boolean).join(' ↔ ');
-    const stored = edge.data('label') || '';
-    const reversed = [target, source].filter(Boolean).join(' ↔ ');
-    const ports = stored && stored !== portText && stored !== reversed ? stored : portText || stored;
+    const ports = visibleLinkName(edge);
     let detail = '';
     if (view && (mode === 'percent' || (mode === 'auto' && level === 1))) {
         if (Number.isFinite(view.utilization)) detail = `${numbers[locale].format(view.utilization)} %`;
@@ -210,31 +206,53 @@ export function initLinkLabels(cy) {
         // Measure the text before adding cards to the DOM, so rejected labels
         // do not allocate elements or force browser layout.
         const pending = document.createDocumentFragment();
-        candidates.sort((a, b) => Number(b.edge.selected()) - Number(a.edge.selected()));
+        candidates.sort((a, b) => Number(b.edge.selected()) - Number(a.edge.selected())
+            || Number(Boolean(a.content.ports && a.content.detail)) - Number(Boolean(b.content.ports && b.content.detail)));
         const along = orientationControl?.value === 'line';
         const placements = [], blocked = [];
+        const endpointBoxes = new Map();
+        function endpointBox(node) {
+            const id = node.id();
+            if (!endpointBoxes.has(id)) {
+                const b = node.renderedBoundingBox({ includeLabels: false, includeOverlays: false, includeUnderlays: false });
+                endpointBoxes.set(id, labelBox(containerRect.left + (b.x1 + b.x2) / 2,
+                    containerRect.top + (b.y1 + b.y2) / 2, b.w, b.h));
+            }
+            return endpointBoxes.get(id);
+        }
         function place(candidate, point, angle, fraction) {
             const { edge, w, h } = candidate;
             const x = Math.round(point.x * zoom + panX), y = Math.round(point.y * zoom + panY);
             const rect = labelBox(containerRect.left + x, containerRect.top + y, w, h, angle);
             if (fraction != null && (rect.left < containerRect.left || rect.top < containerRect.top
                 || rect.right > containerRect.right || rect.bottom > containerRect.bottom)) return false;
-            if (!edge.selected() && intersects(rect)) return false;
+            if (!edge.selected() && (intersects(rect)
+                || labelsOverlap(rect, endpointBox(edge.source()))
+                || labelsOverlap(rect, endpointBox(edge.target())))) return false;
             reserve(rect);
             placements.push({ ...candidate, x, y, angle, fraction });
             return true;
         }
-        for (const candidate of candidates) {
-            const { edge, point, content } = candidate;
-            const { font, detailFont } = linkLabelTypography(edge.data('font_size'), requestedSize, zoom);
+        function measureCandidate(candidate, content) {
+            const { font, detailFont } = linkLabelTypography(candidate.edge.data('font_size'), requestedSize, zoom);
             const metricFont = content.ports ? detailFont : font;
             // Same line height, padding and gap as .lv-link-label in style.css.
             const w = Math.min(290, Math.ceil(Math.max(textWidth(content.ports, 600, font),
                 textWidth(content.detail, 500, metricFont))) + 10);
             const h = Math.ceil(1.18 * ((content.ports ? font : 0) + (content.detail ? metricFont : 0)))
                 + (content.ports && content.detail ? 5 : 4);
-            const measured = { ...candidate, w, h, font, metricFont };
-            if (!place(measured, point, along ? linkLabelAngle(edge) : 0)) blocked.push(measured);
+            return { ...candidate, content, w, h, font, metricFont };
+        }
+        for (const candidate of candidates) {
+            const { edge, point, content } = candidate;
+            const angle = along ? linkLabelAngle(edge) : 0;
+            const measured = measureCandidate(candidate, content);
+            if (place(measured, point, angle)) continue;
+            // The tooltip retains the traffic details when a two-line card
+            // cannot fit next to the device or would cover another label.
+            const compact = content.ports && content.detail && mode === 'auto'
+                ? measureCandidate(candidate, { ...content, detail: '' }) : measured;
+            if (compact === measured || !place(compact, point, angle)) blocked.push(compact);
         }
         // Keep unobstructed labels at their midpoints. Only collision losers
         // compete for alternate positions so existing labels need not move.

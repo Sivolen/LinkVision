@@ -94,7 +94,7 @@ class Config:
     # Версия схемы меняется только при миграции БД. Она отделена от VERSION,
     # чтобы выпуск исправления без изменения таблиц не блокировал запуск уже
     # существующей SQLite-базы.
-    DB_SCHEMA_VERSION = "2.12.0"
+    DB_SCHEMA_VERSION = "2.12.1"
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
     LOG_FOLDER = os.path.join(BASE_DIR, "logs")
     LOG_MAX_BYTES = 10 * 1024 * 1024

@@ -12,6 +12,15 @@ def get_link_by_id(link_id: int):
     return db.session.get(Link, link_id)
 
 
+def normalize_link_display_name(value):
+    """Validate the optional map caption without changing interface identifiers."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value.strip()) > 80:
+        raise ValueError("display_name must be a string of up to 80 characters or null")
+    return value.strip() or None
+
+
 def create_link(
     map_id: int,
     source_id: int,
@@ -26,6 +35,7 @@ def create_link(
     enabled: bool = True,
     manual_route: dict = None,
     commit: bool = True,
+    display_name: str | None = None,
 ) -> Link:
     """Создать связь между устройствами."""
     validate_link_routing({"enabled": enabled, "manual_route": manual_route})
@@ -34,6 +44,7 @@ def create_link(
         source_device_id=source_id,
         target_device_id=target_id,
         source_interface=src_iface,
+        display_name=normalize_link_display_name(display_name),
         target_interface=tgt_iface,
         link_type=link_type,
         line_color=line_color,
@@ -69,6 +80,8 @@ def create_link(
 def update_link(link_id: int, *, commit: bool = True, **kwargs) -> Link:
     """Обновить поля связи."""
     validate_link_routing(kwargs)
+    if "display_name" in kwargs:
+        kwargs["display_name"] = normalize_link_display_name(kwargs["display_name"])
     link = Link.query.get_or_404(link_id)
 
     if "font_size" in kwargs:
@@ -76,6 +89,7 @@ def update_link(link_id: int, *, commit: bool = True, **kwargs) -> Link:
 
     for field in [
         "source_interface",
+        "display_name",
         "target_interface",
         "link_type",
         "line_color",

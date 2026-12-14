@@ -258,6 +258,8 @@ location /socket.io/ {
 
 **PostgreSQL:** драйвер для выбранного `DATABASE_URL` устанавливается отдельно. Пустая база может быть создана приложением, но автоматического обновления существующей PostgreSQL-схемы нет. `manage.py migrate` поддерживает SQLite; для PostgreSQL подготовьте схему текущих моделей собственными средствами до запуска.
 
+Схема 2.12.1 добавляет необязательное отображаемое имя связи. Для существующей SQLite-базы выполните `python manage.py migrate`. Для существующей PostgreSQL-базы добавьте столбец командой `ALTER TABLE link ADD COLUMN IF NOT EXISTS display_name VARCHAR(80);`.
+
 ## Мониторинг
 
 ### SNMP и LLDP на Huawei

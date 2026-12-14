@@ -672,6 +672,7 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
                     "id": str(link.id),
                     "source": src_id,
                     "target": tgt_id,
+                    "display_name": link.display_name,
                     "label": f"{link.source_interface or 'eth0'}↔{link.target_interface or 'eth0'}",
                     "link_type": link.link_type,
                     "color": link.line_color,

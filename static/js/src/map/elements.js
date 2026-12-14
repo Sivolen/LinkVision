@@ -530,6 +530,7 @@ export function addLinkToGraph(linkData) {
                 style: linkData.line_style || 'solid',
                 enabled: linkData.enabled !== false,
                 manual_route: linkData.manual_route || null,
+                display_name: linkData.display_name ?? null,
                 font_size: linkData.font_size || 8,
                 srcIface: parts[0].trim(),
                 tgtIface: parts[1].trim(),
@@ -558,6 +559,7 @@ export function updateLinkInGraph(linkData) {
         width: linkData.line_width || edge.data('width'),
         style: linkData.line_style || edge.data('style'),
         ...(Object.hasOwn(linkData, 'enabled') ? { enabled: linkData.enabled } : {}),
+        ...(Object.hasOwn(linkData, 'display_name') ? { display_name: linkData.display_name } : {}),
         ...(Object.hasOwn(linkData, 'manual_route') ? { manual_route: linkData.manual_route } : {}),
         font_size: linkData.font_size || edge.data('font_size'),
     });

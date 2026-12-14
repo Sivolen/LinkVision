@@ -290,6 +290,8 @@ def _ensure_supported_schema_objects(conn):
             conn.execute(text("ALTER TABLE link ADD COLUMN enabled BOOLEAN NOT NULL DEFAULT 1"))
         if "manual_route" not in link_columns:
             conn.execute(text("ALTER TABLE link ADD COLUMN manual_route JSON"))
+        if "display_name" not in link_columns:
+            conn.execute(text("ALTER TABLE link ADD COLUMN display_name VARCHAR(80)"))
     if "map_shape" in _table_names(conn):
         shape_columns = _columns(conn, "map_shape")
         if "target_map_id" not in shape_columns:

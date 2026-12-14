@@ -107,6 +107,7 @@ def sample_map_with_devices(app):
             source_device_id=dev1.id,
             target_device_id=dev2.id,
             source_interface="eth0",
+            display_name="Floor uplink",
             target_interface="eth1",
             link_type="10G",
             line_color="#FF5733",
@@ -178,6 +179,7 @@ class TestExportMapData:
             # Проверить связи
             assert len(data["links"]) == 1
             link_data = data["links"][0]
+            assert link_data["display_name"] == "Floor uplink"
             assert link_data["source_interface"] == "eth0"
             assert link_data["target_interface"] == "eth1"
             assert link_data["link_type"] == "10G"
@@ -256,6 +258,7 @@ class TestImportMap:
             # Проверить связи
             links = Link.query.filter_by(map_id=imported_map.id).all()
             assert len(links) == 1
+            assert links[0].display_name == "Floor uplink"
 
             # Проверить группы
             groups = Group.query.filter_by(map_id=imported_map.id).all()

@@ -40,3 +40,11 @@ assert.ok(linkLabelTypography(8, 15, 1).font > close.font);
 assert.ok(linkLabelTypography(12, 12, 1).font > close.font);
 assert.equal(linkLabelTypography(30, 15, 3).font, 14);
 console.log('Link label detail levels and metric states passed');
+
+values.srcIface = 'GigabitEthernet0/1';
+values.tgtIface = 'Ten-GigabitEthernet 1/0/2';
+values.label = 'Ten-GigabitEthernet 1/0/2↔GigabitEthernet0/1';
+assert.equal(linkLabelContent(edge, 2).ports, 'Te1/0/2 ↔ Gi0/1');
+values.display_name = '  Floor uplink  ';
+assert.equal(linkLabelContent(edge, 2).ports, 'Floor uplink');
+assert.equal(values.srcIface, 'GigabitEthernet0/1');

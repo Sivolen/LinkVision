@@ -15,6 +15,7 @@ const fixture = String.raw`
 import { initLayout, cleanup } from './static/js/src/map/layout.js';
 import { initModes } from './static/js/src/map/modes.js';
 import { initLinkLabels } from './static/js/src/map/linkLabels.js';
+import { setSnmpEdgeView } from './static/js/src/map/snmpEdgeView.js';
 import { initUndoRedo } from './static/js/src/map/undoRedo.js';
 import { createPreview } from './static/js/src/map/smartLayout/preview.js';
 import { topologyBounds } from './static/js/src/map/smartLayout/snapshot.js';
@@ -301,6 +302,29 @@ async function image(name, canvas) {
             const shortRect = shortLabel?.getBoundingClientRect();
             check('short link label moves along its line to clear a device card',
                 shortRect && (shortRect.right <= left + 1 || shortRect.left >= right - 1));
+
+            const trafficCard = deviceLabel.cloneNode();
+            trafficCard.style.cssText = 'position:absolute;left:448px;top:184px;width:50px;height:20px;transform:none';
+            labelMap.append(trafficCard);
+            labelGraph.add([
+                node('ta', 355, 175), node('tb', 585, 175),
+                { data: { id: 'traffic', source: 'ta', target: 'tb',
+                    srcIface: 'GigabitEthernet0/1', tgtIface: 'GigabitEthernet0/2' } },
+            ]);
+            const monitored = labelGraph.getElementById('traffic');
+            monitored.style('curve-style', 'straight');
+            setSnmpEdgeView(monitored, { tx_bps: 12500000, rx_bps: 5800000, state: 'up', level: 'normal' });
+            labelGraph.emit('snmp:display-changed');
+            const trafficLabel = text => labels().find(label => label.firstChild.textContent === text);
+            await until(() => trafficLabel('Gi0/1 ↔ Gi0/2'));
+            check('dense SNMP labels keep abbreviated interfaces and omit the extra row',
+                trafficLabel('Gi0/1 ↔ Gi0/2').querySelector('.lv-link-label__detail').hidden);
+            monitored.data('display_name', 'Floor uplink');
+            await until(() => trafficLabel('Floor uplink'));
+            check('a display name overrides the caption while the original SNMP ports remain available',
+                monitored.data('srcIface') === 'GigabitEthernet0/1');
+            trafficCard.remove();
+            labelGraph.remove('#ta, #tb');
 
             orientation.value = 'line';
             orientation.dispatchEvent(new Event('change'));

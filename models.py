@@ -156,6 +156,7 @@ class Link(db.Model):
     map_id = db.Column(db.Integer, db.ForeignKey("map.id"), index=True)
     source_device_id = db.Column(db.Integer, db.ForeignKey("device.id"), index=True)
     target_device_id = db.Column(db.Integer, db.ForeignKey("device.id"), index=True)
+    display_name = db.Column(db.String(80), nullable=True)
     source_interface = db.Column(db.String(32), default="eth0")
     target_interface = db.Column(db.String(32), default="eth0")
     # Новые поля для кастомизации линии

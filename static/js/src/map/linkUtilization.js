@@ -1,3 +1,4 @@
+import { visibleLinkName } from './linkLabelText.js';
 import { rateLabel } from '../modal/snmpPresentation.js';
 import { getSnmpEdgeView, setSnmpEdgeView } from './snmpEdgeView.js';
 
@@ -114,7 +115,7 @@ export function initLinkUtilization(cy,mapId) {
             edge.updateStyle();
             return true;
         }
-        const label = nativeLabel(edge.data('label') || '', view);
+        const label = nativeLabel(visibleLinkName(edge), view);
         const native = !edge.hasClass('lv-html-link-label');
         if (previous?.color === view.color && previous.label === label
             && previous.statistics_interface === view.statistics_interface

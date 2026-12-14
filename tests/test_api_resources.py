@@ -309,6 +309,36 @@ class TestLinkAPI:
             assert link.line_width == 5
             assert link.line_style == "dotted"
 
+    def test_link_display_name_can_be_set_and_cleared_without_changing_ports(self, app, client):
+        login(client, "testuser", "User123!")
+        map_id = get_map_id(app, "Own Map")
+        type_id = get_device_type_id(app)
+        source = create_device_via_api(client, map_id, type_id, "Display source").get_json()["id"]
+        target = create_device_via_api(client, map_id, type_id, "Display target").get_json()["id"]
+        created = client.post("/api/link", json={
+            "map_id": map_id, "source_id": source, "target_id": target,
+            "src_iface": "GigabitEthernet0/1", "tgt_iface": "Gi0/2", "display_name": "  Uplink  ",
+        })
+        assert created.status_code == 201
+        link_id = created.get_json()["id"]
+        url = f"/api/link/{link_id}"
+
+        def caption():
+            edges = client.get(f"/api/map/{map_id}/elements").get_json()["edges"]
+            return next(edge["data"]["display_name"] for edge in edges if str(edge["data"]["id"]) == str(link_id))
+
+        assert caption() == "Uplink"
+        assert client.put(url, json={"line_width": 3}).status_code == 200
+        assert caption() == "Uplink"
+        assert client.put(url, json={"display_name": "x" * 81}).status_code == 400
+        assert client.put(url, json={"display_name": "  Backup  "}).status_code == 200
+        assert caption() == "Backup"
+        assert client.put(url, json={"display_name": " "}).status_code == 200
+        assert caption() is None
+        with app.app_context():
+            link = db.session.get(Link, link_id)
+            assert (link.source_interface, link.target_interface) == ("GigabitEthernet0/1", "Gi0/2")
+
     def test_delete_link_success(self, app, client):
         """Успешное удаление связи."""
         login(client, "testuser", "User123!")

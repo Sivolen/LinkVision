@@ -8,6 +8,27 @@ from models import db
 from services.db.schema_service import validate_sqlite_database
 
 
+def test_link_display_name_migration_preserves_existing_interface_names(tmp_path, monkeypatch):
+    path = tmp_path / "link-display-name.db"
+    _create_legacy_database(path)
+    monkeypatch.setattr(migrate_db.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{path}")
+    migrate_db.run_full_migration()
+
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE link DROP COLUMN display_name")
+        conn.execute(
+            "INSERT INTO link (id,map_id,source_device_id,target_device_id,source_interface,target_interface) "
+            "VALUES (101,1,1,1,'GigabitEthernet0/1','Gi0/2')"
+        )
+    migrate_db.run_full_migration()
+    migrate_db.run_full_migration()
+
+    with sqlite3.connect(path) as conn:
+        assert conn.execute(
+            "SELECT source_interface,target_interface,display_name FROM link WHERE id=101"
+        ).fetchone() == ("GigabitEthernet0/1", "Gi0/2", None)
+
+
 def test_existing_snmp_queue_gets_priority_without_losing_results(
     tmp_path, monkeypatch
 ):

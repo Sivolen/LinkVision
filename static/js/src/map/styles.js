@@ -1,3 +1,4 @@
+import { visibleLinkName } from './linkLabelText.js';
 // styles.js – стили Cytoscape.
 // Цвета подписей/групп зависят от темы и заданы ФУНКЦИЯМИ: они заново
 // вычисляются при updateStyle(), который core.js вызывает при смене
@@ -418,7 +419,7 @@ export const CY_STYLE = [
         style: {
             'line-style': 'dashed',
             'width': 2,
-            'label': edge => getSnmpEdgeView(edge)?.label ?? edge.data('label'),
+            'label': edge => getSnmpEdgeView(edge)?.label ?? visibleLinkName(edge),
             'font-size': '9px',
             ...edgeLabelStyle
         }
@@ -439,7 +440,7 @@ export const CY_STYLE = [
             'line-style': function(edge) { return edge.data('style') || 'solid'; },
             'curve-style': 'bezier',
             'control-point-step-size': 40,
-            'label': edge => getSnmpEdgeView(edge)?.label ?? edge.data('label'),
+            'label': edge => getSnmpEdgeView(edge)?.label ?? visibleLinkName(edge),
             'font-size': function(edge) {
                 let size = edge.data('font_size');
                 if (size === undefined || size === null) size = 9;
@@ -515,7 +516,7 @@ export const CY_STYLE = [
             'border-width': 2,
             'border-color': themed('shapeBorder'),
             'border-opacity': 0.5,
-            'label': edge => getSnmpEdgeView(edge)?.label ?? edge.data('label'),
+            'label': edge => getSnmpEdgeView(edge)?.label ?? visibleLinkName(edge),
             'text-wrap': 'wrap',
             'text-max-width': function(node) {
                 let w = node.data('width');
