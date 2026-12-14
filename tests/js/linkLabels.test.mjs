@@ -48,3 +48,12 @@ assert.equal(linkLabelContent(edge, 2).ports, 'Te1/0/2 ↔ Gi0/1');
 values.display_name = '  Floor uplink  ';
 assert.equal(linkLabelContent(edge, 2).ports, 'Floor uplink');
 assert.equal(values.srcIface, 'GigabitEthernet0/1');
+
+values.source_display_name = 'Роутер';
+assert.equal(linkLabelContent(edge, 2).ports, 'Te1/0/2 ↔ Роутер');
+values.target_display_name = 'Коммутатор';
+assert.equal(linkLabelContent(edge, 2).ports, 'Коммутатор ↔ Роутер');
+values.source_display_name = null;
+assert.equal(linkLabelContent(edge, 2).ports, 'Коммутатор ↔ Gi0/1');
+values.target_display_name = null;
+assert.equal(linkLabelContent(edge, 2).ports, 'Floor uplink');

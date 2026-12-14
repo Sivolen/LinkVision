@@ -519,18 +519,25 @@
                     <div class="col-md-6">
                         <label class="form-label small">{{ _('Интерфейс источника') }} <strong id="link_src_device_name" class="d-block"></strong></label>
                         <input type="text" id="link_src_iface" class="form-control form-control-sm" placeholder="eth0">
+                        <label class="form-label small mt-2" for="link_source_display_name">{{ 'Source interface name on map' if current_locale == 'en' else 'Имя интерфейса источника на карте' }}</label>
+                        <input type="text" id="link_source_display_name" class="form-control form-control-sm" maxlength="80"
+                               aria-describedby="link_interface_names_hint">
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small">{{ _('Интерфейс назначения') }} <strong id="link_tgt_device_name" class="d-block"></strong></label>
                         <input type="text" id="link_tgt_iface" class="form-control form-control-sm" placeholder="eth0">
+                        <label class="form-label small mt-2" for="link_target_display_name">{{ 'Target interface name on map' if current_locale == 'en' else 'Имя интерфейса назначения на карте' }}</label>
+                        <input type="text" id="link_target_display_name" class="form-control form-control-sm" maxlength="80"
+                               aria-describedby="link_interface_names_hint">
                     </div>
                 </div>
 
-                <div class="mb-3">
-                    <label class="form-label small" for="link_display_name">{{ 'Display name on map' if current_locale == 'en' else 'Отображаемое имя на карте' }}</label>
+                <p id="link_interface_names_hint" class="form-text">{{ 'Blank fields use the abbreviated interface names.' if current_locale == 'en' else 'Пустые поля используют сокращённые имена интерфейсов.' }}</p>
+                <div class="mb-3" id="link_legacy_name_field" hidden>
+                    <label class="form-label small" for="link_display_name">{{ 'Previously saved link name' if current_locale == 'en' else 'Ранее сохранённое имя связи' }}</label>
                     <input type="text" id="link_display_name" class="form-control form-control-sm" maxlength="80"
                            aria-describedby="link_display_name_hint">
-                    <div class="form-text" id="link_display_name_hint">{{ 'Leave blank to show abbreviated interface names.' if current_locale == 'en' else 'Если поле пустое, на карте отображаются сокращённые имена интерфейсов.' }}</div>
+                    <div class="form-text" id="link_display_name_hint">{{ 'The link name is used when both interface names on the map are blank.' if current_locale == 'en' else 'Имя связи используется, когда оба отображаемых имени интерфейсов пустые.' }}</div>
                 </div>
 
                 <!-- Предпросмотр связи -->

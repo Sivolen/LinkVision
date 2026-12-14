@@ -323,6 +323,11 @@ async function image(name, canvas) {
             await until(() => trafficLabel('Floor uplink'));
             check('a display name overrides the caption while the original SNMP ports remain available',
                 monitored.data('srcIface') === 'GigabitEthernet0/1');
+            monitored.data('source_display_name', 'Router');
+            await until(() => trafficLabel('Router ↔ Gi0/2'));
+            monitored.data('target_display_name', 'Switch');
+            await until(() => trafficLabel('Router ↔ Switch'));
+            check('each interface has its own display name', monitored.data('tgtIface') === 'GigabitEthernet0/2');
             trafficCard.remove();
             labelGraph.remove('#ta, #tb');
 

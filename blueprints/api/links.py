@@ -114,6 +114,8 @@ def create_link():
             enabled=data.get("enabled", True),
             manual_route=data.get("manual_route"),
             display_name=data.get("display_name"),
+            source_display_name=data.get("source_display_name"),
+            target_display_name=data.get("target_display_name"),
         )
 
         link_data = {
@@ -122,6 +124,8 @@ def create_link():
             "target_device_id": link.target_device_id,
             "source_interface": link.source_interface,
             "display_name": link.display_name,
+            "source_display_name": link.source_display_name,
+            "target_display_name": link.target_display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -166,6 +170,8 @@ def update_link(link_id):
         old_values = {
             "source_interface": link.source_interface,
             "display_name": link.display_name,
+            "source_display_name": link.source_display_name,
+            "target_display_name": link.target_display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -186,6 +192,8 @@ def update_link(link_id):
             "target_device_id": link.target_device_id,
             "source_interface": link.source_interface,
             "display_name": link.display_name,
+            "source_display_name": link.source_display_name,
+            "target_display_name": link.target_display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -201,6 +209,8 @@ def update_link(link_id):
         new_values = {
             "source_interface": link.source_interface,
             "display_name": link.display_name,
+            "source_display_name": link.source_display_name,
+            "target_display_name": link.target_display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,

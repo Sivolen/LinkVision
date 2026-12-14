@@ -531,6 +531,8 @@ export function addLinkToGraph(linkData) {
                 enabled: linkData.enabled !== false,
                 manual_route: linkData.manual_route || null,
                 display_name: linkData.display_name ?? null,
+                source_display_name: linkData.source_display_name ?? null,
+                target_display_name: linkData.target_display_name ?? null,
                 font_size: linkData.font_size || 8,
                 srcIface: parts[0].trim(),
                 tgtIface: parts[1].trim(),
@@ -559,7 +561,8 @@ export function updateLinkInGraph(linkData) {
         width: linkData.line_width || edge.data('width'),
         style: linkData.line_style || edge.data('style'),
         ...(Object.hasOwn(linkData, 'enabled') ? { enabled: linkData.enabled } : {}),
-        ...(Object.hasOwn(linkData, 'display_name') ? { display_name: linkData.display_name } : {}),
+        ...Object.fromEntries(['display_name', 'source_display_name', 'target_display_name']
+            .filter(field => Object.hasOwn(linkData, field)).map(field => [field, linkData[field]])),
         ...(Object.hasOwn(linkData, 'manual_route') ? { manual_route: linkData.manual_route } : {}),
         font_size: linkData.font_size || edge.data('font_size'),
     });

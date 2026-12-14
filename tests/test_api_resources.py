@@ -333,11 +333,20 @@ class TestLinkAPI:
         assert client.put(url, json={"display_name": "x" * 81}).status_code == 400
         assert client.put(url, json={"display_name": "  Backup  "}).status_code == 200
         assert caption() == "Backup"
+        assert client.put(url, json={
+            "source_display_name": "  Router  ", "target_display_name": "Switch",
+        }).status_code == 200
+        assert client.put(url, json={"target_display_name": 34}).status_code == 400
+        assert client.put(url, json={"target_display_name": ""}).status_code == 200
+        edges = client.get(f"/api/map/{map_id}/elements").get_json()["edges"]
+        data = next(edge["data"] for edge in edges if str(edge["data"]["id"]) == str(link_id))
+        assert (data["display_name"], data["source_display_name"], data["target_display_name"]) == ("Backup", "Router", None)
         assert client.put(url, json={"display_name": " "}).status_code == 200
         assert caption() is None
         with app.app_context():
             link = db.session.get(Link, link_id)
             assert (link.source_interface, link.target_interface) == ("GigabitEthernet0/1", "Gi0/2")
+            assert (link.source_display_name, link.target_display_name) == ("Router", None)
 
     def test_delete_link_success(self, app, client):
         """Успешное удаление связи."""

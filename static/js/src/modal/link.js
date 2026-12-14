@@ -8,13 +8,25 @@ import { showToast } from '../utils/toast.js';
 import { t } from '../i18n/i18n.js';
 import { http } from '../utils/http.js';
 import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
-import { shortInterfaceName } from '../map/linkLabelText.js';
+import { linkDisplayName } from '../map/linkLabelText.js';
 import { parseRawId } from '../map/ids.js';
 import { initColorPicker as initSharedColorPicker } from './colorPicker.js';
 
 // Переменные модуля
 let linkModal = null;
 let setLinkColor = null;
+
+const displayNameFields = ['display_name', 'source_display_name', 'target_display_name'];
+
+function readDisplayNames() {
+    return Object.fromEntries(displayNameFields.map(field =>
+        [field, document.getElementById(`link_${field}`).value.trim() || null]));
+}
+
+function fillDisplayNames(edge = {}) {
+    for (const field of displayNameFields) document.getElementById(`link_${field}`).value = edge[field] ?? '';
+    document.getElementById('link_legacy_name_field').hidden = !edge.display_name;
+}
 
 /**
  * Обновить предпросмотр связи
@@ -23,8 +35,8 @@ function updateLinkPreview() {
     const src = document.getElementById('link_src_iface')?.value || 'eth0';
     const tgt = document.getElementById('link_tgt_iface')?.value || 'eth0';
     const preview = document.getElementById('link_preview');
-    const displayName = document.getElementById('link_display_name')?.value.trim();
-    if (preview) preview.textContent = displayName || `${shortInterfaceName(src)} ↔ ${shortInterfaceName(tgt)}`;
+    const names = readDisplayNames();
+    if (preview) preview.textContent = linkDisplayName(src, tgt, names.source_display_name, names.target_display_name, names.display_name);
     for(const [side,field] of [['source','link_src_device_name'],['target','link_tgt_device_name']]){
         const caption=document.getElementById(field);
         const id=document.getElementById('link_'+side)?.value;
@@ -51,7 +63,7 @@ export function openLinkModal(sourceId, targetId) {
     document.getElementById('link_target').value = targetId;
     document.getElementById('link_src_iface').value = 'eth0';
     document.getElementById('link_tgt_iface').value = 'eth0';
-    document.getElementById('link_display_name').value = '';
+    fillDisplayNames();
     document.getElementById('link_type').value = '';
     setLinkColor?.('#6c757d');
     document.getElementById('link_line_width').value = 2;
@@ -92,7 +104,7 @@ export function openLinkModalForEdit(edge, viewOnly = false) {
     
     document.getElementById('link_src_iface').value = srcIface;
     document.getElementById('link_tgt_iface').value = tgtIface;
-    document.getElementById('link_display_name').value = data.display_name ?? '';
+    fillDisplayNames(data);
     document.getElementById('link_type').value = data.link_type || '';
     setLinkColor?.(data.color || '#6c757d');
     document.getElementById('link_line_width').value = data.width || 2;
@@ -147,7 +159,7 @@ export function confirmCreateLink() {
     const tgt = document.getElementById('link_target')?.value;
     const srcIface = document.getElementById('link_src_iface')?.value || 'eth0';
     const tgtIface = document.getElementById('link_tgt_iface')?.value || 'eth0';
-    const displayName = document.getElementById('link_display_name')?.value.trim() || null;
+    const displayNames = readDisplayNames();
     const linkType = document.getElementById('link_type')?.value;
     const lineColor = document.getElementById('link_line_color')?.value;
     const lineWidth = parseInt(document.getElementById('link_line_width')?.value) || 2;
@@ -171,16 +183,16 @@ export function confirmCreateLink() {
     if (linkModal) linkModal.hide();
 
     if (linkId) {
-        updateLink(linkId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayName);
+        updateLink(linkId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames);
     } else {
-        createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayName);
+        createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames);
     }
 }
 
 /**
  * Создать связь с интерфейсами
  */
-function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayName = null) {
+function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames = {}) {
     const enabled = document.getElementById('link_enabled').checked;
     beginSelfUpdate();
 
@@ -189,7 +201,7 @@ function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkTy
         source_id: sourceId,
         target_id: targetId,
         src_iface: srcIface,
-        display_name: displayName,
+        ...displayNames,
         tgt_iface: tgtIface,
         link_type: linkType || null,
         line_color: lineColor,
@@ -230,7 +242,7 @@ function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkTy
                             target: String(targetId),
                             label: label,
                             srcIface: srcIface,
-                            display_name: displayName,
+                            ...displayNames,
                             tgtIface: tgtIface,
                             link_type: linkType,
                             color: lineColor,
@@ -261,15 +273,14 @@ function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkTy
 /**
  * Обновить связь
  */
-export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayName) {
+export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames = {}) {
     const enabled = document.getElementById('link_enabled').checked;
     const numericId = parseRawId(linkId);
-    const displayNameChange = displayName === undefined ? {} : { display_name: displayName };
     beginSelfUpdate();
 
     http.put(`/api/link/${numericId}`, {
         source_interface: srcIface,
-        ...displayNameChange,
+        ...displayNames,
         target_interface: tgtIface,
         link_type: linkType || null,
         line_color: lineColor,
@@ -294,7 +305,7 @@ export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, line
             }
             
             edge.data({
-                ...displayNameChange,
+                ...displayNames,
                 label: label,
                 srcIface: srcIface,
                 tgtIface: tgtIface,
@@ -412,7 +423,7 @@ export function applyLinkTypePreset(type) {
  */
 export function initLinkModal() {
     initLinkSnmp();
-    for (const id of ['link_src_iface', 'link_tgt_iface', 'link_display_name']) {
+    for (const id of ['link_src_iface', 'link_tgt_iface', ...displayNameFields.map(field => `link_${field}`)]) {
         document.getElementById(id)?.addEventListener('input', updateLinkPreview);
     }
     setLinkColor = initSharedColorPicker({

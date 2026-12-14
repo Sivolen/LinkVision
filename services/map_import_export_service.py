@@ -14,7 +14,7 @@ from models import (
     MapShape,
     db,
 )
-from services.link_service import normalize_link_display_name
+from services.link_service import LINK_DISPLAY_NAME_FIELDS, normalize_link_display_name
 from services.permissions import can_edit_map
 from utils.logger import api_logger
 from services.link_routing import validate_link_routing
@@ -63,6 +63,8 @@ def export_map_data(map_id: int) -> dict:
             "target_device_id": link.target_device_id,
             "source_interface": link.source_interface,
             "display_name": link.display_name,
+            "source_display_name": link.source_display_name,
+            "target_display_name": link.target_display_name,
             "target_interface": link.target_interface,
             "link_type": link.link_type,
             "line_color": link.line_color,
@@ -318,7 +320,10 @@ def import_map(data: dict, current_user) -> Map:
                 source_device_id=src_id,
                 target_device_id=tgt_id,
                 source_interface=link_data.get("source_interface", "eth0"),
-                display_name=normalize_link_display_name(link_data.get("display_name")),
+                **{
+                    field: normalize_link_display_name(link_data.get(field), field)
+                    for field in LINK_DISPLAY_NAME_FIELDS
+                },
                 target_interface=link_data.get("target_interface", "eth0"),
                 link_type=link_data.get("link_type"),
                 line_color=link_data.get("line_color", "#6c757d"),
