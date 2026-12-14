@@ -77,6 +77,57 @@ function legacy(topology, profile) {
     } finally { cy.destroy(); }
 }
 
+if (args.includes('--render-matrix')) {
+    const engines = { hierarchy, mesh };
+    const fixtures = new Map();
+    function makeGraph(name, ids, links, roles = {}) {
+        const nodes = ids.map((id, i) => ({
+            id, x: (i % 9) * 112, y: Math.floor(i / 9) * 112, role: roles[id],
+            visible: true, w: 42, h: 38, iconW: 42, iconH: 38, name: id, labelW: 72,
+        }));
+        const edges = links.map(([source, target], id) => ({ id, source, target, enabled: true }));
+        fixtures.set(name, { topology: { nodes, groups: [], edges } });
+    }
+    const leaves = Array.from({ length: 48 }, (_, index) => 'Access-' + (index + 1));
+    makeGraph('star-48', ['Switch', ...leaves], leaves.map(id => ['Switch', id]));
+    makeGraph('leaf-spine', ['Spine-A', 'Spine-B', ...leaves.slice(0, 8)],
+        leaves.slice(0, 8).flatMap(id => [['Spine-A', id], ['Spine-B', id]]),
+        { 'Spine-A': 'Spine', 'Spine-B': 'Spine' });
+    makeGraph('redundant-core', ['Core-A', 'Core-B', ...leaves.slice(0, 6)],
+        [['Core-A', 'Core-B'], ...leaves.slice(0, 6).flatMap(id => [['Core-A', id], ['Core-B', id]])],
+        { 'Core-A': 'Core', 'Core-B': 'Core' });
+    const ring = Array.from({ length: 10 }, (_, index) => 'Ring-' + (index + 1));
+    makeGraph('ring', ring, ring.map((id, i) => [id, ring[(i + 1) % ring.length]]));
+    fixtures.set('mixed-nested', { topology: mixed(144) });
+    fixtures.set('mixed-1000', { topology: mixed(1000) });
+    fixtures.set('zero-state', { topology: zeroStateTopology(100) });
+    makeGraph('incremental', ['Core-A', 'Core-B', 'Pending-A', 'Pending-B'],
+        [['Core-A', 'Core-B'], ['Core-A', 'Pending-A'], ['Pending-A', 'Pending-B'], ['Pending-B', 'Core-B']]);
+    const addition = fixtures.get('incremental');
+    addition.topology.nodes.slice(2).forEach(item => { item.unplaced = true; });
+    addition.mode = 'incremental';
+    const selection = mixed(100);
+    fixtures.set('selection', { topology: selection, scope: { ids: ['sub0', 'g1'] } });
+    for (const [name, { topology, mode = 'full', scope }] of fixtures) {
+        const initial = topology.nodes.every(item => Number.isFinite(item.x) && Number.isFinite(item.y));
+        const layout = await generateCandidates({ topology, mode, scope, seed: 7830, settings: { audit: true } }, true, engines);
+        const results = Object.fromEntries(layout.candidates.filter(item => item.variant !== 'original')
+            .map(item => [item.variant, item]));
+        const final = layout.candidates[layout.preferred];
+        results.recommended = final;
+        const finalPositions = final.positions || {};
+        // A prepared graph has no meaningful original geometry. Seed only
+        // the rendering copy, after the solver ran, for native Cytoscape.
+        if (!initial) for (const [index, item] of topology.nodes.entries()) {
+            const point = finalPositions[item.id] || { x: index * 64, y: 0 };
+            Object.assign(item, point);
+        }
+        await writeFile(join(out, name + '.json'), JSON.stringify({ topology, results, initial }));
+        console.log(name, final.variant, final.applicable, Math.round(layout.elapsedMs));
+    }
+    process.exit(0);
+}
+
 const sizes = args.includes('--reference-only') ? [] : [100, 400, 1000, 2000].map(count => [`mixed-${count}`, mixed(count)]);
 const reference = fixture ? JSON.parse(await readFile(fixture, 'utf8')) : null;
 if (reference) sizes.push(['reference', reference]);
@@ -133,7 +184,16 @@ if (reference) {
     if (evaluations) {
         const byStrategy = Object.fromEntries(evaluations.full.candidates.filter(item => item.variant !== 'original')
             .map(item => [item.diagnostics.strategy, item]));
-        const backbone = byStrategy['backbone-first'];
+        const bestFull = evaluations.full.candidates.find(item => item.variant === 'full') || full;
+        const backbone = evaluations.full.candidates.find(item => item.variant === 'backbone')
+            || evaluations.hybrid.candidates.find(item => item.variant === 'backbone')
+            || byStrategy['backbone-first'];
+        const orthogonal = await calculateLayout({ topology: reference, mode: 'full', settings: {
+            strategy: bestFull.diagnostics.strategy, routing: 'orthogonal',
+        } }, { hierarchy, mesh });
+        const horizontal = await calculateLayout({ topology: reference, mode: 'full', settings: {
+            strategy: bestFull.diagnostics.strategy, orientation: 'horizontal', audit: true,
+        } }, { hierarchy, mesh });
         const root = backbone?.diagnostics.global.find(item => item.scope === null);
         const trunk = new Set(root?.skeleton.flatMap(part => part.skeleton));
         const candidate = evaluations.hybrid.candidates[evaluations.hybrid.preferred];
@@ -141,9 +201,10 @@ if (reference) {
         const results = {
             original: null, preserve, 'previous-hybrid': previousHybrid, 'previous-full': previous,
             hybrid: evaluations.hybrid.candidates.find(item => item.variant === 'hybrid'),
-            full: backbone, layered: byStrategy['compound-layered'], multiCenter: byStrategy['multi-center'],
-            recommended: candidate, 'pre-orientation': lookup(backbone, 'beforeOrientation'),
-            'post-orientation': lookup(backbone, 'afterOrientation'),
+            full: bestFull, horizontal, backbone, orthogonal, layered: byStrategy['compound-layered'],
+            multiCenter: byStrategy['multi-center'] === bestFull ? undefined : byStrategy['multi-center'],
+            recommended: candidate, 'pre-orientation': lookup(bestFull, 'beforeOrientation'),
+            'post-orientation': lookup(bestFull, 'afterOrientation'),
         };
         const scene = root && {
             nodes: root.compounds.map(block => ({

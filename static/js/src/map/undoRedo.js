@@ -2,7 +2,7 @@
 import { http } from '../utils/http.js';
 import { t } from '../i18n/i18n.js';
 import { showToast } from '../utils/toast.js';
-import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
+import { beginSelfUpdate, endSelfUpdate, rememberLocalOperation } from '../utils/state.js';
 import { isShapeId, parseRawId } from './ids.js';
 import { enqueuePositionWrite, putPosition } from './interactions.js';
 import { updateAllGroups, updateGroupsForNodes } from './groupResize.js';
@@ -34,6 +34,10 @@ export function initUndoRedo(cy) {
             const first = history.shift();
             if (history[0].movement) {
                 for (const { id, after } of history[0].movement) first.positions[id] = after;
+                for (const { id, after } of history[0].routes || []) {
+                    const link = first.links[`link_${id}`];
+                    if (link) link.manual_route = after;
+                }
                 history[0] = { ...first, description: history[0].description };
             }
         }
@@ -41,8 +45,8 @@ export function initUndoRedo(cy) {
         updateButtons();
     }
 
-    function prepareState(description = '', movement) {
-        if (movement && currentIndex >= 0) return () => record({ description, movement });
+    function prepareState(description = '', movement, routes) {
+        if (movement && currentIndex >= 0) return () => record({ description, movement, routes });
         if (isUndoRedo) return () => {};
         // Позиции compound-групп производны от детей и при восстановлении не
         // применяются. Не сохраняем их в каждом снимке, чтобы история меньше
@@ -83,22 +87,59 @@ export function initUndoRedo(cy) {
         if (undoMovement || index > currentIndex && state.movement) {
             const movement = undoMovement || state.movement;
             const key = undoMovement ? 'before' : 'after';
-            state = { positions: Object.fromEntries(movement.map(change => [change.id, change[key]])) };
+            const routes = (undoMovement ? history[currentIndex] : state).routes?.map(route =>
+                undoMovement ? { id: route.id, before: route.after, after: route.before } : route);
+            state = { positions: Object.fromEntries(movement.map(change => [change.id, change[key]])), routes };
         } else if (state.movement) {
             let checkpoint = index - 1;
             while (history[checkpoint].movement) checkpoint--;
             const base = history[checkpoint];
-            const positions = { ...base.positions };
+            const positions = { ...base.positions }, links = structuredClone(base.links);
             for (let i = checkpoint + 1; i <= index; i++) {
                 for (const { id, after } of history[i].movement) positions[id] = after;
+                for (const { id, after } of history[i].routes || []) {
+                    const link = links[`link_${id}`];
+                    if (link) link.manual_route = after;
+                }
             }
-            state = { ...base, positions };
+            state = { ...base, positions, links };
         }
 
         isUndoRedo = true;
         updateButtons();
         beginSelfUpdate();
         try {
+            if (state.routes?.length) {
+                const positions = Object.entries(state.positions).map(([id, pos]) => {
+                    const node = cy.getElementById(id);
+                    if (!node.length || node.locked() || node.data('isGroup') || isShapeId(id)) {
+                        throw new Error(t('common.accessDenied'));
+                    }
+                    return { id, ...pos };
+                });
+                const operationId = window.crypto?.randomUUID?.() || `layout-history-${Date.now()}-${Math.random()}`;
+                rememberLocalOperation(operationId);
+                await putPosition('/api/devices/positions', { operation: 'layout', operation_id: operationId, positions, routes: state.routes });
+                if (cy.destroyed()) return;
+                cy.batch(() => {
+                    for (const { id, x, y, unplaced } of positions) {
+                        const node = cy.getElementById(id);
+                        node.position({ x, y });
+                        node.data('unplaced', unplaced === true);
+                    }
+                    for (const { id, after } of state.routes) {
+                        const edge = cy.getElementById(`link_${id}`);
+                        edge.removeStyle('curve-style control-point-distances control-point-weights');
+                        edge.data('manual_route', structuredClone(after));
+                    }
+                });
+                const moved = cy.collection(positions.map(({ id }) => cy.getElementById(id)));
+                updateGroupsForNodes(moved);
+                updateEdgeLabelsForNodes(moved);
+                updateEdgeCurves();
+                currentIndex = index;
+                return;
+            }
             const changes = Object.entries(state.links || {}).filter(([id, value]) => {
                 const edge = cy.getElementById(id);
                 return edge.length && (edge.data('enabled') !== false) !== value.enabled

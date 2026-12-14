@@ -56,21 +56,30 @@ export async function generateCandidates(request, alternatives, engines) {
         item.visible === false || Number.isFinite(item.x) && Number.isFinite(item.y));
     const intelligent = ['hybrid', 'full'].includes(request.mode) && !['grid', 'circle'].includes(request.settings?.profile);
     const preserving = intelligent && request.mode === 'hybrid';
-    const plans = [[preserving ? 'structure' : 'backbone-first', request.mode]];
-    if (preserving) plans.push(['backbone-first', 'backbone']);
+    const plans = [[preserving ? 'structure' : intelligent && request.topology.groups?.length > 1
+        ? 'multi-center' : 'backbone-first', request.mode]];
+    if (preserving || (alternatives && plans[0][0] === 'multi-center')) plans.push(['backbone-first', 'backbone']);
     if (intelligent && alternatives) {
         plans.push(['compound-layered', 'layered']);
         const { nodes, edges = [], groups = [] } = request.topology;
-        if (groups.length > 1) plans.push(['multi-center', 'multiCenter']);
+        if (groups.length > 1) plans.push(['multi-center', 'multiCenter', plans[0][0] === 'multi-center'
+            ? request.settings?.orientation === 'horizontal' ? 'vertical' : 'horizontal' : undefined]);
         else if (edges.length > 1.5 * nodes.length) plans.push(['compound-force', 'force']);
     }
     const candidates = [], seen = [];
     let preferred = -1;
-    for (const [strategy, variant] of plans) {
+    let protectTopology = false;
+    for (const [strategy, variant, orientation] of plans) {
+        if (protectTopology && ['compound-force', 'compound-layered'].includes(strategy)) continue;
         if (candidates.length && performance.now() - started > 9000) break;
-        const settings = { ...request.settings, strategy,
+        const settings = { ...request.settings, ...(orientation && { orientation }), strategy,
             intent: strategy === 'compound-layered' ? 'crossings' : 'balanced' };
         const result = await calculateLayout({ ...request, settings }, engines);
+        if (variant === 'full' && !request.scope?.ids && !request.topology.groups?.length) {
+            const skeleton = result.strategies.find(run => run.scope === null && run.backbone
+                && run.members?.length === request.topology.nodes.length - request.topology.nodes.filter(node => node.shape).length);
+            protectTopology = Boolean(skeleton && ['ring', 'leaf-spine'].includes(skeleton.actual));
+        }
         if (hasOriginal && !candidates.length) {
             const { before, fixed, moved, groups, scoped, geometry } = result.metrics;
             candidates.push({ variant: 'original', gain: 0, positions: {}, groupBounds: {}, applicable: true,
@@ -86,8 +95,9 @@ export async function generateCandidates(request, alternatives, engines) {
         const gain = qualityDelta(result, request.mode);
         candidates.push({ ...result, variant, gain });
         const { before, after } = result.metrics.geometry || result.metrics.scoped || result.metrics;
-        const degradesRoutes = after.edgeForeignGroup > before.edgeForeignGroup
-            && after.crossings > before.crossings + Math.max(12, before.crossings * 0.18);
+        const degradesRoutes = after.edgeForeignGroup > before.edgeForeignGroup + Math.max(3, before.edgeForeignGroup * 0.35)
+            || after.crossingRate > before.crossingRate * 1.18
+                && after.crossings > before.crossings + Math.max(12, before.crossings * 0.18);
         if (result.applicable && result.metrics.moved && (request.mode === 'incremental' || preferred < 0
             || (!hasOriginal || !degradesRoutes) && gain > candidates[preferred].gain + 0.002)) {
             preferred = candidates.length - 1;

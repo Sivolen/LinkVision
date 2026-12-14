@@ -861,3 +861,50 @@ def test_layout_rejects_locked_map_even_for_admin(app, client):
         db.session.get(Map, map_id).is_locked = False
         db.session.commit()
     assert client.put("/api/devices/positions", json=payload).status_code == 200
+
+
+def test_layout_moves_devices_and_automatic_routes_atomically(app, client):
+    login(client, "testuser", "User123!")
+    with app.app_context():
+        map_id = Map.query.filter_by(name="Own Map").one().id
+        source = Device(map_id=map_id, name="Route source", pos_x=30, pos_y=40)
+        target = Device(map_id=map_id, name="Route target", pos_x=190, pos_y=240)
+        db.session.add_all([source, target])
+        db.session.flush()
+        link = Link(map_id=map_id, source_device_id=source.id, target_device_id=target.id)
+        db.session.add(link)
+        db.session.commit()
+        device_id, link_id = source.id, link.id
+
+    positions = [{"id": device_id, "x": 60, "y": 120}]
+    route = {"mode": "segments", "origin": "layout", "points": [{"weight": 0.5, "distance": 50}]}
+    endpoint = "/api/devices/positions"
+    assert client.put(endpoint, json={
+        "operation": "layout", "positions": positions, "routes": [{"id": link_id, "before": None, "after": route}],
+    }).status_code == 200
+    with app.app_context():
+        assert db.session.get(Link, link_id).manual_route == route
+        assert db.session.get(Device, device_id).pos_x == 60
+
+    original = [{"id": device_id, "x": 30, "y": 40}]
+    assert client.put(endpoint, json={
+        "operation": "layout", "positions": original, "routes": [{"id": link_id, "before": None, "after": route}],
+    }).status_code == 409
+    with app.app_context():
+        assert db.session.get(Device, device_id).pos_x == 60
+
+    assert client.put(endpoint, json={
+        "operation": "layout", "positions": original, "routes": [{"id": link_id, "before": route, "after": None}],
+    }).status_code == 200
+    with app.app_context():
+        assert db.session.get(Link, link_id).manual_route is None
+        assert db.session.get(Device, device_id).pos_x == 30
+        db.session.get(Link, link_id).manual_route = {"mode": "segments", "points": [{"weight": 0.5, "distance": -50}]}
+        db.session.commit()
+
+    assert client.put(endpoint, json={
+        "operation": "layout", "positions": positions, "routes": [{"id": link_id, "before": None, "after": route}],
+    }).status_code == 409
+    with app.app_context():
+        assert db.session.get(Device, device_id).pos_x == 30
+        assert db.session.get(Link, link_id).manual_route["points"][0]["distance"] == -50

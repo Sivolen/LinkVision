@@ -479,7 +479,13 @@ export function initMap(id) {
     onMapEvent(window.socket, mapId, 'bulk_position_updated', (data) => {
         if (isLocalOperation(data.operation_id)) return;
         if (Array.isArray(data.positions)) {
-            updateDevicePositionsInGraph(data.positions);
+            cy.batch(() => {
+                for (const route of data.route_updates || []) {
+                    cy.getElementById(`link_${route.id}`).removeStyle('curve-style control-point-distances control-point-weights');
+                    updateLinkInGraph(route);
+                }
+                updateDevicePositionsInGraph(data.positions);
+            });
             return;
         }
 

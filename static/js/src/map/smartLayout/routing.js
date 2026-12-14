@@ -72,8 +72,8 @@ function searchRails(a, b, xRails, yRails, segmentCost) {
 export function routeDiagram(topology, graph, positions, frames, roles, { local = false } = {}) {
     const obstacles = boxIndex(), occupied = boxIndex(), routes = Object.create(null);
     const points = new Map(), parents = new Map(), connectionSets = new Map(), usedPaths = new Set();
-    const metrics = { routed: 0, manual: 0, fallback: 0, crossings: 0, sharedSections: 0, totalLength: 0, bends: 0 };
-    const failures = [];
+    const metrics = { routed: 0, manual: 0, fallback: 0, preserved: 0, crossings: 0, sharedSections: 0, totalLength: 0, bends: 0 };
+    const failures = [], preserved = [];
     let railSearches = 0;
     for (const item of graph.postorder.slice().reverse()) {
         parents.set(item.id, new Set(item.parent == null ? [] : [...parents.get(item.parent), item.parent]));
@@ -88,7 +88,7 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
     }
     const edges = (topology.edges || []).map((edge, index) => ({
         ...edge, id: idOf(edge, index), source: String(edge.source), target: String(edge.target),
-    })).filter(edge => edge.visible !== false && !edge.service && points.has(edge.source) && points.has(edge.target)
+    })).filter(edge => edge.visible !== false && !edge.service && !edge.collapsedProxy && points.has(edge.source) && points.has(edge.target)
         && (!local || edge.manual || positions.has(edge.source) || positions.has(edge.target)));
     const priority = id => ['Core', 'Spine', 'Transit', 'Gateway'].includes(roles[id]?.role) ? 2 : 0;
     const importance = edge => priority(edge.source) + priority(edge.target)
@@ -101,10 +101,35 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
             occupied.insert({ ...boundsOf(p, q), p, q, source, target });
         }
     }
+    // Unprocessed links still have geometry. Include them in the acceptance
+    // test; otherwise a route can improve on the links processed so far
+    // while cutting through a clear local fanout later in the sequence.
+    const pending = new Map(), pendingSegments = boxIndex();
+    for (const edge of edges) {
+        if (edge.manual || edge.source === edge.target) continue;
+        const path = routeSegments(points.get(edge.source), points.get(edge.target),
+            edge.curve?.length ? { mode: 'bezier', points: edge.curve } : null);
+        pending.set(edge.id, path);
+        for (const [p, q] of path) pendingSegments.insert({ ...boundsOf(p, q), p, q, id: edge.id });
+    }
+    function pendingConflicts(path) {
+        const conflicts = new Set();
+        for (const [p, q] of path) {
+            for (const other of pendingSegments.overlaps(boundsOf(p, q))) {
+                if (!pending.has(other.id)) continue;
+                if (crosses(p, q, other.p, other.q)
+                    || (p.x === q.x || p.y === q.y) && (other.p.x === other.q.x || other.p.y === other.q.y)
+                        && orthogonalConflict(p, q, other.p, other.q) === 2) conflicts.add(other.id);
+            }
+        }
+        return conflicts.size;
+    }
     for (const edge of edges) {
         const { id, source, target } = edge;
         if (edge.manual) continue;
         if (source === target) continue;
+        const existing = pending.get(id);
+        pending.delete(id);
         const a = points.get(source), b = points.get(target);
         const allowed = new Set([...parents.get(source), ...parents.get(target), source, target]);
         const forbidden = box => !allowed.has(box.id);
@@ -123,6 +148,10 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
         let best, bestCost = Infinity;
         function tryRoute(raw) {
             const path = simplify(raw);
+            const dx = b.x - a.x, dy = b.y - a.y, span = Math.hypot(dx, dy);
+            if (path.length > 18 || path.length > 2 && (!span || path.slice(1, -1).some(point =>
+                Math.abs(((point.x - a.x) * dx + (point.y - a.y) * dy) / (span * span)) > 5
+                || Math.abs(((point.y - a.y) * dx - (point.x - a.x) * dy) / span) > 100000))) return;
             const key = JSON.stringify(source < target ? path : [...path].reverse());
             if (usedPaths.has(key)) return;
             let cost = Math.max(0, path.length - 2) * 18, crossings = 0, shared = 0, distance = 0;
@@ -165,9 +194,33 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
             });
             if (path) tryRoute(path);
         }
+        const reserveExisting = () => {
+            for (const [p, q] of existing) occupied.insert({ ...boundsOf(p, q), p, q, source, target });
+        };
         if (!best || (parallel && best.path.length === 2)) {
             metrics.fallback++;
             failures.push({ id, reason: best ? 'parallel-clearance' : 'no-clear-corridor' });
+            reserveExisting();
+            continue;
+        }
+        let existingLength = 0, existingConflicts = 0, existingBlocked = false;
+        for (const [p, q] of existing) {
+            const box = boundsOf(p, q);
+            existingLength += Math.hypot(p.x - q.x, p.y - q.y);
+            existingBlocked ||= obstacles.overlaps(box).some(item => forbidden(item) && throughRectangle(p, q, item));
+            existingConflicts += occupied.overlaps(box).filter(other =>
+                (p.x === q.x || p.y === q.y) && (other.p.x === other.q.x || other.p.y === other.q.y)
+                    ? orthogonalConflict(p, q, other.p, other.q)
+                    : crosses(p, q, other.p, other.q)).length;
+        }
+        const degraded = !existingBlocked && (best.distance > existingLength * 1.65 + 40
+            || best.crossings + best.shared > existingConflicts + 2
+            || best.path.length > 2 && pendingConflicts(best.path.slice(1).map((point, index) => [best.path[index], point]))
+                > pendingConflicts(existing));
+        if (best.path.length === 2 || degraded) {
+            metrics.preserved++;
+            if (degraded) preserved.push({ id, reason: 'existing-route-clearer' });
+            reserveExisting();
             continue;
         }
         routes[id] = best.path.map(({ x, y }) => ({ x, y }));
@@ -182,5 +235,5 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
             occupied.insert({ ...boundsOf(p, q), p, q, source, target });
         }
     }
-    return { routes, metrics, failures };
+    return { routes, metrics, failures, preserved };
 }

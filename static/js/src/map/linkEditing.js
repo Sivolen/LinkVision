@@ -43,6 +43,7 @@ export function startLinkEditing(edge) {
     }
     const original = structuredClone(edge.data('manual_route') || null);
     const route = original ? structuredClone(original) : routeFromAutomaticEdge(edge);
+    delete route.origin;
     let selected = 0, saving = false, disposed = false;
     const overlay = document.createElement('div'); overlay.className = 'link-route-editor';
     // Cytoscape listens on the container. Keep editor gestures from reaching

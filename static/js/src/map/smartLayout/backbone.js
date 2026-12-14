@@ -1,11 +1,12 @@
 import { bodyRectangle, bounds, boxIndex, contains, crosses, rectangle, pack, score, spatialBalance, throughRectangle } from './packing.js';
-import { components, structuralStats, transitScores } from './topology.js';
+import { components, coreNumbers, structuralStats, transitScores } from './topology.js';
 import { arrange, detectProfile } from './strategies.js';
 
 const weight = edge => 1 + Math.log2(Math.max(1, edge.physical || 1)) + (edge.speed >= 1e10 ? 1 : 0);
 
 export function extractBackbone(blocks, adjacency) {
     const flow = transitScores(adjacency), peak = Math.max(1, ...flow.values());
+    const cohesion = coreNumbers(adjacency);
     const byId = new Map(blocks.map(block => [block.id, block]));
     const structure = structuralStats([...adjacency.keys()], adjacency);
     const articulations = new Set(structure.articulation);
@@ -19,11 +20,11 @@ export function extractBackbone(blocks, adjacency) {
         const regions = [...connections.keys()].filter(id => byId.get(id).group.some(item => item.group)).length;
         const through = connections.size >= 2 && transit > 0.22;
         const transitLinks = [...connections.keys()].filter(id => byId.get(id).backbone || adjacency.get(id).size > 1).length;
-        const resilientTransit = transitLinks >= 2 && (redundant.has(block.id) || articulations.has(block.id) && bridges.has(block.id));
-        const evidence = regions >= 2 || (organized ? connections.size >= 3 : resilientTransit);
+        const resilientTransit = transitLinks >= 2 && (cohesion.get(block.id) >= 2 && redundant.has(block.id) || articulations.has(block.id) && bridges.has(block.id));
+        const evidence = regions >= 2 || (organized ? connections.size >= 3 && transitLinks >= 2 : resilientTransit);
         const core = block.backbone || through && evidence;
         const attachmentStrength = organized ? [...connections.values()].reduce((sum, edge) => sum + weight(edge), 0) : strength;
-        return [block.id, { priority: attachmentStrength + transit * 4 + regions * 2, core, resilientTransit,
+        return [block.id, { priority: attachmentStrength + transit * 4 + regions * 2, core, resilientTransit, kCore: cohesion.get(block.id),
             confidence: block.backbone ? 0.9 : through ? Math.min(0.85, 0.5 + transit * 0.35) : 0 }];
     }));
 }
@@ -163,6 +164,22 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
         const trunkCenter = fixedSeed || { x: 0, y: 0 };
         const radial = strategy === 'multi-center' || ['ring', 'hub', 'mesh'].includes(use);
         const angles = radial ? [0, 4, 2, 6, 1, 5, 3, 7] : direction ? [2, 6, 1, 5, 3, 7, 0, 4] : [0, 4, 1, 5, 3, 7, 2, 6];
+        const corridors = boxIndex();
+        const edgeBounds = (p, q) => ({
+            x1: Math.min(p.x, q.x) - 0.01, y1: Math.min(p.y, q.y) - 0.01,
+            x2: Math.max(p.x, q.x) + 0.01, y2: Math.max(p.y, q.y) + 0.01,
+        });
+        function connect(block, at, peers) {
+            for (const link of peers) {
+                const p = translate(at, link.from), q = translate(local.get(link.id), link.to);
+                corridors.insert({ ...edgeBounds(p, q), p, q, source: block.id, target: link.id });
+            }
+        }
+        if (strategy === 'multi-center') {
+            for (const member of members.filter(item => local.has(item.id))) {
+                connect(member, local.get(member.id), links.get(member.id).filter(link => local.has(link.id) && link.id < member.id));
+            }
+        }
         while (pending.size) {
             const attached = block => links.get(block.id).filter(link => local.has(link.id));
             // The strongest available frontier vertex goes first. IDs break ties
@@ -196,18 +213,30 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
                     for (const link of anchors) {
                         const p = translate(at, link.from), q = translate(local.get(link.id), link.to);
                         cost += Math.hypot(p.x - q.x, p.y - q.y) * link.strength;
-                        const area = { x1: Math.min(p.x, q.x) - 0.01, y1: Math.min(p.y, q.y) - 0.01,
-                            x2: Math.max(p.x, q.x) + 0.01, y2: Math.max(p.y, q.y) + 0.01 };
+                        const area = edgeBounds(p, q);
+                        if (strategy === 'multi-center') {
+                            for (const route of corridors.overlaps(area)) {
+                                if (route.source !== link.id && route.target !== link.id && crosses(p, q, route.p, route.q)) {
+                                    cost += options.groupGap * 5;
+                                }
+                            }
+                        }
                         for (const other of occupied.overlaps(area)) {
                             if (other.id !== link.id && throughRectangle(p, q, other)) cost += options.groupGap * 13;
                         }
                     }
+                    if (strategy === 'multi-center') {
+                        for (const route of corridors.overlaps(box)) {
+                            if (throughRectangle(route.p, route.q, box)) cost += options.groupGap * 13;
+                        }
+                    }
                     if (cost < bestCost) { best = at; bestCost = cost; chosen = sector; }
-                    break;
+                    if (strategy !== 'multi-center') break;
                 }
             }
             const at = best || target;
             local.set(block.id, at);
+            if (strategy === 'multi-center') connect(block, at, anchors);
             occupied.insert({ ...rectangle(block, at, options.groupGap / 3), id: block.id });
             centerLoad.set(root.id, load);
             load[chosen] += 1;
@@ -247,6 +276,10 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
     const followsAxes = points => axes.every(axis => axis.every((id, i) => !i ||
         points.get(id)[along] > points.get(axis[i - 1])[along]
         && Math.abs(points.get(id)[across] - points.get(axis[0])[across]) <= 1e-6));
+    const protectedIds = new Set(skeletons.filter(run => run.actual === 'backbone-axis'
+        || options.strategy === 'backbone-first' && run.placement !== 'compound'
+            && run.skeleton.length >= 2 && (run.skeleton.length < run.members.length
+                || ['ring', 'leaf-spine'].includes(run.profile))).flatMap(run => run.skeleton));
     let requireAxes = axes.length > 0;
     const connected = new Map(blocks.map(block => [block.id, []]));
     for (const route of routes) {
@@ -319,6 +352,8 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
     const audit = [];
     function consider(name, points) {
         if (requireAxes && !followsAxes(points)) return;
+        if (best && [...protectedIds].some(id => Math.hypot(points.get(id).x - best.get(id).x,
+            points.get(id).y - best.get(id).y) > 1e-6)) return;
         const measured = evaluate(points);
         if (metrics && measured.cost >= metrics.cost - 1e-6) return;
         best = points; metrics = measured; method = name; accepted++;
@@ -327,6 +362,7 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
         trials++;
         const began = performance.now();
         const packed = pack([...ordered, ...obstacles], desired, limit, gap, options.grid, {
+            repairAtObstacle: preserveStructure,
             cost: (item, point, placed) => (connected.get(item.id) || []).reduce((sum, link) => {
                 const other = placed.get(link.id) || desired.get(link.id);
                 return other ? sum + Math.hypot(point.x + link.self.x - other.x - link.peer.x,
@@ -353,7 +389,7 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
         propose('axis-conflict-repair', seeded);
     }
     if (!best) return { points: seeded, method: 'bounded-section', trials, accepted, audit };
-    if (blocks.length > 150 || !routes.length) return { points: best, method, trials, accepted, metrics, audit };
+    if (blocks.length > 150 || !routes.length) return { points: best, method, trials, accepted, metrics, audit, protected: protectedIds, relaxedAxis: axes.length > 0 && !requireAxes };
     const order = ordered.filter(block => !block.fixed && connected.get(block.id).length)
         .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
     const peripheral = order.filter(block => !rank.get(block.id).core);
@@ -470,10 +506,10 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
             consider('neighbour-swap', desired);
         }
     }
-    return { points: best, method, trials, accepted, metrics, audit };
+    return { points: best, method, trials, accepted, metrics, audit, protected: protectedIds, relaxedAxis: axes.length > 0 && !requireAxes };
 }
 
-export function orientGroups(graph, groupPlans, positions, groupBounds, limit, intent = 'balanced') {
+export function orientGroups(graph, groupPlans, positions, groupBounds, limit, intent = 'balanced', protectedNodes = new Set()) {
     const diagnostics = { trials: 0, accepted: 0, quarterTurns: 0, skippedManual: 0 };
     if (!groupBounds.size || graph.pairs.length > 2200) return diagnostics;
     const subtrees = new Map(), exits = new Map();
@@ -487,7 +523,7 @@ export function orientGroups(graph, groupPlans, positions, groupBounds, limit, i
                 pending.push(...graph.children.get(child.id));
             } else if (child.visible !== false) nodes.push(child);
         }
-        if (!nodes.length || nodes.some(item => item.fixed)) continue;
+        if (!nodes.length || nodes.some(item => item.fixed || protectedNodes.has(item.id))) continue;
         const ids = new Set(nodes.map(item => item.id));
         if (graph.pairs.some(edge => edge.manual && (ids.has(edge.source) || ids.has(edge.target)))) {
             diagnostics.skippedManual++;

@@ -155,7 +155,8 @@ export function refineCorridors(graph, plans, positions, groupBounds, limit, opt
             && throughRectangle(center(edge.source), center(edge.target), box));
     };
     const movable = [...regions.values()].filter(region => !plans.get(region.root.id)?.fixed
-        && region.nodes.length && !region.nodes.some(node => node.fixed));
+        && region.nodes.length && !options.protectedGroups?.has(region.root.id)
+        && !region.nodes.some(node => node.fixed || options.protectedNodes?.has(node.id)));
     const movableIds = new Set(movable.map(region => region.root.id));
     for (let round = 0; round < 2; round++) {
         const before = diagnostics.accepted;
@@ -279,7 +280,7 @@ export function refineCrossings(graph, positions, groupBounds, limit, options) {
         }
         return { intersections, length, corridors, gateway, uplinks };
     };
-    const nearby = visible.filter(item => !item.fixed && !item.shape && incident.get(item.id).length > 1)
+    const nearby = visible.filter(item => !item.fixed && !options.protectedNodes?.has(item.id) && !item.shape && incident.get(item.id).length > 1)
         .map(item => {
             const value = measure(item, current(item));
             return { item, count: value.intersections + (checkCorridors ? value.uplinks * 0.3 : 0) };

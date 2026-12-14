@@ -24,7 +24,7 @@
         data-original-recommended="{{ _('Исходная схема получила лучшую оценку. Чтобы применить другую раскладку, выберите вариант в списке.') }}"
         data-showing-original="{{ _('Сейчас показана исходная схема. Снимите отметку, чтобы применить выбранный вариант.') }}"
         data-no-movement="{{ _('Этот вариант не меняет расположение устройств.') }}"
-        data-routing-preview="{{ _('Ортогональные маршруты доступны для предпросмотра.') }}" data-routing-created="{{ _('Построено') }}" data-routing-fallback="{{ _('Текущая геометрия') }}"
+        data-routing-preview="{{ _('Ортогональные маршруты сохраняются вместе с расстановкой.') }}" data-routing-created="{{ _('Построено') }}" data-routing-fallback="{{ _('Текущая геометрия') }}"
         data-no-incremental-targets="{{ _('Нет новых или выбранных устройств для расстановки. Добавьте устройства либо выделите объекты, которые необходимо разместить.') }}"
         data-incremental-recommendation="{{ _('Размещены новые или выбранные устройства. Остальные устройства остаются на месте.') }}"
         data-virtual-clusters="{{ _('Вычислительные кластеры:') }}" data-candidate-gain="{{ _('Изменение оценки:') }}"
@@ -87,6 +87,7 @@
             <label>{{ _('Режим расстановки') }}
                 <select class="form-select form-select-sm" data-layout="mode">
                     <option value="preserve">{{ _('Бережная') }}</option><option value="hybrid">{{ _('Гибридная') }}</option>
+                    <option value="backbone">{{ _('Сначала магистраль') }}</option>
                     <option value="full">{{ _('Построить схему заново') }}</option><option value="incremental">{{ _('Разместить новые или выбранные устройства') }}</option>
                 </select>
             </label>
@@ -94,6 +95,7 @@
             <div hidden>
                 <span data-layout="hint-preserve">{{ _('Сохраняет расположение групп и улучшает размещение внутри них.') }}</span>
                 <span data-layout="hint-hybrid">{{ _('Может перемещать группы. Учитывает магистраль и связи между группами.') }}</span>
+                <span data-layout="hint-backbone">{{ _('Размещает сегменты относительно магистрального каркаса.') }}</span>
                 <span data-layout="hint-full">{{ _('Строит схему заново. Подходит для новой карты.') }}</span>
                 <span data-layout="hint-incremental">{{ _('Размещает выбранные или новые устройства. Остальные остаются на месте.') }}</span>
             </div>
@@ -129,7 +131,7 @@
                     <label><input class="form-check-input" type="checkbox" data-layout="avoidShapes"> {{ _('Обходить декоративные фигуры') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="grid"> {{ _('Привязка к сетке') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="alternatives"> {{ _('Рассчитать дополнительные варианты') }}</label>
-                    <label><input class="form-check-input" type="checkbox" data-layout="orthogonal"> {{ _('Предпросмотр ортогональных маршрутов') }}</label>
+                    <label><input class="form-check-input" type="checkbox" data-layout="orthogonal"> {{ _('Рассчитать ортогональные маршруты') }}</label>
                     <div class="smart-layout-actions">
                         <button class="btn btn-sm btn-outline-secondary" type="button" data-layout="pin">{{ _('Закрепить выделенные') }}</button>
                         <button class="btn btn-sm btn-outline-secondary" type="button" data-layout="unpin">{{ _('Открепить выделенные') }}</button>

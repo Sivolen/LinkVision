@@ -7,7 +7,7 @@ import math
 from flask import Blueprint, jsonify, request, url_for
 from flask_login import login_required
 
-from models import Device, Map, db
+from models import Device, Link, Map, db
 from services import (
     device_service,
     log_device_action,
@@ -32,6 +32,7 @@ from services.notifications import (
     notify_snmp_discovery_updated,
 )
 from services.permissions import can_edit_map
+from services.link_routing import validate_link_routing
 from services.quality_service import (
     get_all_quality_profiles,
     get_device_quality_history,
@@ -679,10 +680,53 @@ def update_devices_positions():
         if not map_obj or map_obj.is_locked:
             return jsonify({"error": "Карта заблокирована"}), 403
 
+    routes = payload.get("routes", []) if isinstance(payload, dict) else []
+    if not isinstance(routes, list) or len(routes) > 5000 or (
+        routes and payload.get("operation") != "layout"
+    ):
+        return jsonify(error="Invalid layout routes"), 400
+
+    # Only automatic geometry participates in this operation. The expected
+    # value protects against a different editor changing the route meanwhile.
+    route_updates = {}
+    for change in routes:
+        if not isinstance(change, dict) or type(change.get("id")) is not int or change["id"] in route_updates:
+            return jsonify(error="Invalid or duplicate layout link ID"), 400
+        if not {"before", "after"}.issubset(change):
+            return jsonify(error="Incomplete layout route"), 400
+        for key in ("before", "after"):
+            route = change[key]
+            if route is not None and (
+                not isinstance(route, dict) or route.get("origin") != "layout" or route.get("mode") != "segments"
+            ):
+                return jsonify(error="Invalid automatic route"), 400
+            try:
+                validate_link_routing({"manual_route": route})
+            except ValueError as error:
+                return jsonify(error=str(error)), 400
+        route_updates[change["id"]] = change
+
     try:
+        # Keep route validation and writes in the same transaction as positions.
+        links = {}
+        link_ids = sorted(route_updates)
+        for start in range(0, len(link_ids), query_batch_size):
+            batch = link_ids[start : start + query_batch_size]
+            query = Link.query.filter(Link.map_id == map_id, Link.id.in_(batch)).order_by(Link.id)
+            links.update((link.id, link) for link in query.with_for_update())
+        if len(links) != len(route_updates) or any(
+            link.manual_route != route_updates[link_id]["before"] for link_id, link in links.items()
+        ):
+            db.session.rollback()
+            return jsonify(error="Layout route changed or is protected"), 409
+        for link_id, link in links.items():
+            link.manual_route = route_updates[link_id]["after"]
         updated = device_service.update_devices_positions(valid_updates, map_id=map_id)
-        notify_bulk_position_updated(map_id, valid_updates, operation_id=operation_id)
+        route_payload = [{"id": link_id, "manual_route": change["after"]}
+                         for link_id, change in route_updates.items()]
+        notify_bulk_position_updated(map_id, valid_updates, operation_id=operation_id, route_updates=route_payload)
         return jsonify({"status": "ok", "updated": updated})
     except Exception:
+        db.session.rollback()
         api_logger.exception("Error updating multiple positions")
         return jsonify({"error": "Internal server error"}), 500

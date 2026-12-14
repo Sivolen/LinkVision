@@ -1,3 +1,4 @@
+import { controlPosition, relativeControl } from './linkGeometry.js';
 import { getBgDimensions } from './background.js';
 import { isDragLocked } from './lock.js';
 import { enqueuePositionWrite, flushPendingDragSaves, putPosition } from './interactions.js';
@@ -61,7 +62,7 @@ export function initLayout(cy, prepareState) {
         field('calculate').classList.toggle('btn-outline-secondary', hasResult);
         field('apply').hidden = !hasResult;
         field('apply').disabled = busy || applying || !allowed() || field('before').checked
-            || !state?.result?.applicable || !state.result.metrics.moved || Boolean(state.result.routes);
+            || !state?.result?.applicable || !state.result.metrics.moved;
         field('cancel-job').hidden = !busy;
         field('close').disabled = applying;
         field('settings').disabled = busy || applying;
@@ -169,7 +170,11 @@ export function initLayout(cy, prepareState) {
             status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
         else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate) status = strings.tradeoff;
         const routing = result.diagnostics.routing;
-        if (routing && !before) status = `${strings.routingPreview} ${strings.routingCreated} ${routing.routed} · ${strings.routingFallback} ${routing.fallback}`;
+        if (routing && !before && result.applicable) {
+            const retained = routing.fallback + (routing.preserved || 0) + routing.manual;
+            const summary = `${strings.routingPreview} ${strings.routingCreated} ${routing.routed} · ${strings.routingFallback} ${retained}`;
+            status = [status, summary].filter(Boolean).join(' · ');
+        }
         message(status, !result.applicable);
         toggleBusy(false);
     }
@@ -269,7 +274,7 @@ export function initLayout(cy, prepareState) {
             for (const [index, result] of data.candidates.entries()) {
                 const title = strings['variant' + result.variant[0].toUpperCase() + result.variant.slice(1)];
                 const option = new Option(index === data.preferred ? `${title} · ${strings.recommended}` : title, String(index));
-                option.dataset.applicable = String(result.applicable && result.metrics.moved > 0 && !result.routes);
+                option.dataset.applicable = String(result.applicable && result.metrics.moved > 0);
                 field('variants').append(option);
             }
             const local = ids && data.preferred === 0 && data.candidates[0].variant === 'original'
@@ -286,7 +291,7 @@ export function initLayout(cy, prepareState) {
     }
     async function apply() {
         const plan = state;
-        if (applying || field('before').checked || !plan?.result?.applicable || plan.result.routes || !allowed()) return;
+        if (applying || field('before').checked || !plan?.result?.applicable || !allowed()) return;
         applying = true;
         toggleBusy(false);
         message(strings.applying);
@@ -305,14 +310,34 @@ export function initLayout(cy, prepareState) {
                 }
                 if (!movement.length) return;
                 const operationId = window.crypto?.randomUUID?.() || `layout-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-                const record = prepareState(strings.title, movement);
+                const routes = [];
+                for (const [id, path] of Object.entries(plan.result.routes || {})) {
+                    const edge = cy.getElementById(id);
+                    if (!/^link_\d+$/.test(id) || !edge.length || edge.data('isCollapseProxy')
+                        || edge.data('manual_route') || path.length < 3 || path.length > 18) throw new Error(strings.conflict);
+                    const [source] = path, target = path.at(-1);
+                    const points = path.slice(1, -1).map(point => {
+                        const control = relativeControl(source, target, point);
+                        const restored = controlPosition(source, target, control);
+                        if (!Number.isFinite(point.x) || !Number.isFinite(point.y)
+                            || Math.hypot(restored.x - point.x, restored.y - point.y) > 1e-4) throw new Error(strings.conflict);
+                        return control;
+                    });
+                    routes.push({ id: Number(id.slice(5)), before: null, after: { mode: 'segments', origin: 'layout', points } });
+                }
+                const record = prepareState(strings.title, movement, routes);
                 rememberLocalOperation(operationId);
                 beginSelfUpdate();
                 try {
                     await putPosition('/api/devices/positions', { operation: 'layout', operation_id: operationId,
-                        positions: movement.map(({ id, after }) => ({ id, ...after })) });
+                        positions: movement.map(({ id, after }) => ({ id, ...after })), routes });
                     if (!active || cy.destroyed()) return;
                     cy.batch(() => {
+                        for (const route of routes) {
+                            const edge = cy.getElementById(`link_${route.id}`);
+                            edge.removeStyle('curve-style control-point-distances control-point-weights');
+                            edge.data('manual_route', route.after);
+                        }
                         for (const { id, after: { x, y } } of movement) {
                             const node = cy.getElementById(id);
                             node.position({ x, y });

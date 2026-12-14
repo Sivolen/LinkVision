@@ -87,6 +87,18 @@ export function pack(items, proposed, limit, gap, grid = 0, policy) {
             // Try nearby repairs in order of movement and link cost, with a
             // smaller first step than the generic rectangle packer.
             const candidates = [];
+            if (policy.repairAtObstacle) {
+                const footprint = rectangle(item, at, gap / 4);
+                const dx = item.w / 2 + gap / 4 + (grid || 1e-4);
+                const dy = item.h / 2 + gap / 4 + (grid || 1e-4);
+                for (const obstacle of occupied.overlaps(footprint).slice(0, 8)) {
+                    for (const point of [{ x: obstacle.x1 - dx, y: at.y }, { x: obstacle.x2 + dx, y: at.y },
+                        { x: at.x, y: obstacle.y1 - dy }, { x: at.x, y: obstacle.y2 + dy }]) {
+                        const candidate = test(point);
+                        if (candidate) candidates.push(candidate);
+                    }
+                }
+            }
             for (const fraction of [0.25, 0.5, 1, 1.65, 2.5, 4]) {
                 for (const [x, y] of [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]]) {
                     const candidate = test({ x: at.x + x * stepX * fraction, y: at.y + y * stepY * fraction });

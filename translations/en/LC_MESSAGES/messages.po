@@ -2574,3 +2574,12 @@ msgstr "Routed"
 
 msgid "Текущая геометрия"
 msgstr "Existing geometry"
+
+msgid "Ортогональные маршруты сохраняются вместе с расстановкой."
+msgstr "Orthogonal routes are saved with the layout."
+
+msgid "Рассчитать ортогональные маршруты"
+msgstr "Calculate orthogonal routes"
+
+msgid "Размещает сегменты относительно магистрального каркаса."
+msgstr "Places segments around the backbone."

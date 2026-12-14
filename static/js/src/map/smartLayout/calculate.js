@@ -101,7 +101,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         }
         return new Map(eligible.map(item => [item.id, item]));
     }
-    const blocks = [], relations = [], owners = new Map();
+    const blocks = [], relations = [], owners = new Map(), structural = new Set();
     for (const part of parts) {
         const members = part.map(id => byId.get(id));
         const local = connect(members, [...new Set(members.flatMap(item => [...adjacency.get(item.id).values()]))]);
@@ -188,6 +188,10 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             const block = { ...geometry, ...center, id: `block:${blocks.length}`, points, geometry, group, fixed: !!anchored.length,
                 backbone: group.some(item => item.backboneNodes?.length || ['Core', 'Spine', 'Border'].includes(roles[item.id]?.role)
                     && roles[item.id].confidence >= 0.65 || zero && zero.backbone.has(item.id)) };
+            if (options.strategy === 'backbone-first' && !anchored.length && !engineRun.fallback
+                && ['ring', 'leaf-spine'].includes(strategy)) {
+                for (const item of group) structural.add(item.id);
+            }
             blocks.push(block);
             for (const item of group) owners.set(item.id, block.id);
         }
@@ -241,7 +245,8 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             .map(id => ({ id, confidence: rank.get(block.id).confidence })));
         options.global.push({ scope: parent?.id ?? null, blocks: blocks.length, links: relations.length,
             ports: [...ports], backbone, method: placement.method, strategy: regionalOptions.strategy,
-            trials: placement.trials, accepted: placement.accepted, metrics: placement.metrics, elapsedMs: performance.now() - packStarted,
+            trials: placement.trials, accepted: placement.accepted, metrics: placement.metrics,
+            relaxedAxis: Boolean(placement.relaxedAxis), elapsedMs: performance.now() - packStarted,
             ...(options.audit && {
                 compounds: blocks.map(({ id, w, h, group, fixed }) => ({ id, w, h, members: group.map(item => item.id), fixed })),
                 routes: relations, skeleton: planned.diagnostics, initial: Object.fromEntries(planned.points),
@@ -251,6 +256,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
     }
     options.timings.packingMs += performance.now() - packStarted;
     for (const block of blocks) {
+        if (placement?.protected?.has(block.id)) for (const item of block.group) structural.add(item.id);
         const center = placement?.points.get(block.id) || block;
         for (const item of block.group) {
             const point = block.points.get(item.id) || item;
@@ -260,6 +266,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             });
         }
     }
+    options.structural.set(parent?.id ?? null, structural);
     return proposed;
 }
 
@@ -268,9 +275,17 @@ export function layoutPreparedTopology(topology, engines, { constraints, setting
 }
 
 export async function calculateLayout({ topology, mode = 'preserve', scope, constraints = {}, settings = {}, seed }, engines) {
-    const started = performance.now(), options = optionsFrom(settings, seed, mode);
+    if (mode === 'backbone') {
+        mode = 'full';
+        settings = { ...settings, strategy: 'backbone-first' };
+    }
+    const started = performance.now();
+    const options = optionsFrom(mode === 'full' && !settings.strategy && topology.groups?.length > 1
+        ? { ...settings, strategy: 'multi-center' } : settings, seed, mode);
     options.timings = { clusteringMs: 0, localMs: 0, backboneMs: 0, packingMs: 0 };
     options.global = [];
+    options.structural = new Map();
+    options.relaxedStructure = [];
     options.localPacking = [];
     if (!modes.includes(mode)) throw new Error('invalid-mode');
     const graph = normalize(topology, { prepared: mode === 'full' || mode === 'incremental' });
@@ -339,7 +354,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             .filter(item => item.visible !== false && (!item.shape || item.portal || options.avoidShapes));
         if (!items.length || items.every(item => item.fixed)) return new Map(items.map(item => [item.id, item]));
         const scopeBoundary = selected && parent && !selectedGroups.has(parent.id);
-        const limit = parent && ((mode === 'preserve' || mode === 'incremental' || anchored) && !options.allowGroupGrowth || scopeBoundary)
+        const limit = parent && ((mode === 'preserve' || mode === 'incremental' || anchored || selected) && !options.allowGroupGrowth || scopeBoundary)
             ? preservedInteriors.get(parent.id) || rectangle(parent) : !parent ? constraints.bounds : null;
         const edges = sections.get(parent?.id ?? null) || [];
         const proposed = await proposedPositions(items, edges, graph, roles, options,
@@ -349,8 +364,37 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             return proposed;
         }
         const packStarted = performance.now();
-        let placed = pack(items, proposed, limit, mode === 'preserve' && options.profile === 'auto' ? 0 : options.gap, options.grid,
-            ['hybrid', 'full'].includes(mode) ? {} : undefined);
+        const sectionId = parent?.id ?? null;
+        const packSection = (points, locks) => {
+            const fixed = boxIndex();
+            for (const item of items) if (item.fixed) fixed.insert(rectangle(item));
+            for (const item of items) if (locks?.has(item.id) && !item.fixed) {
+                const point = points.get(item.id);
+                const box = point && rectangle(item, point);
+                const offGrid = point && options.grid && [point.x, point.y].some(value =>
+                    Math.abs(value / options.grid - Math.round(value / options.grid)) > 1e-6);
+                if (!box || offGrid || !contains(limit, box) || fixed.overlaps(box, true)) return null;
+                fixed.insert(box);
+            }
+            return pack(items.map(item => locks?.has(item.id) && !item.fixed
+                ? { ...item, ...points.get(item.id), fixed: true } : item), points, limit,
+                mode === 'preserve' && options.profile === 'auto' ? 0 : options.gap, options.grid,
+                ['hybrid', 'full'].includes(mode) ? {} : undefined);
+        };
+        let placed = packSection(proposed, options.structural.get(sectionId));
+        if (!placed && options.structural.get(sectionId)?.size) {
+            options.structural.delete(sectionId);
+            options.relaxedStructure.push(sectionId);
+            placed = packSection(proposed);
+        }
+        if (!placed && selected && limit) {
+            // A dense selection can have room at its existing centres even
+            // when the unconstrained template and its requested gaps do not
+            // fit. Retry inside the same frame and preserve outside obstacles.
+            const original = new Map(items.map(item => [item.id, graph.nodes.get(item.id)
+                || graph.groups.get(item.id) || item]));
+            placed = pack(items, original, limit, 0, options.grid, { repairAtObstacle: true });
+        }
         if (placed && parent && !anchored && !scopeBoundary && options.profile === 'auto'
             && ['hybrid', 'full'].includes(mode) && items.length >= 7 && items.length <= 110) {
             const first = packingSummary(items, edges, placed);
@@ -358,11 +402,11 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             const oldAspect = aspect({ w: first.width, h: first.height });
             if (oldAspect > 2.45) {
                 const alternateRuns = [];
-                const alternateOptions = { ...options, global: [], localPacking: [],
+                const alternateOptions = { ...options, global: [], localPacking: [], structural: new Map(),
                     orientation: options.orientation === 'horizontal' ? 'vertical' : 'horizontal' };
                 const alternative = await proposedPositions(items, edges, graph, roles, alternateOptions,
                     mode, parent, engines, alternateRuns, plans, limit);
-                const packed = pack(items, alternative, limit, options.gap, options.grid, {});
+                const packed = alternative && packSection(alternative, alternateOptions.structural.get(sectionId));
                 if (packed) {
                     const second = packingSummary(items, edges, packed);
                     const newAspect = aspect({ w: second.width, h: second.height });
@@ -372,7 +416,10 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
                     const accepted = cost < 0.92 && second.area <= first.area * 1.18
                         && alternateRuns.filter(run => run.fallback).length === 0;
                     groupGeometry.push({ id: parent.id, original: first, alternative: second, accepted });
-                    if (accepted) placed = packed;
+                    if (accepted) {
+                        placed = packed;
+                        options.structural.set(sectionId, alternateOptions.structural.get(sectionId));
+                    }
                 }
             }
         }
@@ -393,24 +440,29 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
         const frozen = frozenGroups.has(group.id);
         const children = graph.children.get(group.id);
         const hasFixed = children.some(item => item.group ? plans.get(item.id).fixed : item.fixed);
-        const positions = frozen ? null : await section(group, hasFixed);
-        const fixed = frozen || !positions || hasFixed || mode === 'preserve' || mode === 'incremental' || (selected && !selectedGroups.has(group.id));
+        const empty = children.every(item => item.group && plans.get(item.id).empty);
+        const positions = frozen || empty ? null : await section(group, hasFixed);
+        const fixed = frozen || empty || !positions || hasFixed || mode === 'preserve' || mode === 'incremental' || (selected && !selectedGroups.has(group.id));
         const backboneNodes = children.flatMap(item => item.group ? plans.get(item.id).backboneNodes
             : ['Core', 'Spine', 'Border'].includes(roles[item.id]?.role) && roles[item.id].confidence >= 0.65 ? [item.id] : []);
         const fixedDevices = children.reduce((count, item) => count + (item.group ? plans.get(item.id).fixedDevices : Number(item.fixed)), 0);
         const pinnedDevices = children.reduce((count, item) => count + (item.group ? plans.get(item.id).pinnedDevices : Number(explicitlyPinned.has(item.id))), 0);
         if (fixed) fixedGroups.push({ id: group.id, reasons: [
             explicitlyPinned.has(group.id) && 'pinned', group.collapsed && 'collapsed', group.visible === false && 'hidden',
-            frozenGroups.has(group.parent) && 'frozen-ancestor', !frozen && !positions && 'no-space', hasFixed && 'fixed-descendant',
+            frozenGroups.has(group.parent) && 'frozen-ancestor', empty && 'empty-group',
+            !frozen && !empty && !positions && 'no-space', hasFixed && 'fixed-descendant',
             mode === 'preserve' && 'preserve', selected && !selectedGroups.has(group.id) && 'outside-scope',
         ].filter(Boolean), fixedDevices, pinnedDevices, manual: manualGroups.has(group.id),
             fixedSubgroups: children.filter(item => item.group && plans.get(item.id).fixed).map(item => item.id),
             localOptimization: !!positions && !frozen && children.some(item => !(item.group ? plans.get(item.id).fixed : item.fixed)) });
         const area = positions?.size ? bounds(children.filter(item => positions.has(item.id)).map(item =>
             rectangle(item.group ? plans.get(item.id) : item, positions.get(item.id))), options.padding) : group;
-        const frame = (mode === 'preserve' || mode === 'incremental' || hasFixed) && !options.allowGroupGrowth || frozen || !positions ? group : area;
+        const outsideScope = selected && !selectedGroups.has(group.id);
+        const keepFrame = outsideScope || frozen || !positions
+            || (mode === 'preserve' || mode === 'incremental' || hasFixed || selected) && !options.allowGroupGrowth;
+        const frame = keepFrame ? group : area;
         plans.set(group.id, { ...group, x: frame.x, y: frame.y, w: Math.max(frame.w, group.titleWidth || 1),
-            h: frame.h, fixed, positions, backboneNodes, fixedDevices, pinnedDevices });
+            h: frame.h, fixed, empty, positions, backboneNodes, fixedDevices, pinnedDevices });
     }
     const root = await section(null);
     const positions = new Map(), groupBounds = new Map();
@@ -435,15 +487,24 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     const assessmentStarted = performance.now();
     const beforeOrientation = options.audit && { positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds),
         metrics: score(graph, positions, groupBounds) };
+    const protectedNodes = new Set(), protectedGroups = new Set();
+    function protect(id) {
+        if (graph.nodes.has(id)) protectedNodes.add(id);
+        else if (!protectedGroups.has(id)) {
+            protectedGroups.add(id);
+            graph.children.get(id)?.forEach(child => protect(child.id));
+        }
+    }
+    for (const ids of options.structural.values()) for (const id of ids || []) protect(id);
     const orientationStarted = performance.now();
     const orientation = options.profile === 'auto' && ['hybrid', 'full'].includes(mode)
-        ? orientGroups(graph, plans, positions, groupBounds, constraints.bounds, options.intent) : null;
+        ? orientGroups(graph, plans, positions, groupBounds, constraints.bounds, options.intent, protectedNodes) : null;
     const orientationMs = performance.now() - orientationStarted;
     const afterOrientation = options.audit && { positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds),
         metrics: score(graph, positions, groupBounds) };
     const refinementStarted = performance.now();
     const refinement = options.profile === 'auto' && ['hybrid', 'full'].includes(mode)
-        ? refineCorridors(graph, plans, positions, groupBounds, constraints.bounds, options) : null;
+        ? refineCorridors(graph, plans, positions, groupBounds, constraints.bounds, { ...options, protectedGroups, protectedNodes }) : null;
     const refinementMs = performance.now() - refinementStarted;
     const seedCandidates = zeroState ? [...graph.nodes.values()].filter(item => item.visible !== false && !item.shape && !item.fixed) : [];
     const coincidentSeed = seedCandidates.length > 1 && seedCandidates.every(item =>
@@ -478,8 +539,9 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     const old = score(graph, new Map(), undefined, originalViolations);
     if (options.profile === 'auto' && mode !== 'incremental' && !conflicting.size) {
         refineCrossings(graph, positions, groupBounds, constraints.bounds,
-            { ...options, corridorLocal: mode === 'hybrid' || mode === 'full' });
+            { ...options, protectedNodes, corridorLocal: mode === 'hybrid' || mode === 'full' });
     }
+    conflicting = conflicts();
     const next = score(graph, positions, groupBounds, candidateViolations);
     const invalid = [...positions].some(([id, point]) => ![point.x, point.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1e7)
         || !contains(constraints.bounds, rectangle(graph.nodes.get(id), point)));
@@ -506,7 +568,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     if (routing) {
         const edges = (topology.edges || []).flatMap((edge, index) => {
             const source = String(edge.source), target = String(edge.target);
-            if (edge.visible === false || edge.service || source === target) return [];
+            if (edge.visible === false || edge.service || edge.collapsedProxy || source === target) return [];
             const route = edge.manual?.points?.length ? edge.manual
                 : edge.curve?.length ? { mode: 'bezier', points: edge.curve } : undefined;
             return [{ id: String(edge.id ?? index), source, target, route }];
@@ -522,11 +584,12 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
         metrics: { before: old, after: next, ...(scoped && { scoped }), ...(geometry && { geometry }), moved: positions.size, fixed: graph.nodes.size - positions.size,
             pinned: explicitlyPinned.size, groups: [...graph.groups.values()].filter(item => item.visible !== false).length },
         detectedTopology: [...new Set(strategies.map(item => item.profile))], strategies, warnings,
-        diagnostics: { ...diagnostics, fallbacks, global: options.global, orientation, orientationMs, refinement, refinementMs, fixedGroups, groupGeometry, strategy: options.strategy,
-            ...(routing && { routing: { ...routing.metrics, failures: routing.failures, elapsedMs: performance.now() - routingStarted } }),
+        diagnostics: { ...diagnostics, protectedBackbone: { nodes: [...protectedNodes], groups: [...protectedGroups], relaxedSections: options.relaxedStructure }, fallbacks, global: options.global, orientation, orientationMs, refinement, refinementMs, fixedGroups, groupGeometry, strategy: options.strategy,
+            ...(routing && { routing: { ...routing.metrics, failures: routing.failures, preservedRoutes: routing.preserved, elapsedMs: performance.now() - routingStarted } }),
             gateways: groupGateways(graph, roles, positions, groupBounds),
             ...(options.zeroTopology && { virtualTopology: { ...options.zeroTopology, backbone: [...options.zeroTopology.backbone] } }),
-            ...(options.audit && { stages: { localPacking: options.localPacking, sectionPacking, beforeOrientation, afterOrientation } }),
+            ...(options.audit && { stages: { localPacking: options.localPacking, sectionPacking, beforeOrientation, afterOrientation, afterRefinement: {
+                positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds), metrics: next } } }),
             ...options.timings, analysisMs, assessmentMs: performance.now() - assessmentStarted,
             totalMs: performance.now() - started },
     };

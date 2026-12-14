@@ -13,6 +13,7 @@ const template = (await readFile('templates/smart_layout_dialog.html', 'utf8'))
     .replace(/\{\{ url_for\([^\n]*\) \}\}/, '/worker.js').replace(/\{\{ _\('([^']*)'\) \}\}/g, '$1');
 const fixture = String.raw`
 import { initLayout, cleanup } from './static/js/src/map/layout.js';
+import { CY_STYLE } from './static/js/src/map/styles.js';
 import { initModes } from './static/js/src/map/modes.js';
 import { initLinkLabels } from './static/js/src/map/linkLabels.js';
 import { setSnmpEdgeView } from './static/js/src/map/snmpEdgeView.js';
@@ -22,10 +23,11 @@ import { topologyBounds } from './static/js/src/map/smartLayout/snapshot.js';
 import { bounds, rectangle } from './static/js/src/map/smartLayout/packing.js';
 window.currentMapId = 1; window.currentUserId = 1; window.canEditMap = true;
 const node = (id, x, y, extra = {}) => ({ data: { id, name: 'Device ' + id, ...extra }, position: { x, y } });
-const cy = cytoscape({ container: document.querySelector('#map'), layout: { name: 'preset', fit: false }, elements: [
+const cy = cytoscape({ container: document.querySelector('#map'), layout: { name: 'preset', fit: false },
+    style: CY_STYLE.filter(rule => rule.selector === 'edge[?manual_route]'), elements: [
     node('1', 140, 180), node('2', 146, 180), node('3', 154, 180), node('4', 360, 190),
-    { data: { id: 'e1', source: '1', target: '2' } }, { data: { id: 'e2', source: '1', target: '3' } },
-    { data: { id: 'e3', source: '3', target: '4' } },
+    { data: { id: 'link_1', source: '1', target: '2' } }, { data: { id: 'link_2', source: '1', target: '3' } },
+    { data: { id: 'link_3', source: '3', target: '4' } },
 ] });
 const { saveState, prepareState } = initUndoRedo(cy);
 saveState('initial');
@@ -206,6 +208,7 @@ async function image(name, canvas) {
         await until(() => dialog.open);
         field('mode').value = 'full';
         field('orthogonal').checked = true;
+        field('profile').value = 'circle';
         const beforeRouting = position();
         field('calculate').click();
         await until(() => field('variants').options.length > 1);
@@ -213,7 +216,26 @@ async function image(name, canvas) {
         field('variants').dispatchEvent(new Event('change'));
         check('orthogonal preview reports routes and leaves the map untouched',
             field('status').textContent.includes(dialog.dataset.routingPreview)
-            && field('apply').disabled && position() === beforeRouting && writes === 7);
+            && !field('apply').disabled && position() === beforeRouting && writes === 7);
+        const routePlan = currentCandidates[1].routes;
+        const plannedRoute = Object.entries(routePlan).find(([, path]) => path.length >= 3);
+        field('apply').click();
+        await until(() => !dialog.open);
+        check('orthogonal layout applies in the same position transaction', writes === 8);
+        check('orthogonal test candidate has a route with interior bends', Boolean(plannedRoute));
+        {
+            const [id, path] = plannedRoute;
+            const edge = cy.getElementById(id);
+            const rendered = edge.segmentPoints();
+            check('applied bends match the preview positions on the rendered edge',
+                edge.data('manual_route')?.origin === 'layout'
+                && path.slice(1, -1).every((point, index) => Math.hypot(point.x - rendered[index]?.x, point.y - rendered[index]?.y) < 0.001));
+            await window.undo();
+            check('undo restores the prior route and node positions atomically',
+                edge.data('manual_route') == null && position() === beforeRouting && writes === 9);
+            await window.redo();
+            check('redo restores the automatic route in one transaction', edge.data('manual_route')?.origin === 'layout' && writes === 10);
+        }
         cleanup();
         const stored = await fetch('/reference');
         if (stored.ok) {

@@ -154,7 +154,7 @@ def notify_device_position_updated(map_id, device_id, x, y, skip_sid=None):
     )
 
 
-def notify_bulk_position_updated(map_id, positions, skip_sid=None, operation_id=None):
+def notify_bulk_position_updated(map_id, positions, skip_sid=None, operation_id=None, route_updates=None):
     """Уведомление о массовом изменении позиций."""
     has_coordinates = all(
         isinstance(position, dict) and {"id", "x", "y"}.issubset(position)
@@ -169,6 +169,8 @@ def notify_bulk_position_updated(map_id, positions, skip_sid=None, operation_id=
         payload["positions"] = positions
     if operation_id:
         payload["operation_id"] = operation_id
+    if route_updates:
+        payload["route_updates"] = route_updates
     _notify(map_id, "bulk_position_updated", payload, skip_sid)
 
 

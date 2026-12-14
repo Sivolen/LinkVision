@@ -104,6 +104,26 @@ export function transitScores(adjacency, ids = [...adjacency.keys()]) {
     return scores;
 }
 
+export function coreNumbers(adjacency) {
+    const degree = new Map([...adjacency].map(([id, peers]) => [id, peers.size]));
+    const buckets = Array.from({ length: Math.max(0, ...degree.values()) + 1 }, () => new Set());
+    for (const [id, count] of degree) buckets[count].add(id);
+    const numbers = new Map();
+    for (let k = 0; k < buckets.length; k++) {
+        for (const id of buckets[k]) {
+            numbers.set(id, k);
+            for (const peer of adjacency.get(id).keys()) {
+                const count = degree.get(peer);
+                if (count <= k) continue;
+                buckets[count].delete(peer);
+                buckets[count - 1].add(peer);
+                degree.set(peer, count - 1);
+            }
+        }
+    }
+    return numbers;
+}
+
 export function networkRoles(graph, zones = new Map()) {
     const transit = transitScores(graph.adjacency);
     const max = Math.max(1, ...transit.values());

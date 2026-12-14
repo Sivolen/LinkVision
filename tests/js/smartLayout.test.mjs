@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateLayout, layoutPreparedTopology } from '../../static/js/src/map/smartLayout/calculate.js';
-import { components, networkRoles, normalize, structuralStats } from '../../static/js/src/map/smartLayout/topology.js';
+import { components, coreNumbers, networkRoles, normalize, structuralStats } from '../../static/js/src/map/smartLayout/topology.js';
 import { detectProfile } from '../../static/js/src/map/smartLayout/strategies.js';
 import ELK from "elkjs/lib/elk.bundled.js";
 import { createHierarchy, mesh } from '../../static/js/src/map/smartLayout/engines.js';
-import { rectangle, score, throughRectangle } from '../../static/js/src/map/smartLayout/packing.js';
+import { pack, rectangle, score, throughRectangle } from '../../static/js/src/map/smartLayout/packing.js';
 import { generateCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
-import { orientGroups, planBackbone, placeBackbone } from '../../static/js/src/map/smartLayout/backbone.js';
+import { extractBackbone, orientGroups, planBackbone, placeBackbone } from '../../static/js/src/map/smartLayout/backbone.js';
 import { routeDiagram } from '../../static/js/src/map/smartLayout/routing.js';
 import { zeroStateTopology } from './fixtures/zeroStateTopology.mjs';
 
@@ -458,4 +458,85 @@ test('scoring an orthogonal preview uses its physical path rather than the diago
     assert.equal(original.crossings, 1);
     assert.equal(routed.crossings, 0);
     assert.ok(routed.length > original.length);
+});
+
+test('k-core corroborates a redundant transit cycle without promoting a 48-port access star', () => {
+    const ids = ['a', 'b', 'c', 'd', 'hub', ...Array.from({ length: 48 }, (_, index) => 'leaf' + index)];
+    const pairs = [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'a'],
+        ...ids.slice(5).map(id => ['hub', id])];
+    const topology = graph(ids.map(id => node(id)), pairs);
+    const { adjacency } = normalize(topology);
+    const cohesion = coreNumbers(adjacency);
+    assert.deepEqual(['a', 'b', 'c', 'd', 'hub'].map(id => cohesion.get(id)), [2, 2, 2, 2, 1]);
+    const backbone = extractBackbone(ids.map(id => ({ id, group: [{ id }] })), adjacency);
+    assert.equal(backbone.get('hub').core, false);
+    assert.ok(backbone.get('a').resilientTransit);
+});
+
+test('explicit backbone mode protects the ring order through final refinement', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const topology = graph(ids.map(id => node(id)), ids.map((id, i) => [id, ids[(i + 1) % ids.length]]));
+    const result = await run(topology, { mode: 'backbone', settings: { audit: true } });
+    assert.ok(result.applicable);
+    const { beforeOrientation, afterRefinement } = result.diagnostics.stages;
+    assert.deepEqual(new Set(result.diagnostics.protectedBackbone.nodes), new Set(ids));
+    assert.deepEqual(afterRefinement.positions, beforeOrientation.positions);
+});
+
+test('whole selected groups include descendants without moving nonselected peers', async () => {
+    const groups = [
+        node('g1', 0, 0, { w: 240, h: 220 }),
+        node('sub', 0, 0, { parent: 'g1', w: 160, h: 140 }),
+        node('g2', 0, 0, { w: 120, h: 120 }),
+        node('outside', 900, 0, { w: 160, h: 160 }),
+    ];
+    const topology = graph([
+        node('a', 0, 0, { parent: 'sub' }), node('b', 15, 15, { parent: 'sub' }),
+        node('c', 35, 40, { parent: 'g2' }), node('d', 900, 0, { parent: 'outside' }),
+    ], [['a', 'b'], ['a', 'c'], ['c', 'd']], groups);
+    const result = await run(topology, { scope: { ids: ['g1', 'g2'] } });
+    assert.ok(result.applicable && result.metrics.moved > 0);
+    assert.equal(result.positions.d, undefined);
+    assert.ok(result.metrics.scoped.ids.includes('sub'));
+    assert.equal(result.groupBounds.outside.x, 900);
+});
+
+test('empty group frames remain static obstacles throughout calculation and apply preview', async () => {
+    const group = node('empty', 450, 150, { w: 240, h: 150 });
+    const topology = graph([node('a', 450, 150), node('b', 500, 140), node('c', 600, 140)],
+        [['a', 'b'], ['b', 'c']], [group]);
+    const result = await run(topology);
+    assert.ok(result.applicable);
+    assert.deepEqual(result.groupBounds.empty, { x: group.x, y: group.y, w: group.w, h: group.h });
+    assert.ok(result.diagnostics.fixedGroups.find(item => item.id === 'empty').reasons.includes('empty-group'));
+});
+
+test('orthogonal plans omit straight paths and synthetic collapsed proxy links', () => {
+    const topology = graph([node('a', 0, 0), node('b', 280, 0), node('c', 280, 280)],
+        [['a', 'b'], ['a', 'c']]);
+    topology.edges[1].collapsedProxy = true;
+    const result = routeDiagram(topology, normalize(topology), new Map(), new Map(), {});
+    assert.deepEqual(Object.keys(result.routes), []);
+    assert.equal(result.metrics.preserved, 1);
+    assert.equal(result.metrics.fallback, 0);
+});
+
+test('structure-preserving packing can resolve a slight intrusion at the obstacle boundary', () => {
+    const fixed = node('obstacle', 0, 0, { fixed: true, w: 60, h: 60 });
+    const target = node('target', 65, 0, { w: 60, h: 60 });
+    const desired = new Map([['target', target]]);
+    const points = pack([fixed, target], desired, undefined, 20, 0, { repairAtObstacle: true });
+    assert.deepEqual(points.get('obstacle'), { x: 0, y: 0 });
+    assert.ok(points.get('target').x >= 70 && points.get('target').x < 71);
+    assert.equal(points.get('target').y, 0);
+});
+
+test('candidate generation keeps the recognized ungrouped Leaf-Spine topology', async () => {
+    const spines = ['s1', 's2'], leaves = ['l1', 'l2', 'l3', 'l4'];
+    const topology = graph([...spines, ...leaves].map((id, i) => node(id, i * 95, 0,
+        { role: spines.includes(id) ? 'Spine' : 'Leaf' })), spines.flatMap(id => leaves.map(leaf => [id, leaf])));
+    const result = await generateCandidates({ topology, mode: 'full', seed: 42 }, true, { hierarchy, mesh });
+    const full = result.candidates.find(candidate => candidate.variant === 'full');
+    assert.ok(full.strategies.some(strategy => strategy.actual === 'leaf-spine'));
+    assert.ok(!result.candidates.some(candidate => candidate.variant === 'layered' || candidate.variant === 'force'));
 });
