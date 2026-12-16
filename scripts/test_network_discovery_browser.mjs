@@ -42,6 +42,14 @@ try {
         await until(() => evaluate("document.querySelector('#snmpBatchModal').getAttribute('aria-modal') === 'true'"));
         await pause(350);
         await cdp('Emulation.setCPUThrottlingRate', { rate: 4 });
+        // Both discovery modes share one modal. Only closing it should resume map rendering.
+        for (const mode of ['neighbors', 'network']) {
+            await click(`[data-network-mode="${mode}"]`);
+            if (!await evaluate("cy.container().classList.contains('map-discovery-covered')")) {
+                throw Error('Map rendering resumed inside Discovery: ' + mode);
+            }
+        }
+        checks.push('mode switches keep the background map covered');
         const range = '10.99.0.1-10.99.0.100';
         await evaluate(`(() => {
             const scope = document.querySelector('[data-network-scope]');

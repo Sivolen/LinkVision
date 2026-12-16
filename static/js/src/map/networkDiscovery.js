@@ -695,7 +695,6 @@ export function initNetworkDiscovery(cy, mapId) {
         modal.querySelectorAll('[data-network-mode]').forEach(mode => mode.setAttribute('aria-pressed', String(mode === button)));
         root.hidden = !network;
         modal.classList.toggle('discovery-workspace', network);
-        if (modal.classList.contains('show')) setMapCovered(cy, network);
         modal.querySelector('[data-network-neighbors]').hidden = network;
         modal.querySelector('.modal-footer').hidden = network;
         if (network) { if (!metadataLoaded) await history(); if (active(current)) await refresh(); if (layout) preview?.fit(); } else clearTimeout(timer);
@@ -890,7 +889,8 @@ export function initNetworkDiscovery(cy, mapId) {
     const reconnect = () => { joined = null; if (current && !root.hidden) guarded(refresh)(); };
     window.socket?.on('network_discovery_progress', socketUpdate);
     window.socket?.on('connect', reconnect);
-    modal.addEventListener('show.bs.modal', () => { if (!root.hidden) setMapCovered(cy, true); }, events);
+    // Switching between discovery modes leaves the same modal over the map.
+    modal.addEventListener('show.bs.modal', () => setMapCovered(cy, true), events);
     modal.addEventListener('hidden.bs.modal', () => {
         setMapCovered(cy, false);
         clearTimeout(timer); timer = null;
@@ -898,7 +898,6 @@ export function initNetworkDiscovery(cy, mapId) {
     }, events);
     modal.addEventListener('shown.bs.modal', guarded(async () => {
         if (root.hidden) return;
-        setMapCovered(cy, true);
         if (current) await refresh();
         else if (!metadataLoaded) await history();
     }), events);
