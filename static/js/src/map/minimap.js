@@ -2,6 +2,7 @@
 import { getBgDimensions } from './background.js';
 import { registerCleanup } from './moduleRegistry.js';
 import { isViewportGesture } from './labelScale.js';
+import { isMapCovered, PRESENTATION_RESUMED } from './mapPresentation.js';
 
 let cy = null;
 let panel = null, inner = null, bgEl = null, imgEl = null, rectEl = null;
@@ -47,7 +48,7 @@ export function initMinimap(instance) {
     // Снимок зависит от элементов, их данных и положения. Не слушаем событие
     // style: пульсация аварийных узлов меняет стиль каждые 100 мс и постоянно
     // сбрасывала debounce, из-за чего первый снимок откладывался до 30 секунд.
-    cy.on('add remove position data move free dragfree layoutstop', scheduleRefresh);
+    cy.on('add remove position data move free dragfree layoutstop ' + PRESENTATION_RESUMED, scheduleRefresh);
     window.addEventListener('elements:loaded', scheduleRefresh);
 
     // Размеры панели зависят от viewport. Пересчитываем масштаб и снимок при
@@ -155,7 +156,7 @@ function snapshotWait() {
 }
 
 function scheduleRefresh() {
-    if (!visible || refreshTimer || refreshFrame || refreshInnerFrame) return;
+    if (!visible || isMapCovered(cy) || refreshTimer || refreshFrame || refreshInnerFrame) return;
     refreshTimer = setTimeout(() => {
         refreshTimer = null;
         // Даём Cytoscape закончить текущий кадр после загрузки/изменения графа.
@@ -212,7 +213,7 @@ function releaseSnapshotUrl() {
 }
 
 async function refresh() {
-    if (!cy || !visible || !panel) return;
+    if (!cy || !visible || !panel || isMapCovered(cy)) return;
     // Полный снимок cy.png() дорог на больших картах. При перетаскивании
     // Cytoscape шлёт частые события position; откладываем снимок до отпускания
     // узла, иначе мини-карта будет многократно растрировать весь граф во время
@@ -317,7 +318,7 @@ function updateViewportRect() {
 export function cleanup() {
     if (cy) {
         cy.off('viewport', onViewportChange);
-        cy.off('add remove position data move free dragfree layoutstop', scheduleRefresh);
+        cy.off('add remove position data move free dragfree layoutstop ' + PRESENTATION_RESUMED, scheduleRefresh);
     }
     window.removeEventListener('elements:loaded', scheduleRefresh);
     if (resizeObserver) {

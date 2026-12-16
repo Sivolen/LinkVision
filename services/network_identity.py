@@ -84,7 +84,7 @@ def conflicting_identity(a, b):
 
 def hardware_chassis(identity):
     value = clean_identifier(identity.get("chassis"))
-    mac = value.replace(":", "").replace("-", "").removeprefix("0x")
+    mac = mac_key(value)
     if identity.get("chassis_type", 4) != 4 or not re.fullmatch(r"[0-9a-f]{12}", mac):
         return None
     if int(mac[:2], 16) & 1 or mac in {"0" * 12, "f" * 12} or mac.startswith(("00005e0001", "00005e0002", "00000c07ac", "00000c9ff")):
@@ -154,7 +154,7 @@ def consolidate(observations, merge=True):
         devices.append(dict(id=did, name=(representative.get("system", {}).get("sysName") or representative["ip"])[:64],
             primary_ip=representative["ip"], context=context, ips=sorted(ips.values(), key=lambda x: ipaddress.ip_address(x["address"])),
             identity=representative.get("identity", {}), members=[r["ip"] for r in rows],
-            snmp=any(r.get("snmp") for r in rows), interfaces=list(interfaces.values()),
+            snmp=any(r.get("snmp") for r in rows), icmp=any(r.get("icmp") for r in rows), interfaces=list(interfaces.values()),
             neighbors=list(neighbors.values()), vendor=representative.get("vendor", ""),
             model=representative.get("model", ""), system=representative.get("system", {}),
             confidence="confirmed" if len(rows) > 1 else "observed", type_id=None,
@@ -184,14 +184,83 @@ def mark_address_ambiguity(devices):
             device["selected"] = False
 
 
+def mac_key(value):
+    mac = re.sub(r"[:-]|\.", "", clean_identifier(value)).removeprefix("0x")
+    return mac if re.fullmatch(r"[0-9a-f]{12}", mac) else ""
+
+
 def port_key(value):
     value = str(value or "").strip().lower().replace(" ", "")
-    for full, short in (("twentyfivegige", "twe"), ("hundredgige", "hu"),
+    for full, short in (("twentyfivegige", "twe"), ("fortygigabitethernet", "fo"), ("hundredgige", "hu"),
+                        ("100ge", "hu"), ("40ge", "fo"), ("25ge", "twe"),
                         ("xgigabitethernet", "xgi"), ("tengigabitethernet", "te"), ("gigabitethernet", "gi"),
                         ("fastethernet", "fa"), ("ethernet", "eth"), ("port-channel", "po")):
         if value.startswith(full):
             return short + value[len(full):]
     return value
+
+
+def interface_matches(interfaces, port, description=None, subtype=None, index=None):
+    """Resolve the observed port against actual IF-MIB rows; keep ambiguity."""
+    named = [row for row in interfaces if row.get("name")]
+    if index is not None:
+        by_index = [row for row in named if row["if_index"] == index]
+        if by_index:
+            return by_index
+    key = port_key(port)
+    if subtype == 3 and (mac := mac_key(port)):
+        by_mac = [row for row in named if mac_key(row.get("mac")) == mac]
+        if by_mac:
+            return by_mac
+    if key:
+        by_name = [row for row in named if port_key(row["name"]) == key]
+        if by_name:
+            return by_name
+    hints = {key, port_key(description)} - {""}
+    return [row for row in named if any(port_key(row.get(field)) in hints for field in ("description", "alias"))]
+
+
+def add_lldp_neighbors(devices, limit):
+    """Include directly observed neighbors without probing them over the network."""
+    known_chassis = {(row["context"], hardware_chassis(row["identity"])) for row in devices}
+    known_ips = {(row["context"], ip["address"]) for row in devices for ip in row["ips"]}
+    observations, claimed_ips = {}, {}
+    for row in devices:
+        context = row["context"]
+        for neighbor in row["neighbors"]:
+            if "LLDP" not in neighbor.get("protocols", []) or not neighbor.get("remote_port"):
+                continue
+            chassis = hardware_chassis(dict(chassis=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4)))
+            if not chassis or (context, chassis) in known_chassis:
+                continue
+            candidates = interface_matches(row["interfaces"], neighbor.get("local_port"), neighbor.get("local_port_description"),
+                                           neighbor.get("local_port_subtype"), neighbor.get("local_interface_id"))
+            if len(candidates) != 1 or candidates[0].get("if_type") == 161 or (candidates[0].get("lag") or {}).get("is_aggregate"):
+                continue
+            ips = {ip for value in neighbor.get("management_ips", []) if (ip := address(value))}
+            if any((context, ip) in known_ips for ip in ips):
+                continue
+            item = observations.setdefault((context, chassis), dict(ips=set(), names=set(), descriptions=set()))
+            item["ips"].update(ips)
+            if neighbor.get("system_name"):
+                item["names"].add(neighbor["system_name"])
+            if neighbor.get("system_description"):
+                item["descriptions"].add(neighbor["system_description"])
+            for ip in ips:
+                claimed_ips.setdefault((context, ip), set()).add(chassis)
+    remaining = max(0, limit - len(devices))
+    for (context, chassis), item in sorted(observations.items())[:remaining]:
+        mac_label = ":".join(chassis[i:i + 2] for i in range(0, 12, 2))
+        safe_ips = sorted(ip for ip in item["ips"] if len(claimed_ips[context, ip]) == 1)
+        primary = safe_ips[0] if len(safe_ips) == 1 else ""
+        name = next(iter(item["names"])) if len(item["names"]) == 1 else primary or f"LLDP {mac_label}"
+        description = next(iter(item["descriptions"])) if len(item["descriptions"]) == 1 else ""
+        devices.append(dict(id=stable_key([context, "lldp", chassis]), context=context,
+            identity=dict(context=context, chassis=mac_label, chassis_type=4, lldp_only=True),
+            name=name[:64], primary_ip=primary, ips=[dict(address=primary, source="LLDP")] if primary else [],
+            members=[], snmp=False, icmp=False, lldp_only=True, interfaces=[], neighbors=[],
+            vendor="", model="", system=dict(sysDescr=description), confidence="observed", type_id=None, selected=True))
+    return devices
 
 
 def resolve_links(devices):
@@ -208,7 +277,10 @@ def resolve_links(devices):
     for source in devices:
         for neighbor in source["neighbors"]:
             candidates = set()
-            for ip in neighbor.get("management_ips", []):
+            remote_ips = list(neighbor.get("management_ips", []))
+            if neighbor.get("chassis_type") == 5 and (remote_address := address(neighbor.get("chassis_id"))):
+                remote_ips.append(remote_address)
+            for ip in remote_ips:
                 candidates |= ip_index.get((source["context"], ip), set())
             chassis = hardware_chassis(dict(chassis=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4)))
             candidates |= chassis_index.get((source["context"], chassis), set())
@@ -218,8 +290,10 @@ def resolve_links(devices):
                 continue
             target = by_id[next(iter(candidates))]
             local, remote = neighbor.get("local_port", ""), neighbor.get("remote_port", "")
-            local_ports = [p for p in source["interfaces"] if port_key(p.get("name")) == port_key(local)]
-            remote_ports = [p for p in target["interfaces"] if port_key(p.get("name")) == port_key(remote)]
+            local_ports = interface_matches(source["interfaces"], local, neighbor.get("local_port_description"),
+                                            neighbor.get("local_port_subtype"), neighbor.get("local_interface_id"))
+            remote_ports = interface_matches(target["interfaces"], remote, neighbor.get("port_description"),
+                                             neighbor.get("port_type"))
             if len(local_ports) == 1:
                 local = local_ports[0]["name"]
             if len(remote_ports) == 1:

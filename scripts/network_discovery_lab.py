@@ -15,7 +15,7 @@ from flask_login import login_user
 from werkzeug.serving import make_server
 from tests.conftest import app as app_fixture, TestConfig
 from tests.test_network_discovery import observed
-from models import Device, DeviceType, Map, User, db
+from models import Device, DeviceType, Link, Map, User, db
 from services import network_discovery as engine, snmp_configuration
 
 size = int(sys.argv[2]) if len(sys.argv) > 2 else 8
@@ -35,6 +35,15 @@ with app.app_context():
     target_id = target.id
     dtype = DeviceType.query.first(); dtype.name = 'Switch'; dtype.icon_filename = 'network-lab.svg'; dtype.width = 48; dtype.height = 48
     Device.query.filter_by(map_id=target_id).delete()
+    if "--dense-map" in sys.argv:
+        nodes = [Device(map_id=target_id, type_id=dtype.id, name=f"Existing device {i:03d}",
+                        pos_x=150 * (i % 22), pos_y=120 * (i // 22), monitoring_enabled=False)
+                 for i in range(393)]
+        db.session.add_all(nodes)
+        db.session.flush()
+        db.session.add_all(Link(map_id=target_id, source_device_id=node.id, target_device_id=nodes[(i + delta) % len(nodes)].id,
+                                source_interface=f"Gi0/{delta}", target_interface=f"Gi1/{delta}")
+                           for i, node in enumerate(nodes) for delta in (1, 5))
     snmp_configuration.save_profile({'options': {'enabled': True, 'allowed_networks': ['192.0.2.0/24', '10.99.0.0/20']}, 'secrets': {'community': 'synthetic-only'}})
     db.session.commit()
 

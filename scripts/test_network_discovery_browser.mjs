@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 const [browser, output, python = '../../.venv/Scripts/python.exe'] = process.argv.slice(2);
 if (!browser || !output) throw Error('Provide Chromium browser executable and output directory');
 const size = Number(process.argv[5] || 8), probes = size === 8 ? 9 : size, expectedLinks = size === 8 ? 7 : size * 2;
+const dense = process.argv.includes('--dense-map');
 const measurements = {};
 const out = resolve(output); await mkdir(out, { recursive: true });
 const lab = await mkdtemp(join(out, 'lab-'));
 const profile = await mkdtemp(join(tmpdir(), 'linkvision-discovery-test-'));
-const server = spawn(python, ['scripts/network_discovery_lab.py', lab, String(size)], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+const server = spawn(python, ['scripts/network_discovery_lab.py', lab, String(size), ...(dense ? ['--dense-map'] : [])], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 let serverErrors = ''; server.stderr.on('data', chunk => { serverErrors = (serverErrors + chunk).slice(-20000); });
 let child, socket;
 const deadline = setTimeout(() => { child?.kill(); server.kill(); socket?.close(); console.error('Browser deadline exceeded'); process.exit(1); }, 300000);
@@ -37,6 +38,52 @@ try {
     await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");
     await click('[data-network-mode="network"]');
     await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
+    if (dense) {
+        await until(() => evaluate("document.querySelector('#snmpBatchModal').getAttribute('aria-modal') === 'true'"));
+        await pause(350);
+        await cdp('Emulation.setCPUThrottlingRate', { rate: 4 });
+        const range = '10.99.0.1-10.99.0.100';
+        await evaluate(`(() => {
+            const scope = document.querySelector('[data-network-scope]');
+            scope.focus();
+            const frames = [];
+            const onInput = event => {
+                const start = event.timeStamp;
+                requestAnimationFrame(() => requestAnimationFrame(() => frames.push(performance.now() - start)));
+            };
+            scope.addEventListener('input', onInput);
+            const map = window.cy;
+            const png = map.png;
+            let snapshots = 0;
+            map.png = (...args) => { snapshots++; return png.apply(map, args); };
+            const updates = setInterval(() => {
+                map.edges()[0].data('labTick', performance.now());
+                map.emit('snmp:display-changed');
+            }, 100);
+            window.finishDiscoveryTypingTest = () => {
+                clearInterval(updates);
+                scope.removeEventListener('input', onInput);
+                map.png = png;
+                frames.sort((a,b) => a - b);
+                return { text: scope.value, keys: frames.length, snapshots,
+                    p95FrameMs: Math.round(frames[Math.ceil(frames.length * .95) - 1]) };
+            };
+        })()`);
+        for (const key of range) {
+            await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key });
+            await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key });
+            await pause(65);
+        }
+        await pause(250);
+        measurements.typing = await evaluate("window.finishDiscoveryTypingTest()");
+        const mapCovered = await evaluate("cy.container().classList.contains('map-discovery-covered')");
+        await cdp('Emulation.setCPUThrottlingRate', { rate: 1 });
+        if (measurements.typing.text !== range || measurements.typing.keys !== range.length) {
+            throw Error('Scope typing dropped characters: ' + JSON.stringify(measurements.typing));
+        }
+        if (mapCovered && measurements.typing.snapshots !== 0) throw Error('Minimap rendered during range entry');
+        checks.push('real keystrokes enter the complete range while monitoring changes on a 393-device map');
+    }
     const rangeEnd = `10.99.${Math.floor(size / 256)}.${size % 256}`;
     await input('[data-network-scope]', size === 8 ? '192.0.2.1-192.0.2.9\n192.0.2.1' : `10.99.0.1-${rangeEnd}\n10.99.0.1`);
     await click('[data-network-count]');
@@ -59,6 +106,7 @@ try {
     }
     await evaluate("bootstrap.Modal.getInstance(document.getElementById('snmpBatchModal')).hide()");
     await pause(500);
+    if (dense && await evaluate("cy.container().classList.contains('map-discovery-covered')")) throw Error('Map remained covered after closing Discovery');
     await until(() => evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs[0]?.status.startsWith('completed'))"), 120000);
     await evaluate("bootstrap.Modal.getInstance(document.getElementById('snmpBatchModal')).show()");
     checks.push('job continues after closing and reopening the modal');
@@ -110,7 +158,31 @@ try {
         await click('[data-network-tab="devices"]');
         checks.push('device and link review render bounded pages');
     } measurements.discoveryMs = Date.now()-started; checks.push(probes+' responding addresses become '+size+' devices');
-    const state = await evaluate("fetch('/_lab/state').then(r=>r.json())"); if (state.devices !== 0) throw Error('Map changed before import'); checks.push('working map untouched while scanning');
+    const state = await evaluate("fetch('/_lab/state').then(r=>r.json())"); if (state.devices !== (dense ? 393 : 0)) throw Error('Map changed before import'); checks.push('working map untouched while scanning');
+    if (dense) {
+        await cdp('Emulation.setCPUThrottlingRate', { rate: 4 });
+        measurements.interactions = await evaluate(`(async () => {
+            const map = window.cy, png = map.png.bind(map);
+            let snapshots = 0;
+            map.png = (...args) => { snapshots++; return png(...args); };
+            const updates = setInterval(() => {
+                map.edges()[0].data('labTick', performance.now());
+                map.emit('snmp:display-changed');
+            }, 120);
+            const frames = [];
+            for (let i = 0; i < 16; i++) {
+                const start = performance.now();
+                document.querySelector('[data-network-tab="' + (i % 2 ? 'devices' : 'links') + '"]').click();
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                frames.push(performance.now() - start);
+                await new Promise(resolve => setTimeout(resolve, 125));
+            }
+            clearInterval(updates); map.png = png;
+            frames.sort((a,b) => a-b);
+            return { p95FrameMs: Math.round(frames[Math.floor(.95 * frames.length)]), snapshots };
+        })()`);
+        await cdp('Emulation.setCPUThrottlingRate', { rate: 1 });
+    }
     await image('02-devices');
     await click('[data-network-tab="import"]');
     await click('[data-network-new-map]'); await input('[data-network-map-name]', 'Discovered lab topology');

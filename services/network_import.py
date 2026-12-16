@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy.orm import selectinload
 
 from models import Device, DeviceIP, DeviceType, Link, Map, UserMapSettings, NetworkDeviceIdentity, NetworkLinkEvidence, SnmpConfiguration, SnmpInterface, SnmpInterfaceMonitor, SnmpLinkInterface, db
-from services.network_identity import port_key, resolve_links
+from services.network_identity import add_lldp_neighbors, port_key, resolve_links
 from services.network_discovery import inventory_revision, reconcile, reconcile_links
 from services import snmp_configuration, snmp_interfaces
 
@@ -38,6 +38,13 @@ def keep_confirmed_ports(previous, result):
         except ValueError:
             continue
         link.update(edited, confidence="manual", selected=old["selected"])
+
+
+def valid_primary_ip(row):
+    if row.get("lldp_only") and not row["primary_ip"]:
+        return True
+    return row["primary_ip"] in {ip["address"] for ip in row["ips"]
+        if ip.get("selected", True) and not ip.get("virtual") and not ip.get("ambiguous")}
 
 
 def review(job, data):
@@ -71,9 +78,7 @@ def review(job, data):
                 raise ValueError("Invalid additional address selection")
             included = set(patch["ips"])
             row["ips"] = [{**ip, "selected": ip["address"] in included} for ip in row["ips"]]
-        if row["selected"] and not row["existing_id"] and row["primary_ip"] not in {
-            ip["address"] for ip in row["ips"] if ip.get("selected", True) and not ip.get("virtual") and not ip.get("ambiguous")
-        }:
+        if row["selected"] and not row["existing_id"] and not valid_primary_ip(row):
             raise ValueError("Choose a nonvirtual address of this device")
         if row["type_id"] is not None and (type(row["type_id"]) is not int or row["type_id"] not in type_ids):
             raise ValueError("Choose an existing device type")
@@ -109,6 +114,8 @@ def review(job, data):
             row["confidence"] = "manual"
             rebuilt.append(row)
         mark_address_ambiguity(rebuilt)
+        if job.settings["options"]["lldp"] and job.settings["options"]["build_links"]:
+            add_lldp_neighbors(rebuilt, job.settings["options"]["max_devices"])
         result["devices"] = reconcile(rebuilt, job.map_id)
         result["links"], result["unresolved"] = resolve_links(result["devices"])
     links = {link["id"]: link for link in result["links"]}
@@ -211,7 +218,7 @@ def import_results(job, data, owner_id):
                               "mac": p.mac, "description": p.description} for p in current if p.active]
                 if additions:
                     snmp_interfaces.reconcile_inventory(device.id, preserved + additions, commit=False)
-            if row["snmp"] and (data.get("add_addresses") is True or data.get("add_interfaces") is True):
+            if (row["snmp"] or row.get("lldp_only")) and (data.get("add_addresses") is True or data.get("add_interfaces") is True):
                 evidence = db.session.get(NetworkDeviceIdentity, device.id)
                 if evidence is None:
                     db.session.add(NetworkDeviceIdentity(device_id=device.id, context=row["context"],
@@ -220,14 +227,15 @@ def import_results(job, data, owner_id):
         else:
             if row["type_id"] is None or not db.session.get(DeviceType, row["type_id"]):
                 raise ValueError("Choose a type for every new device")
-            if row["primary_ip"] not in {ip["address"] for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")}:
+            if not valid_primary_ip(row):
                 raise ValueError("Choose a nonvirtual address of this device")
             point = positions.get(row["id"])
             if not isinstance(point, dict) or any(type(point.get(k)) not in (int, float)
                 or not math.isfinite(point[k]) or abs(point[k]) > 1e7 for k in ("x", "y")):
                 raise ValueError("Calculate a preview before importing new devices")
             device = Device(map_id=map_id, type_id=row["type_id"], name=row["name"][:64],
-                pos_x=point["x"], pos_y=point["y"], unplaced=False, monitoring_enabled=data.get("icmp_monitoring") is True)
+                pos_x=point["x"], pos_y=point["y"], unplaced=False,
+                monitoring_enabled=data.get("icmp_monitoring") is True and bool(row["primary_ip"]) and not row.get("lldp_only"))
             db.session.add(device)
             db.session.flush()
             own_ips = [ip for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")]

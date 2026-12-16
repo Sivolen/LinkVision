@@ -83,6 +83,21 @@ def test_lldp_additional_ip_and_four_ports_keep_physical_parallel_links():
     assert all(link["confidence"] == "bidirectional" for link in links)
 
 
+def test_discovery_uses_lldp_mac_description_and_network_chassis_to_resolve_ports():
+    rows = [observed("192.0.2.1"), observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")]
+    rows[0]["interfaces"] = [{"if_index": 1, "name": "100GE1/0/1", "description": "First uplink"}]
+    rows[1]["interfaces"] = [{"if_index": 2, "name": "Gi0/2", "mac": "0011-2233-4455"}]
+    rows[0]["neighbors"] = [dict(local_port="unknown", local_port_description="First uplink",
+        remote_port="00:11:22:33:44:55", port_type=3, chassis_type=5, chassis_id="192.0.2.2",
+        protocols=["LLDP"])]
+    rows[1]["neighbors"] = [dict(local_port="Gi0/2", remote_port="HundredGigE1/0/1",
+        management_ips=["192.0.2.1"], protocols=["LLDP"])]
+    links, unresolved = resolve_links(consolidate(rows)[0])
+    assert not unresolved and len(links) == 1
+    assert links[0]["confidence"] == "bidirectional"
+    assert {links[0]["source_interface"], links[0]["target_interface"]} == {"100GE1/0/1", "Gi0/2"}
+
+
 def test_icmp_alias_requires_unique_nonvirtual_ownership():
     owner = observed("192.0.2.1")
     alias = observed("192.0.2.9")
@@ -228,6 +243,58 @@ def test_scanner_uses_real_collect_with_icmp_blocked_and_standard_oids(monkeypat
     assert len(calls) == 4
 
 
+def test_discovery_finds_ping_only_and_snmp_only_and_inventories_only_snmp(monkeypatch):
+    from services import monitor, network_scan, network_discovery
+    from services.snmp_client import SYSTEM_OIDS
+    from services.windows_icmp import WindowsIcmpError
+    enriched = []
+
+    def ping(ip, *_):
+        if ip.endswith(".1"):
+            raise WindowsIcmpError("fixture")
+        return [], 1
+
+    async def request(config, oids, **kwargs):
+        if config["target"].endswith(".2") and SYSTEM_OIDS["sysName"] in oids:
+            return {SYSTEM_OIDS["sysName"]: "Managed switch"}
+        return {}
+
+    async def enrich(row, *_):
+        enriched.append(row["ip"])
+        return row
+
+    monkeypatch.setattr(monitor, "ping_host", ping)
+    monkeypatch.setattr(monitor, "_ping_host_subprocess", lambda *_: ([0.0], 1))
+    monkeypatch.setattr(network_scan, "request", request)
+    monkeypatch.setattr(network_discovery, "enrich", enrich)
+    options = validate_settings({"scope": ["192.0.2.1", "192.0.2.2"]})
+    profiles = [("global", {"allowed_networks": ["192.0.2.0/24"], "context_name": ""})]
+    rows, counts = asyncio.run(scan(options, profiles, lambda *args, **kwargs: None, lambda: False))
+    assert {(row["ip"], row["icmp"], row["snmp"]) for row in rows} == {
+        ("192.0.2.1", True, False), ("192.0.2.2", False, True)}
+    assert counts["icmp_only"] == counts["snmp_only"] == 1
+    assert enriched == ["192.0.2.2"]
+
+
+def test_discovery_keeps_ping_result_when_snmp_runs_out_of_time(monkeypatch):
+    from services import network_discovery
+    clock = SimpleNamespace(now=0)
+
+    async def collect(ip, profiles, options, *args):
+        row = observed(ip)
+        row.update(icmp=True, snmp=False)
+        options["_on_icmp"](row)
+        clock.now = 10
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(network_discovery, "collect", collect)
+    monkeypatch.setattr(network_discovery, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    options = validate_settings({"scope": ["192.0.2.1"], "options": {"duration": 5}})
+    rows, counts = asyncio.run(scan(options, [], lambda *args, **kwargs: None, lambda: False))
+    assert len(rows) == 1 and rows[0]["icmp"] and not rows[0]["snmp"]
+    assert counts["icmp_only"] == 1 and counts["limit_reason"] == "duration-limit"
+
+
 def test_enrichment_uses_legacy_ip_fallback_and_existing_lldp_decoder(monkeypatch):
     from services import network_scan as module
     from tests.test_snmp_discovery import lldp_values
@@ -311,6 +378,39 @@ def test_reuse_history_confirms_and_imports_link_between_existing_devices(app, c
     assert imported.status_code == 200
     assert len(imported.get_json()["links"]) == 1 and not imported.get_json()["devices"]
     assert client.get(path + "previous-topology?view=review").get_json()["status"] == "imported"
+
+
+def test_import_retains_lldp_neighbor_without_ping_snmp_or_ip(app):
+    with app.app_context():
+        target = Map.query.filter_by(name="Own Map").one()
+        owner = User.query.filter_by(username="admin").one()
+        kind = DeviceType.query.first()
+        db.session.add(Device(map_id=target.id, type_id=kind.id, name="Managed switch",
+                              ips=[DeviceIP(ip_address="192.0.2.51")], pos_x=30, pos_y=0))
+        db.session.flush()
+        source = observed("192.0.2.51")
+        source["interfaces"] = [dict(if_index=1, name="Gi0/1", if_type=6)]
+        source["neighbors"] = [dict(local_port="Gi0/1", remote_port="Ethernet1", chassis_id="00:12:34:56:78:90",
+                                    chassis_type=4, protocols=["LLDP"], system_name="Unmanaged neighbor")]
+        settings = validate_settings({"scope": ["192.0.2.51"]})
+        original = build_results([source], settings, target.id)
+        neighbor = next(device for device in original["devices"] if device.get("lldp_only"))
+        assert not neighbor["ips"] and neighbor["name"] == "Unmanaged neighbor"
+        assert original["links"][0]["confidence"] == "unidirectional"
+        job = NetworkDiscoveryJob(id="lldp-only-import", owner_id=owner.id, map_id=target.id, status="completed",
+                                  results=original, settings=settings)
+        db.session.add(job)
+        result = review(job, dict(revision=original["revision"], devices=[
+            dict(id=neighbor["id"], type_id=kind.id, primary_ip="", selected=True, ips=[])]))
+        payload = dict(revision=result["revision"], positions={neighbor["id"]: dict(x=200, y=0)}, icmp_monitoring=True)
+        imported = import_results(job, payload, owner.id)
+        db.session.commit()
+        device = db.session.get(Device, imported["devices"][0])
+        assert not device.ips and not device.monitoring_enabled
+        assert len(imported["links"]) == 1
+        again = build_results([source], settings, target.id)
+        assert next(row for row in again["devices"] if row.get("lldp_only"))["existing_id"] == device.id
+        assert again["links"][0]["existing_id"] == imported["links"][0]
 
 
 def test_scan_has_bounded_workers_and_cancelled_requests(monkeypatch):

@@ -28,9 +28,10 @@ def review_view(result):
     """Keep walks, raw observations and evidence out of the results screen."""
     devices = [dict(
         (key, device.get(key)) for key in ("id", "name", "primary_ip", "type_id", "selected",
-                                           "vendor", "model", "snmp", "match", "existing_id")
+                                           "vendor", "model", "snmp", "lldp_only", "match", "existing_id")
     ) | dict(ips=[{key: ip[key] for key in ("address", "virtual", "ambiguous", "selected") if key in ip}
                    for ip in device["ips"]], interface_count=len(device["interfaces"]),
+             icmp=device.get("icmp", any(ip.get("icmp") for ip in device["ips"])),
              neighbor_count=len(device["neighbors"])) for device in result.get("devices", [])]
     return dict(revision=result.get("revision"), devices=devices,
                 links=[{key: value for key, value in link.items() if key != "evidence"}

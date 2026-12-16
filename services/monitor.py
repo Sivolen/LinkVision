@@ -263,9 +263,10 @@ def ping_host(ip, count=1, timeout_seconds=1.0):
 
 def _ping_host_subprocess(ip, count=1, timeout_seconds=1.0):
     """Проверка через системный `ping` — запасной путь без ICMP-сокетов."""
-    param = "-n" if platform.system().lower() == "windows" else "-c"
+    windows = platform.system().lower() == "windows"
+    param = "-n" if windows else "-c"
     try:
-        if platform.system().lower() == "windows":
+        if windows:
             cmd = [
                 "ping",
                 param,
@@ -290,12 +291,18 @@ def _ping_host_subprocess(ip, count=1, timeout_seconds=1.0):
             # худшего случая, не точный расчёт по count.
             timeout=timeout_seconds * count + 5,
             text=True,
+            encoding="oem" if windows and sys.platform == "win32" else None,
+            errors="replace",
         )
-        values = [
-            float(x)
-            for x in re.findall(r"time[=<]([0-9]+(?:\.[0-9]+)?)", output.stdout, re.I)
-        ]
-        return values, count
+        if windows:
+            # Windows localizes "time" (e.g. "время"), but successful IPv4
+            # responses still include TTL. Ignore summary statistics.
+            samples = [re.search(r"[=<]\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:ms|мс)", line, re.I)
+                       for line in output.stdout.splitlines() if re.search(r"\bTTL\s*=", line, re.I)]
+            values = [float(match.group(1).replace(",", ".")) for match in samples if match]
+            if values:
+                return values, count
+        return [float(x) for x in re.findall(r"time[=<]([0-9]+(?:\.[0-9]+)?)", output.stdout, re.I)], count
     except Exception:
         return [], count
 

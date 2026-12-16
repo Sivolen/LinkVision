@@ -2,6 +2,7 @@ import { stateLabel } from '../modal/snmpPresentation.js';
 import { linkLabelAngle, linkLabelPath } from './linkGeometry.js';
 import { visibleLinkName } from './linkLabelText.js';
 import { getSnmpEdgeView } from './snmpEdgeView.js';
+import { isMapCovered, PRESENTATION_RESUMED } from './mapPresentation.js';
 
 const thresholds = [0.3, 0.5, 0.8];
 const margin = 0.025;
@@ -153,7 +154,7 @@ export function initLinkLabels(cy) {
 
     function render() {
         frame = 0;
-        if (disposed || cy.destroyed() || viewportTimer) return;
+        if (disposed || cy.destroyed() || viewportTimer || isMapCovered(cy)) return;
         const zoom = cy.zoom();
         const { x: panX, y: panY } = cy.pan();
         const requestedSize = sizeControl?.value;
@@ -318,7 +319,7 @@ export function initLinkLabels(cy) {
     }
 
     function schedule() {
-        if (!frame && !viewportTimer && !disposed) frame = requestAnimationFrame(render);
+        if (!frame && !viewportTimer && !disposed && !isMapCovered(cy)) frame = requestAnimationFrame(render);
     }
 
     function moveLabels() {
@@ -368,6 +369,7 @@ export function initLinkLabels(cy) {
     }
 
     function onViewport() {
+        if (isMapCovered(cy)) return;
         const zoom = cy.zoom();
         level = detailLevel(zoom, level);
         if (layoutViewport && mode !== 'hide' && level === layoutViewport.level) {
@@ -409,7 +411,7 @@ export function initLinkLabels(cy) {
     cy.on('add', onAdd);
     cy.on('style', 'edge', schedule);
     cy.on('viewport', onViewport);
-    cy.on('remove data snmp:display-changed', schedule);
+    cy.on('remove data snmp:display-changed ' + PRESENTATION_RESUMED, schedule);
     cy.on('position', 'node', onNodePosition);
     cy.on('grabon', 'node', onGrab);
     cy.on('freeon', 'node', onFree);
@@ -428,7 +430,7 @@ export function initLinkLabels(cy) {
         cy.off('add', onAdd);
         cy.off('style', 'edge', schedule);
         cy.off('viewport', onViewport);
-        cy.off('remove data snmp:display-changed', schedule);
+        cy.off('remove data snmp:display-changed ' + PRESENTATION_RESUMED, schedule);
         cy.off('position', 'node', onNodePosition);
         cy.off('grabon', 'node', onGrab);
         cy.off('freeon', 'node', onFree);

@@ -449,6 +449,17 @@ class TestPingHostBackend:
         assert calls[0][1]["timeout"] == 5.8
 
     @pytest.mark.unit
+    def test_windows_ping_fallback_reads_localized_ttl_lines(self, monitor_mod, monkeypatch):
+        class Result:
+            stdout = ("Ответ от 192.0.2.1: число байт=32 время<1мс TTL=128\n"
+                      "Ответ от 192.0.2.1: число байт=32 время=4мс TTL=128\n"
+                      "Среднее = 2мсек\n")
+
+        monkeypatch.setattr(monitor_mod.subprocess, "run", lambda *args, **kwargs: Result())
+        monkeypatch.setattr(monitor_mod.platform, "system", lambda: "Windows")
+        assert monitor_mod._ping_host_subprocess("192.0.2.1", 2) == ([1.0, 4.0], 2)
+
+    @pytest.mark.unit
     def test_permission_error_logs_once_under_concurrency(
         self, monitor_mod, monkeypatch
     ):

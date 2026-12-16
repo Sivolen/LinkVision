@@ -34,6 +34,7 @@
 //   • тема переключается чистым CSS (переменные в style.css), граф не трогаем.
 import { registerCleanup } from './moduleRegistry.js';
 import { isCyAlive } from './labelScale.js';
+import { isMapCovered, PRESENTATION_RESUMED } from './mapPresentation.js';
 
 export const NATIVE_LABEL_OFF_CLASS = 'lv-html-label';
 
@@ -260,7 +261,7 @@ export function initDeviceLabels(cy) {
 
     function flush() {
         rafId = 0;
-        if (!usable()) return;
+        if (!usable() || isMapCovered(cy)) return;
         if (viewportDirty) {
             viewportDirty = false;
             applyViewport();
@@ -288,7 +289,7 @@ export function initDeviceLabels(cy) {
 
     function scheduleLabelLayout() {
         // debounce: расчёт один раз после того, как изменения улеглись.
-        if (disposed) return;
+        if (disposed || isMapCovered(cy)) return;
         clearTimeout(layoutTimer);
         layoutTimer = setTimeout(layoutLabels, LABEL_LAYOUT_DELAY_MS);
     }
@@ -312,7 +313,7 @@ export function initDeviceLabels(cy) {
 
     function layoutLabels() {
         layoutTimer = 0;
-        if (!usable()) return;
+        if (!usable() || isMapCovered(cy)) return;
         processDirty();
         const visible = [...cards.values()].filter(card => !card.hidden);
         measureStale(visible);
@@ -415,7 +416,7 @@ export function initDeviceLabels(cy) {
     }
 
     function schedule() {
-        if (rafId || disposed) return;
+        if (rafId || disposed || isMapCovered(cy)) return;
         rafId = requestAnimationFrame(flush);
     }
 
@@ -441,7 +442,11 @@ export function initDeviceLabels(cy) {
 
     // Viewport notifications can arrive inside the wheel's animation frame.
     // Move the layer now so it reaches the same paint as the canvas.
-    const onViewport = () => { if (usable()) applyViewport(); };
+    const onViewport = () => {
+        if (isMapCovered(cy)) viewportDirty = true;
+        else if (usable()) applyViewport();
+    };
+    const onPresentationResumed = () => { schedule(); scheduleLabelLayout(); };
     const onAdd = evt => {
         if (disposed) return;
         const node = evt.target;
@@ -501,6 +506,7 @@ export function initDeviceLabels(cy) {
     cy.on(nodeEvents, 'node', onNodeChange);
     cy.on('add remove data', 'edge', onEdgeChange);
     cy.on('snmp:display-changed', onSnmpDisplayChanged);
+    cy.on(PRESENTATION_RESUMED, onPresentationResumed);
     cy.on('destroy', onDestroy);
     container.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('pointerup', onPointerEnd, true);
@@ -533,6 +539,7 @@ export function initDeviceLabels(cy) {
             cy.off(nodeEvents, 'node', onNodeChange);
             cy.off('add remove data', 'edge', onEdgeChange);
             cy.off('snmp:display-changed', onSnmpDisplayChanged);
+            cy.off(PRESENTATION_RESUMED, onPresentationResumed);
             cy.off('destroy', onDestroy);
         } catch (e) { /* граф уже уничтожен */ }
         // Нативные подписи возвращаем только живому графу: иначе узлы остались бы

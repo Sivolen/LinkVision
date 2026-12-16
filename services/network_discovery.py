@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from models import Device, Link, Group, MapShape, Map, NetworkDiscoveryJob, NetworkDeviceIdentity, SnmpConfiguration, DeviceType, User, db
 from services import snmp_configuration, snmp_jobs
-from services.network_identity import consolidate, conflicting_identity, hardware_chassis, normalize_scope, resolve_links, strong_match, stable_key, port_key
+from services.network_identity import add_lldp_neighbors, consolidate, conflicting_identity, hardware_chassis, normalize_scope, resolve_links, strong_match, stable_key, port_key
 from services.network_scan import RequestLimiter, collect, enrich
 from services.notifications import emit_background
 
@@ -84,7 +84,7 @@ def profiles_for(settings):
         targets = settings.get("profile_ranges", {}).get(scope, settings["addresses"])
         permitted = [ip for ip in targets if any(ipaddress.ip_address(ip) in ipaddress.ip_network(net, strict=False) for net in allowed)]
         if not permitted:
-            raise ValueError("Profile has no targets in allowed SNMP networks")
+            continue
         device = SimpleNamespace(id=did, ips=[SimpleNamespace(ip_address=permitted[0])])
         override = SimpleNamespace(mode=row.mode, options={**row.options, "management_ip": ""},
                                    encrypted_secrets=row.encrypted_secrets) if row and scope != "global" else None
@@ -92,6 +92,8 @@ def profiles_for(settings):
         config.pop("target", None)
         config["_addresses"] = set(permitted)
         configs.append((scope, config))
+    if not configs and not settings["options"]["icmp"]:
+        raise ValueError("Profile has no targets in allowed SNMP networks")
     for i, (_, a) in enumerate(configs):
         for _, b in configs[i + 1:]:
             if a["context_name"] != b["context_name"] and a["_addresses"] & b["_addresses"]:
@@ -103,7 +105,7 @@ def inventory_revision(map_id):
     """Exclude monitoring samples; include geometry used by the layout preview."""
     if not map_id:
         return None
-    nodes = [(d.id, d.name, d.type_id, d.pos_x, d.pos_y, d.group_id,
+    nodes = [(d.id, d.name, d.type_id, float(d.pos_x or 0), float(d.pos_y or 0), d.group_id,
               sorted(ip.ip_address for ip in d.ips)) for d in Device.query.options(selectinload(Device.ips)).filter_by(map_id=map_id).order_by(Device.id)]
     edges = [(e.id, e.source_device_id, e.target_device_id, e.source_interface, e.target_interface, e.manual_route)
              for e in Link.query.filter_by(map_id=map_id).order_by(Link.id)]
@@ -163,6 +165,14 @@ def reconcile(devices, map_id):
                   if strong_match(row["identity"], identities[device_id].evidence)]
         # A known address is an inventory hint. Conflict in hardware forbids it.
         address_ids = set().union(*(ip_owners.get(ip["address"], set()) for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")))
+        if not strong and (chassis := hardware_chassis(row["identity"])):
+            by_chassis = identity_index.get(("chassis", chassis), set())
+            lldp_matches = {device_id for device_id in by_chassis
+                if identities[device_id].context == row["context"]
+                and (row.get("lldp_only") or identities[device_id].evidence.get("lldp_only"))
+                and not conflicting_identity(row["identity"], identities[device_id].evidence)}
+            if lldp_matches and (not address_ids or address_ids & lldp_matches):
+                strong = [by_id[device_id] for device_id in sorted(lldp_matches | address_ids)]
         matches = strong or [by_id[device_id] for device_id in sorted(address_ids)
             if (device_id not in identities and not row["context"] or device_id in identities
                 and identities[device_id].context == row["context"]
@@ -187,6 +197,8 @@ def reconcile(devices, map_id):
 
 def build_results(observations, settings, map_id):
     devices, conflicts = consolidate(observations, settings["options"]["merge"])
+    if settings["options"]["lldp"] and settings["options"]["build_links"]:
+        add_lldp_neighbors(devices, settings["options"]["max_devices"])
     preferred = set(settings.get("preferred", []))
     for device in devices:
         choices = [r for r in observations if r["ip"] in device["members"] and r.get("snmp")]
@@ -244,12 +256,21 @@ async def scan(settings, profiles, progress, cancelled):
     icmp_limit, snmp_limit = asyncio.Semaphore(min(4, options["workers"])), asyncio.Semaphore(options["workers"])
     observations, checked, queued = [], set(), set(settings["addresses"])
     deadline = time.monotonic() + options["duration"]
-    counters = dict(checked=0, reachable=0, snmp=0, errors=0, total=len(queued), devices=0, interfaces=0, address_results=[])
-    async def probe(ip):
-        row = await collect(ip, profiles, options, gate, icmp_limit, snmp_limit)
+    counters = dict(checked=0, reachable=0, snmp=0, icmp_only=0, snmp_only=0, both=0,
+                    errors=0, total=len(queued), devices=0, interfaces=0, address_results=[])
+    if options["snmp"] and not profiles:
+        counters["snmp_unavailable"] = True
+        counters["errors"] += 1
+    partial_icmp = {}
+    def remember_icmp(row):
+        partial_icmp[row["ip"]] = copy.deepcopy(row)
+    def record_probe(ip, row):
         counters["checked"] += 1
         counters["reachable"] += bool(row["icmp"])
         counters["snmp"] += bool(row["snmp"])
+        counters["both"] += bool(row["icmp"] and row["snmp"])
+        counters["icmp_only"] += bool(row["icmp"] and not row["snmp"])
+        counters["snmp_only"] += bool(row["snmp"] and not row["icmp"])
         counters["address_results"].append({key: row.get(key) for key in (
             "ip", "context", "icmp", "snmp", "attempts", "response_ms", "discovered_at")})
         counters["address_results"][-1]["ranges"] = settings.get("origins", {}).get(ip, [])
@@ -257,6 +278,11 @@ async def scan(settings, profiles, progress, cancelled):
             observations.append(row)
         else:
             counters["errors"] += len(row.get("errors", []))
+
+    async def probe(ip):
+        row = await collect(ip, profiles, {**options, "_on_icmp": remember_icmp}, gate, icmp_limit, snmp_limit)
+        partial_icmp.pop(ip, None)
+        record_probe(ip, row)
         return row
     async def bounded(items, operation):
         iterator = iter(items)
@@ -295,6 +321,10 @@ async def scan(settings, profiles, progress, cancelled):
         checked.update(targets)
         counters["stage"] = "identification"
         await bounded(targets, probe)
+        for ip, row in partial_icmp.items():
+            row["errors"].append("snmp-probe-interrupted")
+            record_probe(ip, row)
+        partial_icmp.clear()
         groups, _ = consolidate(observations, options["merge"])
         counters["devices"] = len(groups)
         counters["merged_addresses"] = len(observations) - len(groups)
@@ -431,6 +461,7 @@ def run(app, job_id):
             stopped = interrupted[0] or job.status == "cancelling"
             job.results = build_results(observations, settings, job.map_id)
             job.progress = {**counters, "stage": "complete", "devices": len(job.results["devices"]),
+                            "lldp_only": sum(bool(device.get("lldp_only")) for device in job.results["devices"]),
                             "links": len(job.results["links"]), "elapsed": round(time.monotonic() - started, 1)}
             job.status = "cancelled" if stopped else "completed_with_warnings" if counters["errors"] else "completed"
             job.updated_at = datetime.now()

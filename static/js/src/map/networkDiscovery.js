@@ -1,6 +1,7 @@
 import { createPreview } from './smartLayout/preview.js';
 import { relativeControl, controlPosition } from './linkGeometry.js';
 import { captureTopology } from './smartLayout/snapshot.js';
+import { setMapCovered } from './mapPresentation.js';
 
 export function initNetworkDiscovery(cy, mapId) {
     const modal = document.getElementById('snmpBatchModal');
@@ -22,6 +23,8 @@ export function initNetworkDiscovery(cy, mapId) {
     const active = job => ['queued', 'running', 'cancelling'].includes(job?.status);
     let joined, refreshing, starting = false, cancelling = false;
     let saving = false, tab = 'devices', jobEpoch = 0, searchTimer, detailId;
+    let setupRequested = false;
+    const dirtyPages = new Set(['devices', 'links']);
     const pages = { devices: 0, links: 0 }, pageSize = 25;
     const collator = new Intl.Collator(undefined, { numeric: true });
     const details = new Map();
@@ -65,15 +68,18 @@ export function initNetworkDiscovery(cy, mapId) {
         return data;
     };
     const invalidate = () => {
+        dirtyPages.add('links');
+        if (tab === 'import') updateSelectionSummary();
+        if (!layout && !worker) return;
         layout = null; field('import').disabled = true;
         field('canvas').hidden = field('preview-fit').hidden = true;
         field('preview-empty').hidden = false;
         clearTimeout(workerDeadline); worker?.terminate(); worker = null; generation++;
         field('preview').disabled = !canReview() || saving;
-        if (tab === 'import') updateSelectionSummary();
     };
     const options = {
-        icmp: [true, 'ICMP', 'ICMP'], snmp: [true, 'SNMP', 'SNMP'],
+        icmp: [true, 'Искать по ping (ICMP)', 'Discover by ping (ICMP)'],
+        snmp: [true, 'Опросить по SNMP', 'Query with SNMP'],
         snmp_without_icmp: [true, 'SNMP без ответа ICMP', 'Probe SNMP without ICMP'],
         additional_ips: [true, 'Дополнительные IP', 'Additional IP addresses'],
         merge: [true, 'Объединять подтверждённые адреса', 'Merge confirmed identities'],
@@ -96,7 +102,8 @@ export function initNetworkDiscovery(cy, mapId) {
     const controls = new Map();
     for (const [name, [value, ru, english]] of Object.entries(options)) {
         const label = document.createElement('label');
-        label.className = 'col-md-6 small';
+        const primary = name === 'icmp' || name === 'snmp';
+        label.className = primary ? 'small' : 'col-md-6 small';
         const input = document.createElement('input');
         input.type = typeof value === 'boolean' ? 'checkbox' : 'number';
         input.className = input.type === 'checkbox' ? 'form-check-input me-2' : 'form-control form-control-sm';
@@ -104,7 +111,7 @@ export function initNetworkDiscovery(cy, mapId) {
         else { input.value = value; input.min = 0; input.step = name.endsWith('timeout') ? '.1' : '1'; }
         label.append(input, document.createTextNode(t(ru, english)));
         controls.set(name, input);
-        field('options').append(label);
+        field(primary ? 'probe-options' : 'options').append(label);
     }
     const settings = () => ({ scope: field('scope').value, exclusions: field('exclusions').value,
         preferred_scope: field('preferred').value,
@@ -157,7 +164,7 @@ export function initNetworkDiscovery(cy, mapId) {
     const canReview = () => !reusable() && ['completed', 'completed_with_warnings', 'cancelled'].includes(current?.status)
         && Boolean(current.results?.devices?.length);
     const usableAddresses = row => row.ips.filter(ip => !ip.virtual && !ip.ambiguous && ip.selected !== false);
-    const needsAddress = row => field('new-map').checked || !row.existing_id;
+    const needsAddress = row => !row.lldp_only && (field('new-map').checked || !row.existing_id);
     const deviceEligible = row => row.match !== 'conflict' && (!needsAddress(row) || usableAddresses(row).length > 0);
     const textElement = (tag, text, className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
     function deviceDetails(id) {
@@ -236,8 +243,9 @@ export function initNetworkDiscovery(cy, mapId) {
         panel.replaceChildren(head, form, addressList, inventory, identity);
     }
     function renderDevices() {
+        dirtyPages.delete('devices');
         const body = field('devices');
-        body.replaceChildren();
+        const fragment = document.createDocumentFragment();
         for (const row of pageRows('devices', visibleDevices(), renderDevices)) {
             const tr = document.createElement('tr');
             const cells = Array.from({ length: 4 }, () => { const td = document.createElement('td'); tr.append(td); return td; });
@@ -247,28 +255,60 @@ export function initNetworkDiscovery(cy, mapId) {
             check.onchange = () => { row.selected = check.checked; invalidate(); }; cells[0].append(check);
             const button = textElement('button', row.name, 'discovery-device-name');
             button.type = 'button'; button.onclick = guarded(() => openDevice(row));
-            cells[1].append(button, textElement('div', row.primary_ip, 'small text-muted'));
+            cells[1].append(button, textElement('div', row.primary_ip || t('IP не получен', 'No reported IP'), 'small text-muted'));
             const type = types.find(value => value.id === row.type_id);
             cells[2].append(textElement('div', [row.vendor, row.model].filter(Boolean).join(' ') || '—'),
                 textElement('span', type?.name || t('Тип по умолчанию', 'Default type'), 'small text-muted'));
             const state = row.match === 'conflict' || deviceEligible(row) ? labels[row.match] : t('Нужен основной IP', 'Primary IP required');
             cells[3].append(textElement('span', state, 'discovery-state'),
-                textElement('div', [row.snmp ? 'SNMP' : 'ICMP', row.interface_count + ' IF', row.neighbor_count + ' LLDP/CDP'].join(' · '), 'small text-muted'));
-            body.append(tr);
+                textElement('div', [row.lldp_only && t('Только LLDP', 'LLDP only'), row.snmp && 'SNMP', row.icmp && 'ICMP',
+                    row.snmp && row.interface_count + ' IF', row.snmp && row.neighbor_count + ' LLDP/CDP']
+                    .filter(Boolean).join(' · '), 'small text-muted'));
+            fragment.append(tr);
         }
+        body.replaceChildren(fragment);
+    }
+    const hasResults = () => Boolean(current?.results?.devices?.length);
+    function updateScreen() {
+        const running = active(current), loading = Boolean(current && !current.status);
+        const screen = running || loading ? 'progress' : !setupRequested && hasResults() ? 'review' : 'setup';
+        const review = screen === 'review', importTab = review && tab === 'import';
+        if (modal.dataset.networkScreen !== screen) {
+            modal.dataset.networkScreen = screen;
+            field('body').scrollTop = 0;
+        }
+        field('screen-title').textContent = screen === 'progress' ? t('Ход поиска', 'Scan progress')
+            : review ? t('Результаты поиска', 'Scan results') : t('Новый поиск', 'New scan');
+        field('settings').hidden = screen !== 'setup';
+        field('results').hidden = !review;
+        field('run').hidden = screen !== 'progress' && !(review && current?.status === 'completed_with_warnings');
+        field('reuse-panel').hidden = !review || !reusable();
+        field('start').hidden = screen !== 'setup';
+        field('return-results').hidden = screen !== 'setup' || !hasResults();
+        field('scan-settings').hidden = !review;
+        field('cancel').hidden = !running;
+        field('continue').hidden = !review || importTab || !canReview();
+        field('preview').hidden = field('import').hidden = !importTab || !canReview();
+        const devices = current?.results?.devices?.length || 0;
+        const links = current?.results?.links?.length || 0;
+        field('footer-note').textContent = review ? t('Устройства', 'Devices') + ' ' + devices +
+            ' · ' + t('Связи', 'Links') + ' ' + links : running
+            ? t('Поиск продолжится после закрытия окна.', 'The scan continues after closing this window.') : '';
     }
     function renderProgress() {
         const progress = current?.progress || {};
         root.dataset.jobStatus = current?.status || '';
         field('refresh').disabled = !current || starting || saving || importing;
         field('history').disabled = starting || saving || importing;
-        field('run').hidden = !current;
         field('start').disabled = starting || saving || importing || active(current);
-        field('cancel').hidden = !active(current);
         field('cancel').disabled = cancelling || current?.status === 'cancelling';
+        updateScreen();
         if (!current) return;
         const entry = field('history').selectedOptions[0];
-        if (entry?.value === current.id && current.created_at) entry.textContent = historyLabel(current);
+        if (entry?.value === current.id && current.created_at) {
+            const label = historyLabel(current);
+            if (entry.textContent !== label) entry.textContent = label;
+        }
         const inventory = progress.stage === 'interfaces-neighbors';
         const identifying = progress.stage === 'identification';
         const stage = inventory ? t('Интерфейсы и соседи', 'Interfaces and neighbors')
@@ -286,6 +326,9 @@ export function initNetworkDiscovery(cy, mapId) {
             inventory ? `${done || 0}/${total || 0} ${t('устройств опрошено', 'devices processed')}`
                 : `${progress.checked || 0}/${progress.total || 0} IP`,
             `${progress.snmp || 0} SNMP`,
+            typeof progress.icmp_only === 'number' ? `${progress.icmp_only} ${t('только ICMP', 'ICMP only')}` : '',
+            progress.lldp_only ? `${progress.lldp_only} ${t('только LLDP', 'LLDP only')}` : '',
+            progress.snmp_unavailable ? t('Область вне настроенных профилей SNMP', 'Scope has no applicable SNMP profiles') : '',
             `${progress.interfaces || 0} ${t('интерфейсов', 'interfaces')}`,
             `${progress.links ?? progress.neighbors ?? 0} ${progress.links != null ? t('связей', 'links') : t('соседей', 'neighbors')}`,
             `${progress.errors || 0} ${t('ошибок', 'errors')}`,
@@ -317,6 +360,7 @@ export function initNetworkDiscovery(cy, mapId) {
         const skipped = devices.filter(row => row.selected && !deviceEligible(row)).length;
         const newDevices = selected.filter(row => field('new-map').checked || !row.existing_id);
         const selectedLinks = links.filter(link => link.selected && canSelectLink(link));
+        field('no-links').hidden = !selected.length || selectedLinks.length > 0;
         field('selection-summary').textContent = [
             t('Добавится устройств', 'New devices') + ' · ' + newDevices.length,
             t('Добавится связей', 'New links') + ' · ' + selectedLinks.length,
@@ -326,7 +370,8 @@ export function initNetworkDiscovery(cy, mapId) {
         return selectedLinks;
     }
     function renderLinks() {
-        field('links').replaceChildren();
+        dirtyPages.delete('links');
+        const fragment = document.createDocumentFragment();
         const links = current?.results?.links || [];
         const rows = shownLinks();
         const unresolved = current?.results?.unresolved_count || 0;
@@ -338,7 +383,7 @@ export function initNetworkDiscovery(cy, mapId) {
             warnings.limit_reason === 'duration-limit' || warnings.inventory_checked < warnings.inventory_total
                 ? t('Сбор завершён частично. Показаны доступные данные.', 'Collection was incomplete. Showing available data.') : '',
         ].filter(Boolean).join('   /   ');
-        if (!rows.length) field('links').append(textElement('p', links.length
+        if (!rows.length) fragment.append(textElement('p', links.length
             ? t('По этому фильтру связей нет.', 'No links match the filter.')
             : t('Связи не найдены. Проверьте LLDP/CDP и диагностику запуска.', 'No links found. Check LLDP/CDP and the run diagnostics.'), 'discovery-notice'));
         for (const link of pageRows('links', rows, renderLinks)) {
@@ -406,25 +451,26 @@ export function initNetworkDiscovery(cy, mapId) {
             const row = document.createElement('div');
             row.className = 'discovery-link';
             row.append(label); if (edit.hasChildNodes() && canReview() && !onTarget(link) && link.confidence !== 'logical-aggregate') row.append(edit);
-            field('links').append(row);
+            fragment.append(row);
         }
+        field('links').replaceChildren(fragment);
     }
     function showTab(name) {
         tab = name;
         root.dataset.resultTab = name;
+        updateScreen();
         root.querySelectorAll('[data-network-tab]').forEach(button =>
             button.setAttribute('aria-pressed', String(button.dataset.networkTab === name)));
         root.querySelectorAll('[data-network-section]').forEach(section =>
             { section.hidden = section.dataset.networkSection !== name; });
-        if (name === 'devices') renderDevices();
-        if (name === 'links') renderLinks();
+        if (name === 'devices' && dirtyPages.has(name)) renderDevices();
+        if (name === 'links' && dirtyPages.has(name)) renderLinks();
         if (name === 'import') { updateSelectionSummary(); if (layout) preview?.fit(); }
     }
     function render() {
-        renderProgress();
         deviceIndex = new Map((current?.results?.devices || []).map(row => [row.id, row]));
-        field('results').hidden = active(current) || !current?.results?.devices?.length;
-        field('reuse-panel').hidden = !reusable();
+        dirtyPages.add('devices'); dirtyPages.add('links');
+        renderProgress();
         field('reuse-text').textContent = current?.status === 'imported'
             ? t('Этот запуск уже импортирован. Откройте его результаты для повторной сверки с текущей картой.',
                 'This run was imported. Reuse its results to compare them with the current map.')
@@ -433,7 +479,6 @@ export function initNetworkDiscovery(cy, mapId) {
         field('preview').disabled = !canReview() || saving || Boolean(worker);
         field('repartition').disabled = !canReview() || saving;
         if (field('results').hidden) return;
-        field('settings').open = false;
         showTab(tab);
     }
     function scheduleRefresh() {
@@ -472,6 +517,11 @@ export function initNetworkDiscovery(cy, mapId) {
     function renderBindings() {
         const previous = new Map([...bindings].map(([key, input]) => [key, input.value]));
         bindings.clear(); field('profile-ranges').replaceChildren();
+        const names = [...field('profiles').selectedOptions].map(option => option.label);
+        field('profiles-summary').textContent = [
+            t('Профили SNMP', 'SNMP profiles'),
+            names.length === 1 ? names[0] : names.length || t('выберите профиль', 'choose a profile'),
+        ].join(' · ');
         for (const option of field('profiles').selectedOptions) {
             const label = document.createElement('label'); label.className = 'form-label d-block small';
             const input = document.createElement('textarea'); input.className = 'form-control form-control-sm'; input.rows = 2;
@@ -494,7 +544,9 @@ export function initNetworkDiscovery(cy, mapId) {
             defaultType.value = previous && types.some(type => String(type.id) === previous) ? previous : String(preferred?.id || '');
         }
         const chosen = new Set([...field('profiles').selectedOptions].map(option => option.value));
-        field('profiles').replaceChildren(...data.profiles.map(row => new Option(row.name, row.id, false, chosen.size ? chosen.has(row.id) : row.id === 'global')));
+        field('profiles').replaceChildren(...data.profiles.map(row => new Option(
+            row.id === 'global' ? t('Глобальный профиль', 'Global profile') : row.name,
+            row.id, false, chosen.size ? chosen.has(row.id) : row.id === 'global')));
         renderBindings();
         field('history').replaceChildren(new Option(t('Выберите запуск', 'Choose a discovery'), ''),
             ...data.jobs.map(row => new Option(historyLabel(row), row.id)));
@@ -509,8 +561,9 @@ export function initNetworkDiscovery(cy, mapId) {
         if (active(current)) throw Error(t('Дождитесь завершения обнаружения', 'Wait for discovery to finish'));
         const devices = current.results.devices.map(row => {
             const usable = usableAddresses(row);
-            const primary = !needsAddress(row) || usable.some(ip => ip.address === row.primary_ip) ? row.primary_ip : usable[0]?.address;
-            return { id: row.id, name: row.name, primary_ip: primary || row.primary_ip,
+            const primary = row.existing_id && !field('new-map').checked || usable.some(ip => ip.address === row.primary_ip)
+                ? row.primary_ip : usable[0]?.address || (row.lldp_only ? '' : row.primary_ip);
+            return { id: row.id, name: row.name, primary_ip: primary,
                 type_id: row.type_id || defaultTypeId(), selected: row.selected && deviceEligible(row),
                 ips: row.ips.filter(ip => ip.selected !== false).map(ip => ip.address) };
         });
@@ -524,6 +577,7 @@ export function initNetworkDiscovery(cy, mapId) {
         });
         current.results = data.results;
         deviceIndex = new Map(data.results.devices.map(row => [row.id, row]));
+        dirtyPages.add('devices'); dirtyPages.add('links');
     }
     async function calculate() {
         if (starting || saving || worker || importing) return;
@@ -569,6 +623,9 @@ export function initNetworkDiscovery(cy, mapId) {
             field('preview-empty').hidden = true;
             preview ||= createPreview(field('canvas'));
             preview.present(graph, result);
+            if (window.matchMedia('(max-width: 800px)').matches) {
+                field('preview-frame').scrollIntoView({ block: 'nearest' });
+            }
             field('import').disabled = false;
         };
         if (!newMap && !current.results.devices.some(row => row.selected && !row.existing_id)) {
@@ -638,6 +695,7 @@ export function initNetworkDiscovery(cy, mapId) {
         modal.querySelectorAll('[data-network-mode]').forEach(mode => mode.setAttribute('aria-pressed', String(mode === button)));
         root.hidden = !network;
         modal.classList.toggle('discovery-workspace', network);
+        if (modal.classList.contains('show')) setMapCovered(cy, network);
         modal.querySelector('[data-network-neighbors]').hidden = network;
         modal.querySelector('.modal-footer').hidden = network;
         if (network) { if (!metadataLoaded) await history(); if (active(current)) await refresh(); if (layout) preview?.fit(); } else clearTimeout(timer);
@@ -672,6 +730,7 @@ export function initNetworkDiscovery(cy, mapId) {
             field(key).closest('details').open = false;
         }
         current = job;
+        setupRequested = false;
         invalidate();
         pages.devices = pages.links = 0;
         tab = 'devices';
@@ -681,9 +740,16 @@ export function initNetworkDiscovery(cy, mapId) {
         render();
     }
     field('scan-settings').addEventListener('click', () => {
-        field('settings').open = !field('settings').open;
-        if (field('settings').open) field('scope').focus();
+        setupRequested = true;
+        status('');
+        updateScreen();
+        field('scope').focus({ preventScroll: true });
     }, events);
+    field('return-results').addEventListener('click', () => {
+        setupRequested = false;
+        render();
+    }, events);
+    field('continue').addEventListener('click', () => showTab('import'), events);
     field('reuse').addEventListener('click', guarded(async () => {
         if (!reusable() || saving || importing) return;
         saving = field('reuse').disabled = true;
@@ -697,6 +763,11 @@ export function initNetworkDiscovery(cy, mapId) {
     }), events);
     field('start').addEventListener('click', guarded(async () => {
         if (starting || saving || importing || active(current)) return;
+        if (!field('scope').value.trim()) {
+            field('scope').focus();
+            status(t('Введите подсеть, диапазон или IP-адрес.', 'Enter a subnet, range or IP address.'));
+            return;
+        }
         starting = true;
         renderProgress();
         field('preview').disabled = field('import').disabled = true;
@@ -704,7 +775,6 @@ export function initNetworkDiscovery(cy, mapId) {
             const job = await request('jobs', 'POST', { ...settings(), map_id: mapId });
             showJob(job);
             field('history').add(new Option(historyLabel(job), job.id, true, true));
-            field('settings').open = false;
             status('');
             scheduleRefresh();
         } finally {
@@ -729,6 +799,7 @@ export function initNetworkDiscovery(cy, mapId) {
     }), events);
     field('history').addEventListener('change', guarded(async () => {
         clearTimeout(timer);
+        field('history-panel').open = false;
         status('');
         const id = field('history').value;
         showJob(id ? { id } : undefined);
@@ -752,7 +823,8 @@ export function initNetworkDiscovery(cy, mapId) {
                     notObserved: full.results.not_observed, progress,
                     errors: (full.results.observations || []).filter(row => row.errors?.length)
                         .map(row => ({ ip: row.ip, reasons: row.errors })) }, null, 2);
-            if (key === 'diagnostics') field('partitions').value = full.results.devices.map(row => row.members.join(' ')).join('\n');
+            if (key === 'diagnostics') field('partitions').value = full.results.devices.filter(row => row.members.length)
+                .map(row => row.members.join(' ')).join('\n');
         }), events);
     }
     field('repartition').addEventListener('click', guarded(async () => {
@@ -766,7 +838,9 @@ export function initNetworkDiscovery(cy, mapId) {
         ['link-search', 'links', renderLinks], ['link-filter', 'links', renderLinks]]) {
         field(name).addEventListener('input', () => {
             clearTimeout(searchTimer);
-            searchTimer = setTimeout(() => { pages[page] = 0; if (tab === page) renderPage(); }, 120);
+            pages[page] = 0;
+            dirtyPages.add(page);
+            searchTimer = setTimeout(() => { if (tab === page && dirtyPages.has(page)) renderPage(); }, 120);
         }, events);
     }
     for (const [name, selected] of [['select-all', true], ['deselect', false]]) field(name).addEventListener('click', () => {
@@ -806,12 +880,29 @@ export function initNetworkDiscovery(cy, mapId) {
             window.location.assign('/map/' + result.map_id);
         } finally { importing = false; renderProgress(); if (layout) field('import').disabled = false; }
     }), events);
-    const socketUpdate = data => { if (data.id === current?.id && active(current) && modal.classList.contains('show')) guarded(refresh)(); };
+    const socketUpdate = data => {
+        if (data.id !== current?.id || !active(current) || root.hidden || !modal.classList.contains('show')) return;
+        if (!active(data) || !data.progress) { guarded(refresh)(); return; }
+        current = { ...current, status: data.status, progress: data.progress };
+        renderProgress();
+        scheduleRefresh();
+    };
     const reconnect = () => { joined = null; if (current && !root.hidden) guarded(refresh)(); };
     window.socket?.on('network_discovery_progress', socketUpdate);
     window.socket?.on('connect', reconnect);
-    modal.addEventListener('hidden.bs.modal', () => { clearTimeout(timer); timer = null; if (worker) invalidate(); }, events);
-    modal.addEventListener('shown.bs.modal', guarded(async () => { if (!root.hidden) { if (current) await refresh(); else await history(); } }), events);
-    return () => { controller.abort(); clearTimeout(timer); clearTimeout(searchTimer); invalidate(); preview?.destroy();
+    modal.addEventListener('show.bs.modal', () => { if (!root.hidden) setMapCovered(cy, true); }, events);
+    modal.addEventListener('hidden.bs.modal', () => {
+        setMapCovered(cy, false);
+        clearTimeout(timer); timer = null;
+        if (worker) invalidate();
+    }, events);
+    modal.addEventListener('shown.bs.modal', guarded(async () => {
+        if (root.hidden) return;
+        setMapCovered(cy, true);
+        if (current) await refresh();
+        else if (!metadataLoaded) await history();
+    }), events);
+    updateScreen();
+    return () => { setMapCovered(cy, false); controller.abort(); clearTimeout(timer); clearTimeout(searchTimer); invalidate(); preview?.destroy();
         window.socket?.off('network_discovery_progress', socketUpdate); window.socket?.off('connect', reconnect); };
 }

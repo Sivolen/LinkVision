@@ -1,5 +1,6 @@
 // pulse.js – пульсация для down (красная) и partial (жёлтая) с таймаутом 30 секунд
 import { isWheelZoomActive } from './modes.js';
+import { isMapCovered } from './mapPresentation.js';
 let pulsingNodes = new Map(); // id -> { type, timeoutId }
 let pulseInterval = null;
 let pulsePhase = 0;
@@ -84,7 +85,7 @@ export function addPulsingNode(cy, node, type = 'down') {
         pulseInterval = setInterval(() => {
             // При навигации каждый bypass-style вызывает лишний redraw canvas.
             // Пульсация продолжится с текущей фазы сразу после жеста.
-            if (isViewportBusy(cy)) return;
+            if (isMapCovered(cy) || isViewportBusy(cy)) return;
             pulsePhase += pulseStep;
             if (pulsePhase > 1) pulsePhase -= 2;
             const opacity = minOpacity + (maxOpacity - minOpacity) * (0.5 + 0.5 * Math.sin(pulsePhase * Math.PI));

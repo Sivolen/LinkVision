@@ -15,6 +15,8 @@ export function initSnmpBatch(cy,mapId) {
     let busy=false;
     const buttons=new Map();
     const scope=field('scope'),start=field('start'),cancel=field('cancel'),status=field('status');
+    const networkTab = root.querySelector('[data-network-mode="network"]');
+    const neighborsTab = root.querySelector('[data-network-mode="neighbors"]');
     document.getElementById('snmpBatchTitle').textContent=t('Обнаружение топологии','Topology discovery');
     open.querySelector('[data-snmp-batch-menu]').textContent=t('Обнаружение топологии…','Discover topology…');
     field('scope-label').textContent=t('Область поиска','Discovery scope');
@@ -78,12 +80,23 @@ export function initSnmpBatch(cy,mapId) {
         }catch(error){if(token===generation && readId===sequence && visible)status.textContent=error.message;}
         if(token===generation && readId===sequence && visible && active(current?.status))timer=setTimeout(()=>refresh(token),2000);
     };
-    open.addEventListener('click',()=>{
+    function openNeighbors() {
         generation++;visible=true;id=null;current=null;busy=false;
         selected=selectedVisibleDevices(cy).map(node=>Number(node.id()));
         scope.options[0].disabled=!selected.length;scope.value=selected.length?'selected':'all';
-        render(null);window.bootstrap.Modal.getOrCreateInstance(root).show();refresh(generation);
+        render(null);
+        refresh(generation);
+    }
+    function pauseNeighbors() {
+        visible=false;generation++;clearTimeout(timer);timer=null;
+    }
+    open.addEventListener('click',()=>{
+        if (networkTab) networkTab.click();
+        else openNeighbors();
+        window.bootstrap.Modal.getOrCreateInstance(root).show();
     },options);
+    neighborsTab?.addEventListener('click', () => { if (!visible) openNeighbors(); }, options);
+    networkTab?.addEventListener('click', pauseNeighbors, options);
     scope.addEventListener('change',preview,options);
     start.addEventListener('click',async()=>{
         const token=generation;busy=true;preview();
@@ -100,7 +113,7 @@ export function initSnmpBatch(cy,mapId) {
         catch(error){if(token===generation)status.textContent=error.message;}
         finally{cancel.disabled=false;}
     },options);
-    root.addEventListener('hidden.bs.modal',()=>{visible=false;generation++;clearTimeout(timer);timer=null;},options);
+    root.addEventListener('hidden.bs.modal',pauseNeighbors,options);
     const changed=data=>{if(visible && Number(data.map_id)===Number(mapId) && !timer)timer=setTimeout(()=>refresh(generation),250);};
     const reconnect=()=>changed({map_id:mapId});
     window.socket?.on('snmp_discovery_batch_updated',changed);window.socket?.on('connect',reconnect);

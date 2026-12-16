@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from services import snmp_discovery, snmp_interfaces
 from services.snmp_client import SYSTEM_OIDS, PollSession, SnmpWalkError, request
 from services.network_identity import address, clean_identifier
+from services.windows_icmp import WindowsIcmpError
 
 ENTITY = "1.3.6.1.2.1.47.1.1.1.1"
 IP_ADDRESS = "1.3.6.1.2.1.4.34.1"
@@ -105,17 +106,24 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
     row = dict(ip=ip, icmp=False, snmp=False, interfaces=[], addresses=[], neighbors=[], errors=[],
                context="", identity={}, discovered_at=time.time(), attempts=0)
     if options["icmp"]:
-        from services.monitor import ping_host
+        from services.monitor import ping_host, _ping_host_subprocess
         async with icmp_semaphore:
             # The executor is supplied by the job and bounded to the ICMP limit.
             samples, attempts = [], 0
             for _ in range(options["icmp_attempts"]):
                 await gate.wait()
-                values, count = await asyncio.to_thread(ping_host, ip, 1, options["icmp_timeout"])
+                try:
+                    values, count = await asyncio.to_thread(ping_host, ip, 1, options["icmp_timeout"])
+                except (WindowsIcmpError, OSError):
+                    values, count = await asyncio.to_thread(_ping_host_subprocess, ip, 1, options["icmp_timeout"])
+                    if not values:
+                        row["errors"].append("icmp-probe-unavailable")
                 samples.extend(values)
                 attempts += count
         row.update(icmp=bool(samples), attempts=attempts, response_ms=min(samples) if samples else None)
-    if not options["snmp"] or not row["icmp"] and not options["snmp_without_icmp"]:
+        if options.get("_on_icmp"):
+            options["_on_icmp"](row)
+    if not options["snmp"] or options["icmp"] and not row["icmp"] and not options["snmp_without_icmp"]:
         return row
     async with snmp_semaphore:
         for scope, config in profiles:
