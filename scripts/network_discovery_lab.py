@@ -49,8 +49,10 @@ async def collect(ip, *args):
     return row
 
 async def enrich(row, *args):
+    if size == 100:
+        await asyncio.sleep(.35)
     i = int(ipaddress.ip_address(row['ip'])) - int(base_ip) + 1; i = 1 if size == 8 and i == 9 else i
-    row['interfaces'] = [dict(if_index=p, name='Gi0/' + str(p), description='', alias='', mac='', if_type=6, oper_status=1, admin_status=1, speed_bps=1000000000) for p in range(1, 5 if size > 8 else 9)]
+    row['interfaces'] = [dict(if_index=p, name='Gi0/' + str(p), description='', alias='', mac='', if_type=6, oper_status=1, admin_status=1, speed_bps=1000000000) for p in range(1, 49 if size == 100 else 5 if size > 8 else 9)]
     row['addresses'] = [dict(address=ip_for(i), virtual=False, interface='Vlan1')]
     if size == 8 and i == 1:
         row['addresses'].append(dict(address=ip_for(9), virtual=False, interface='Loopback0'))

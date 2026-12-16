@@ -93,6 +93,15 @@ def jobs():
 @network_discovery_bp.route("/network-discovery/jobs/<job_id>", methods=["GET", "DELETE", "PATCH"])
 @login_required
 def job(job_id):
+    if request.method == "GET" and request.args.get("summary") == "1":
+        row = NetworkDiscoveryJob.query.with_entities(
+            NetworkDiscoveryJob.id, NetworkDiscoveryJob.owner_id, NetworkDiscoveryJob.status,
+            NetworkDiscoveryJob.progress, NetworkDiscoveryJob.error,
+        ).filter_by(id=job_id).first()
+        if not row or not authorized(row):
+            return jsonify(error="Discovery not found"), 404
+        return jsonify(id=row.id, status=row.status, error=row.error,
+                       progress={key: value for key, value in row.progress.items() if key != "address_results"})
     row = db.session.get(NetworkDiscoveryJob, job_id)
     if not row or not authorized(row):
         return jsonify(error="Discovery not found"), 404

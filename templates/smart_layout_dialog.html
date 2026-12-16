@@ -1,4 +1,4 @@
-<dialog id="smartLayoutDialog" class="smart-layout-dialog" aria-labelledby="smartLayoutTitle"
+<dialog id="smartLayoutDialog" class="smart-layout-dialog map-workflow" aria-labelledby="smartLayoutTitle"
         data-worker="{{ url_for('static', filename='js/dist/layout-worker.min.js', v=asset_version) }}"
         data-title="{{ _('Автоматическая расстановка') }}"
         data-working="{{ _('Расчёт раскладки…') }}"
@@ -71,7 +71,7 @@
     <header class="smart-layout-header">
         <i class="fas fa-project-diagram smart-layout-icon" aria-hidden="true"></i>
         <h2 id="smartLayoutTitle">{{ _('Автоматическая расстановка') }}</h2>
-        <button type="button" class="toolbar-btn" data-layout="close" aria-label="{{ _('Закрыть') }}"><i class="fas fa-times" aria-hidden="true"></i></button>
+        <button type="button" class="btn-close" data-layout="close" aria-label="{{ _('Закрыть') }}"></button>
     </header>
     <div class="smart-layout-body">
         <fieldset class="smart-layout-options" data-layout="settings">
@@ -169,7 +169,7 @@
         </div>
     </footer>
 </dialog>
-<aside id="smartLayoutPicker" class="smart-layout-picker" aria-label="{{ _('Выделение для расстановки') }}" hidden>
+<aside id="smartLayoutPicker" class="smart-layout-picker map-workflow" aria-label="{{ _('Выделение для расстановки') }}" hidden>
     <div>
         <strong>{{ _('Выделение для расстановки') }}</strong>
         <p>{{ _('Потяните рамку с пустого места карты или щёлкните группу либо устройство. Shift добавляет объекты к выделению.') }}</p>

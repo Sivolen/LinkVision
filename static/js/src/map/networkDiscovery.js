@@ -16,22 +16,38 @@ export function initNetworkDiscovery(cy, mapId) {
         confirmed: t('Подтверждено', 'Confirmed'), observed: t('Обнаружено', 'Observed'), manual: t('Вручную', 'Manual') };
     const controller = new AbortController(), events = { signal: controller.signal };
     const active = job => ['queued', 'running', 'cancelling'].includes(job?.status);
-    let joined, refreshing = false;
-    let current, timer, types = [], worker, preview, layout, importing = false, generation = 0;
+    let joined, refreshing, starting = false, cancelling = false;
+    let saving = false, tab = 'devices', jobEpoch = 0;
+    const pages = { devices: 0, links: 0 }, pageSize = 25;
+    let current, timer, types = [], worker, workerDeadline, preview, layout, importing = false, generation = 0;
     if (!cy) {
         field('new-map').checked = true; field('new-map').disabled = true; field('layout').value = 'full';
     }
-    const status = text => { field('status').textContent = text; };
+    const status = text => {
+        field('status').textContent = text;
+        field('import-status').textContent = text;
+    };
     const key = `linkvision:network-discovery:${window.currentUserId}:${mapId}`;
+    const historyLabel = job => {
+        const date = new Date(job.created_at);
+        const time = Number.isFinite(date.getTime()) ? date.toLocaleString(en ? 'en-GB' : 'ru-RU') : job.created_at;
+        return `${time} · ${labels[job.status] || job.status}`;
+    };
     const request = async (path = '', method = 'GET', body) => {
         const response = await fetch('/api/network-discovery/' + path, { method, signal: controller.signal,
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || '' },
             ...(body && { body: JSON.stringify(body) }) });
-        const data = await response.json();
+        const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null;
+        if (!data) throw Error(t('Сервер не вернул данные Discovery. Проверьте подключение и вход в систему.',
+            'The server did not return discovery data. Check your connection and sign-in.'));
         if (!response.ok) throw Error(data.error || t('Ошибка запроса', 'Request failed'));
         return data;
     };
-    const invalidate = () => { layout = null; field('import').disabled = true; worker?.terminate(); worker = null; generation++; };
+    const invalidate = () => {
+        layout = null; field('import').disabled = true;
+        clearTimeout(workerDeadline); worker?.terminate(); worker = null; generation++;
+        field('preview').disabled = !canReview() || saving;
+    };
     const options = {
         icmp: [true, 'ICMP', 'ICMP'], snmp: [true, 'SNMP', 'SNMP'],
         snmp_without_icmp: [true, 'SNMP без ответа ICMP', 'Probe SNMP without ICMP'],
@@ -83,16 +99,39 @@ export function initNetworkDiscovery(cy, mapId) {
     };
     function visibleDevices() {
         const term = field('search').value.toLowerCase();
-        return (current.results?.devices || []).filter(row => [row.name, ...row.ips.map(ip => ip.address)].join(' ').toLowerCase().includes(term))
+        return (current?.results?.devices || []).filter(row => [row.name, ...row.ips.map(ip => ip.address)].join(' ').toLowerCase().includes(term))
             .sort((a, b) => String(a[field('sort').value] || '').localeCompare(String(b[field('sort').value] || ''), undefined, { numeric: true }));
     }
+    function pageRows(name, rows, repaint) {
+        const container = root.querySelector(`[data-network-pages="${name}"]`);
+        container.replaceChildren();
+        const count = Math.ceil(rows.length / pageSize);
+        pages[name] = Math.max(0, Math.min(pages[name], count - 1));
+        if (count > 1) {
+            for (const [direction, title] of [[-1, t('Назад', 'Previous')], [1, t('Далее', 'Next')]]) {
+                const button = document.createElement('button');
+                button.type = 'button'; button.className = 'btn btn-sm btn-outline-secondary';
+                button.textContent = title;
+                button.disabled = pages[name] + direction < 0 || pages[name] + direction >= count;
+                button.addEventListener('click', () => { pages[name] += direction; repaint(); });
+                container.append(button);
+            }
+            const location = document.createElement('span');
+            location.textContent = `${pages[name] + 1} / ${count}`;
+            container.insertBefore(location, container.lastChild);
+        }
+        const offset = pages[name] * pageSize;
+        return rows.slice(offset, offset + pageSize);
+    }
+    const canReview = () => ['completed', 'completed_with_warnings', 'cancelled'].includes(current?.status)
+        && Boolean(current.results?.devices?.length);
     function renderDevices() {
         const body = field('devices');
         body.replaceChildren();
-        for (const row of visibleDevices()) {
+        for (const row of pageRows('devices', visibleDevices(), renderDevices)) {
             const tr = document.createElement('tr');
             const cells = Array.from({ length: 4 }, () => { const td = document.createElement('td'); tr.append(td); return td; });
-            const check = document.createElement('input'); check.type = 'checkbox'; check.checked = row.selected; check.disabled = row.match === 'conflict';
+            const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'form-check-input'; check.checked = row.selected; check.disabled = row.match === 'conflict';
             check.addEventListener('change', () => { row.selected = check.checked; invalidate(); }); cells[0].append(check);
             const name = document.createElement('input'); name.className = 'form-control form-control-sm'; name.value = row.name; name.maxLength = 64; name.disabled = Boolean(row.existing_id);
             name.addEventListener('input', () => { row.name = name.value; invalidate(); });
@@ -104,7 +143,7 @@ export function initNetworkDiscovery(cy, mapId) {
             summary.textContent = t('Все адреса и идентификаторы', 'Addresses and identity'); detail.append(summary);
             for (const entry of row.ips) {
                 const label = document.createElement('label'); label.className = 'd-block small';
-                const selected = document.createElement('input'); selected.type = 'checkbox'; selected.checked = entry.selected !== false;
+                const selected = document.createElement('input'); selected.type = 'checkbox'; selected.className = 'form-check-input'; selected.checked = entry.selected !== false;
                 selected.addEventListener('change', () => { entry.selected = selected.checked; invalidate(); });
                 label.append(selected, document.createTextNode(' ' + entry.address + ' ' + (entry.interface || '') + (entry.virtual ? ' [virtual]' : entry.ambiguous ? ' [ambiguous]' : '')));
                 detail.append(label);
@@ -123,28 +162,54 @@ export function initNetworkDiscovery(cy, mapId) {
                     p.oper_status, p.speed_bps].filter(value => value != null).join(' · ')).join('\n');
                 inventory.append(text);
             }); cells[3].append(inventory);
+            if (!canReview()) tr.querySelectorAll('input, select').forEach(input => { input.disabled = true; });
             body.append(tr);
         }
     }
-    function render() {
-        const progress = current.progress || {};
-        root.dataset.jobStatus = current.status;
-        status([labels[current.status] || current.status, progress.stage || '', `${progress.checked || 0}/${progress.total || 0} IP`,
-            `${progress.devices || 0} ${t('устройств', 'devices')}`, `${progress.links || 0} ${t('связей', 'links')}`,
-            `${progress.errors || 0} ${t('ошибок', 'errors')}`, current.error || ''].filter(Boolean).join(' · '));
+    function renderProgress() {
+        const progress = current?.progress || {};
+        root.dataset.jobStatus = current?.status || '';
+        field('refresh').disabled = !current || starting || saving || importing;
+        field('history').disabled = starting || saving || importing;
+        field('run').hidden = !current;
+        field('start').disabled = starting || active(current);
         field('cancel').hidden = !active(current);
-        field('preview').disabled = active(current) || ['imported', 'failed'].includes(current.status);
-        field('repartition').disabled = active(current) || current.status === 'imported';
-        field('progress').max = progress.total || 1; field('progress').value = progress.checked || 0;
-        field('results').hidden = !current.results?.devices?.length;
-        renderDevices();
-        field('devices').querySelectorAll('input, select').forEach(input => { input.disabled ||= active(current) || current.status === 'imported'; });
+        field('cancel').disabled = cancelling || current?.status === 'cancelling';
+        if (!current) return;
+        const entry = field('history').selectedOptions[0];
+        if (entry?.value === current.id && current.created_at) entry.textContent = historyLabel(current);
+        const inventory = progress.stage === 'interfaces-neighbors';
+        const identifying = progress.stage === 'identification';
+        const stage = inventory ? t('Интерфейсы и соседи', 'Interfaces and neighbors')
+            : identifying ? t('Проверка IP и определение устройств', 'Probing IPs and identifying devices')
+            : progress.stage === 'identity-links' ? t('Построение топологии', 'Building topology') : '';
+        field('stage').textContent = [labels[current.status] || current.status, stage].filter(Boolean).join(' · ');
+        const total = inventory ? progress.inventory_total : progress.total;
+        const done = inventory ? progress.inventory_checked : progress.checked;
+        const bar = field('progress');
+        bar.hidden = !active(current);
+        bar.max = total || 1;
+        if (active(current) && (!current.progress?.stage || !total || progress.stage === 'identity-links')) bar.removeAttribute('value');
+        else bar.value = done || 0;
+        field('counters').textContent = [
+            inventory ? `${done || 0}/${total || 0} ${t('устройств опрошено', 'devices processed')}`
+                : `${progress.checked || 0}/${progress.total || 0} IP`,
+            `${progress.snmp || 0} SNMP`,
+            `${progress.interfaces || 0} ${t('интерфейсов', 'interfaces')}`,
+            `${progress.links ?? progress.neighbors ?? 0} ${progress.links != null ? t('связей', 'links') : t('соседей', 'neighbors')}`,
+            `${progress.errors || 0} ${t('ошибок', 'errors')}`,
+            typeof progress.elapsed === 'number' ? `${Math.floor(progress.elapsed)} ${t('с', 's')}` : '',
+        ].filter(Boolean).join(' · ');
+    }
+    function renderLinks() {
         field('links').replaceChildren();
-        for (const link of current.results?.links || []) {
+        const links = current?.results?.links || [];
+        const names = new Map((current?.results?.devices || []).map(d => [d.id, d.name]));
+        if (!links.length) field('links').textContent = t('Связи не обнаружены.', 'No links found.');
+        for (const link of pageRows('links', links, renderLinks)) {
             const label = document.createElement('label'); label.className = 'd-block small mb-1';
-            const check = document.createElement('input'); check.type = 'checkbox'; check.checked = link.selected; check.disabled = link.confidence === 'incomplete';
+            const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'form-check-input'; check.checked = link.selected; check.disabled = !canReview() || link.confidence === 'incomplete';
             check.addEventListener('change', () => { link.selected = check.checked; invalidate(); });
-            const names = new Map(current.results.devices.map(d => [d.id, d.name]));
             label.append(check, document.createTextNode(` ${names.get(link.source)} · ${link.source_interface} ↔ ${names.get(link.target)} · ${link.target_interface} · ${link.protocols.join('/')} · ${link.confidence}`));
             const edit = document.createElement('details'), summary = document.createElement('summary');
             summary.textContent = t('Проверить интерфейсы', 'Review interfaces'); edit.append(summary);
@@ -154,33 +219,65 @@ export function initNetworkDiscovery(cy, mapId) {
                 input.addEventListener('change', () => { link[side + '_interface'] = input.value; link.edited = true; link.confirm = false; invalidate(); });
                 edit.append(input);
             }
-            const confirm = document.createElement('label'), accept = document.createElement('input'); accept.type = 'checkbox'; accept.checked = link.confirm === true;
+            const confirm = document.createElement('label'), accept = document.createElement('input'); accept.type = 'checkbox'; accept.className = 'form-check-input'; accept.checked = link.confirm === true;
             accept.addEventListener('change', () => { link.confirm = accept.checked; invalidate(); });
             confirm.append(accept, document.createTextNode(t(' Подтверждаю соответствие портов', ' Confirm port mapping'))); edit.append(confirm);
-            field('links').append(label, edit);
+            const row = document.createElement('div');
+            row.className = 'discovery-link';
+            if (!canReview()) edit.querySelectorAll('input').forEach(input => { input.disabled = true; });
+            row.append(label, edit); field('links').append(row);
         }
-        field('diagnostics').textContent = JSON.stringify({ conflicts: current.results?.conflicts || [],
-            unresolved: current.results?.unresolved || [], notObserved: current.results?.not_observed || [],
-            errors: (current.results?.observations || []).filter(row => row.errors?.length).map(row => ({ ip: row.ip, reasons: row.errors })), progress }, null, 2);
-        field('addresses').textContent = (progress.address_results || []).map(row =>
-            [row.ip, row.context || 'default', row.icmp ? 'ICMP OK' : 'ICMP —', row.snmp ? 'SNMP OK' : 'SNMP —',
-                row.response_ms != null ? row.response_ms + ' ms' : '', (row.ranges || []).join(', ')].join(' · ')).join('\n');
-        field('partitions').value = (current.results?.devices || []).map(row => row.members.join(' ')).join('\n');
     }
-    async function refresh() {
-        if (!current || refreshing) return;
-        refreshing = true; clearTimeout(timer);
+    function showTab(name) {
+        tab = name;
+        root.querySelectorAll('[data-network-tab]').forEach(button =>
+            button.setAttribute('aria-pressed', String(button.dataset.networkTab === name)));
+        root.querySelectorAll('[data-network-section]').forEach(section =>
+            { section.hidden = section.dataset.networkSection !== name; });
+        if (name === 'devices') renderDevices();
+        if (name === 'links') renderLinks();
+        if (name === 'import') preview?.fit();
+    }
+    function render() {
+        renderProgress();
+        field('results').hidden = active(current) || !current?.results?.devices?.length;
+        field('preview').disabled = !canReview() || saving || Boolean(worker);
+        field('repartition').disabled = !canReview() || saving;
+        if (field('results').hidden) return;
+        showTab(tab);
+        field('partitions').value = current.results.devices.map(row => row.members.join(' ')).join('\n');
+    }
+    function scheduleRefresh() {
+        clearTimeout(timer);
+        if (active(current) && !root.hidden && modal.classList.contains('show')) {
+            timer = setTimeout(guarded(refresh), 2000);
+        }
+    }
+    async function refresh(details = false) {
+        if (!current || starting || saving || cancelling || importing || refreshing === jobEpoch) return;
+        const epoch = jobEpoch, id = current.id;
+        refreshing = epoch;
+        clearTimeout(timer);
         try {
-            const updated = await request('jobs/' + current.id);
-            if (layout && layout.revision !== updated.results?.revision) invalidate();
-            current = updated;
-            if (joined !== current.id && window.socket?.connected) {
-                window.socket.emit('join_room', 'network-discovery:' + current.id); joined = current.id;
+            const path = 'jobs/' + id;
+            let updated = await request(details ? path : path + '?summary=1');
+            if (!active(updated) && !details && (active(current) || !current.results)) updated = await request(path);
+            if (epoch !== jobEpoch) return;
+            if (layout && updated.results && layout.revision !== updated.results.revision) invalidate();
+            const wasActive = active(current);
+            current = { ...current, ...updated };
+            if (joined !== id && window.socket?.connected) {
+                window.socket.emit('join_room', 'network-discovery:' + id); joined = id;
             }
-            render();
+            if (wasActive && !active(current)) {
+                if (current.error) status(current.error);
+                else if (!current.results?.devices?.length) status(t('Устройства не найдены.', 'No devices found.'));
+            }
+            if (updated.results) render();
+            else renderProgress();
         } finally {
-            refreshing = false;
-            if (active(current) && modal.classList.contains('show')) timer = setTimeout(guarded(refresh), 2000);
+            if (refreshing === epoch) refreshing = undefined;
+            if (epoch === jobEpoch) scheduleRefresh();
         }
     }
     function renderBindings() {
@@ -198,13 +295,16 @@ export function initNetworkDiscovery(cy, mapId) {
     async function history() {
         const data = await request('jobs');
         types = data.types;
-        field('profiles').replaceChildren(...data.profiles.map(row => new Option(row.name, row.id, row.id === 'global', row.id === 'global')));
+        const chosen = new Set([...field('profiles').selectedOptions].map(option => option.value));
+        field('profiles').replaceChildren(...data.profiles.map(row => new Option(row.name, row.id, false, chosen.size ? chosen.has(row.id) : row.id === 'global')));
         renderBindings();
-        field('history').replaceChildren(new Option(t('Выберите запуск', 'Choose a discovery'), ''), ...data.jobs.map(row => new Option(`${row.created_at} · ${row.status}`, row.id)));
+        field('history').replaceChildren(new Option(t('Выберите запуск', 'Choose a discovery'), ''),
+            ...data.jobs.map(row => new Option(historyLabel(row), row.id)));
+        field('history').value = current?.id || '';
         if (!current) {
             let saved; try { saved = localStorage.getItem(key); } catch { /* Optional storage. */ }
             const previous = data.jobs.find(job => job.id === saved) || data.jobs[0];
-            if (previous) { current = previous; await refresh(); field('history').value = previous.id; }
+            if (previous) { current = previous; await refresh(true); field('history').value = previous.id; }
         }
     }
     async function saveReview() {
@@ -220,9 +320,15 @@ export function initNetworkDiscovery(cy, mapId) {
         current.results = data.results;
     }
     async function calculate() {
+        if (saving || worker || importing) return;
         invalidate();
+        if (!canReview()) return;
         if (!current.results.devices.some(row => row.selected)) throw Error(t('Выберите устройства для импорта.', 'Choose devices to import.'));
-        await saveReview();
+        saving = true;
+        renderProgress();
+        field('preview').disabled = true;
+        try { await saveReview(); }
+        finally { saving = false; renderProgress(); field('preview').disabled = false; }
         const newMap = field('new-map').checked, mode = field('layout').value;
         const graph = newMap ? { nodes: [], groups: [], edges: [] } : captureTopology(cy, new Set(), true).topology;
         [...graph.nodes, ...graph.groups].forEach(node => { node.fixed = true; });
@@ -255,13 +361,16 @@ export function initNetworkDiscovery(cy, mapId) {
         const token = generation;
         status(t('Расчёт предпросмотра…', 'Calculating preview…'));
         const pending = new Worker(root.dataset.worker);
+        field('preview').disabled = true;
         worker = pending;
-        pending.onmessage = ({ data }) => {
+        pending.onmessage = ({ data }) => guarded(async () => {
             pending.terminate();
             if (token !== generation) return;
+            clearTimeout(workerDeadline);
             worker = null;
+            field('preview').disabled = false;
             if (data.error) { status(data.error); return; }
-            const result = data.candidates.find(c => c.variant !== 'original' && c.applicable);
+            const result = data.candidates?.find(c => c.variant !== 'original' && c.applicable);
             if (!result) { status(t('Раскладка не помещается. Измените режим.', 'No applicable layout. Change the mode.')); return; }
             const positions = {};
             for (const [temporary, id] of mapping) positions[temporary] = result.positions[id] || graph.nodes.find(n => n.id === id);
@@ -295,16 +404,22 @@ export function initNetworkDiscovery(cy, mapId) {
             field('import').disabled = false;
             status(viewport ? t('Общий вид слишком велик для минимального зума редактора. После импорта откроется участок у ключевого узла; проверьте композицию.', 'The diagram exceeds the editor overview zoom range. Import opens a key node area; review the composition.')
                 : t('Проверьте схему и подтвердите импорт.', 'Review the diagram and confirm import.'));
-        };
+        })();
         pending.onerror = () => { if (token !== generation) return; invalidate(); status(t('Ошибка расчёта', 'Layout failed')); };
+        workerDeadline = setTimeout(() => {
+            if (token !== generation) return;
+            invalidate();
+            status(t('Предпросмотр не успел рассчитаться. Попробуйте другой режим.', 'Layout preview timed out. Try another mode.'));
+        }, 60000);
         worker.postMessage({ topology: graph, mode, settings: { zeroState: newMap, routing: field('routing').value }, alternatives: false });
     }
     modal.querySelectorAll('[data-network-mode]').forEach(button => button.addEventListener('click', guarded(async () => {
         const network = button.dataset.networkMode === 'network';
+        modal.querySelectorAll('[data-network-mode]').forEach(mode => mode.setAttribute('aria-pressed', String(mode === button)));
         root.hidden = !network;
         modal.querySelector('[data-network-neighbors]').hidden = network;
         modal.querySelector('.modal-footer').hidden = network;
-        if (network) { await history(); preview?.fit(); }
+        if (network) { await history(); if (active(current)) await refresh(); preview?.fit(); } else clearTimeout(timer);
     }), events));
     field('save-profile').addEventListener('click', guarded(async () => {
         const inputs = [...root.querySelectorAll('[data-network-secret]')];
@@ -322,26 +437,82 @@ export function initNetworkDiscovery(cy, mapId) {
     }), events);
     field('profiles').addEventListener('change', renderBindings, events);
     field('count').addEventListener('click', guarded(async () => {
-        const value = await request('scope', 'POST', settings()); field('count-text').textContent = value.count + ' IP';
+        const value = await request('scope', 'POST', {
+            scope: field('scope').value, exclusions: field('exclusions').value,
+        });
+        field('count-text').textContent = value.count + ' IP';
     }), events);
+    function showJob(job) {
+        jobEpoch++;
+        invalidate();
+        current = job;
+        pages.devices = pages.links = 0;
+        tab = 'devices';
+        if (job) {
+            try { localStorage.setItem(key, job.id); } catch { /* Optional storage. */ }
+        }
+        render();
+    }
     field('start').addEventListener('click', guarded(async () => {
-        invalidate(); clearTimeout(timer);
-        current = await request('jobs', 'POST', { ...settings(), map_id: mapId });
-        try { localStorage.setItem(key, current.id); } catch { /* Optional storage. */ }
-        field('history').add(new Option(current.created_at + ' · ' + current.status, current.id, true, true));
-        render(); timer = setTimeout(guarded(refresh), 1000);
+        if (starting || active(current)) return;
+        starting = true;
+        renderProgress();
+        try {
+            const job = await request('jobs', 'POST', { ...settings(), map_id: mapId });
+            showJob(job);
+            field('history').add(new Option(historyLabel(job), job.id, true, true));
+            field('settings').open = false;
+            status('');
+            scheduleRefresh();
+        } finally { starting = false; renderProgress(); }
     }), events);
-    field('refresh').addEventListener('click', guarded(refresh), events);
-    field('cancel').addEventListener('click', guarded(async () => { current = await request('jobs/' + current.id, 'DELETE'); render(); }), events);
-    field('history').addEventListener('change', guarded(async () => { invalidate(); clearTimeout(timer); current = { id: field('history').value }; await refresh(); }), events);
+    field('refresh').addEventListener('click', guarded(() => refresh(!active(current))), events);
+    field('cancel').addEventListener('click', guarded(async () => {
+        if (!active(current) || cancelling) return;
+        const id = current.id, epoch = ++jobEpoch;
+        cancelling = true;
+        renderProgress();
+        try {
+            const updated = await request('jobs/' + id, 'DELETE');
+            if (jobEpoch !== epoch) return;
+            current = updated;
+            render();
+        } finally { cancelling = false; renderProgress(); scheduleRefresh(); }
+    }), events);
+    field('history').addEventListener('change', guarded(async () => {
+        clearTimeout(timer);
+        status('');
+        const id = field('history').value;
+        showJob(id ? { id } : undefined);
+        if (id) await refresh();
+    }), events);
+    root.querySelectorAll('[data-network-tab]').forEach(button => button.addEventListener('click', () => {
+        if (!field('results').hidden) showTab(button.dataset.networkTab);
+    }, events));
+    for (const key of ['addresses', 'diagnostics']) {
+        const output = field(key);
+        output.closest('details').addEventListener('toggle', () => {
+            if (!output.closest('details').open || !current?.results) return;
+            const { address_results: addresses = [], ...progress } = current.progress || {};
+            output.textContent = key === 'addresses' ? addresses.map(row =>
+                [row.ip, row.context || 'default', row.icmp ? 'ICMP OK' : 'ICMP —', row.snmp ? 'SNMP OK' : 'SNMP —',
+                    row.response_ms != null ? row.response_ms + ' ms' : '', (row.ranges || []).join(', ')].join(' · ')).join('\n')
+                : JSON.stringify({ conflicts: current.results.conflicts, unresolved: current.results.unresolved,
+                    notObserved: current.results.not_observed, progress,
+                    errors: (current.results.observations || []).filter(row => row.errors?.length)
+                        .map(row => ({ ip: row.ip, reasons: row.errors })) }, null, 2);
+        }, events);
+    }
     field('repartition').addEventListener('click', guarded(async () => {
+        if (!canReview()) return;
         invalidate();
         const data = await request('jobs/' + current.id, 'PATCH', { revision: current.results.revision,
             partitions: field('partitions').value.trim().split('\n').map(line => line.trim().split(/\s+/)) });
         current.results = data.results; render();
     }), events);
-    for (const name of ['search', 'sort']) field(name).addEventListener('input', renderDevices, events);
+    for (const name of ['search', 'sort']) field(name).addEventListener('input', () => { pages.devices = 0; renderDevices(); }, events);
     for (const [name, selected] of [['select-all', true], ['deselect', false]]) field(name).addEventListener('click', () => {
+        if (!canReview()) return;
         visibleDevices().filter(row => row.match !== 'conflict').forEach(row => { row.selected = selected; }); invalidate(); renderDevices();
     }, events);
     field('preview').addEventListener('click', guarded(calculate), events);
@@ -349,15 +520,16 @@ export function initNetworkDiscovery(cy, mapId) {
         invalidate(); if (name === 'new-map') field('layout').value = field(name).checked ? 'full' : 'incremental';
     }, events);
     field('import').addEventListener('click', guarded(async () => {
-        if (!layout || importing) return;
+        if (!layout || !canReview() || importing) return;
         importing = true; field('import').disabled = true;
+        renderProgress();
         try {
             const result = await request('jobs/' + current.id + '/import', 'POST', { revision: layout.revision,
                 map_id: field('new-map').checked ? null : mapId, map_name: field('map-name').value,
                 positions: layout.positions, viewport: layout.viewport, routes: layout.routes || {}, add_addresses: field('add-addresses').checked, add_interfaces: field('add-interfaces').checked,
                 icmp_monitoring: field('icmp-monitoring').checked, monitor_links: field('monitor-links').checked, snmp_monitoring: field('snmp-monitoring').checked });
             window.location.assign('/map/' + result.map_id);
-        } finally { importing = false; if (layout) field('import').disabled = false; }
+        } finally { importing = false; renderProgress(); if (layout) field('import').disabled = false; }
     }), events);
     const socketUpdate = data => { if (data.id === current?.id && active(current) && modal.classList.contains('show')) guarded(refresh)(); };
     const reconnect = () => { joined = null; if (current && !root.hidden) guarded(refresh)(); };

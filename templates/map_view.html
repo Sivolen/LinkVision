@@ -1072,7 +1072,7 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/dist/common.min.js', v=asset_version) }}"></script>
-<div class="modal fade" id="discoveryConfirmModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade map-workflow" id="discoveryConfirmModal" tabindex="-1" aria-hidden="true">
 <div class="modal-dialog modal-dialog-centered modal-sm"><div class="modal-content">
 <div class="modal-header"><h5 class="modal-title">{{ _('Создание связей') }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
 <div class="modal-body" data-discovery-summary></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _('Отмена') }}</button><button type="button" class="btn btn-primary" data-discovery-confirm>{{ _('Создать') }}</button></div>

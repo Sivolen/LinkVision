@@ -291,10 +291,20 @@ async def scan(settings, profiles, progress, cancelled):
             if samples and not any(r["ip"] in enriched for r in samples):
                 leaders.append(samples[0])
         counters["stage"] = "interfaces-neighbors"
+        counters["inventory_total"] = len(leaders)
+        counters["inventory_checked"] = 0
+        progress(counters, force=True, observations=observations)
         async def extend(row):
-            result = await enrich(row, configs[row["profile"]], options, gate)
-            enriched.append(row["ip"])
-            return result
+            try:
+                result = await enrich(row, configs[row["profile"]], options, gate)
+                enriched.append(row["ip"])
+                counters["inventory_checked"] += 1
+                counters["interfaces"] += len(row["interfaces"])
+                counters["neighbors"] = counters.get("neighbors", 0) + len(row["neighbors"])
+                return result
+            except (ValueError, OSError):
+                counters["inventory_checked"] += 1
+                raise
         await bounded(leaders, extend)
         # Reuse the enriched agent data for positively matched aliases.
         for group in groups:
@@ -322,7 +332,7 @@ async def scan(settings, profiles, progress, cancelled):
         counters["errors"] += 1
         counters["limit_reason"] = "duration-limit"
     counters["errors"] += sum(len(r.get("errors", [])) for r in observations)
-    progress(counters, force=True, observations=observations)
+    progress(counters, force=True)
     return observations, counters
 
 
@@ -358,6 +368,7 @@ def run(app, job_id):
             settings = job.settings
             profiles = profiles_for(settings) if settings["options"]["snmp"] else []
             last = [0]
+            last_snapshot = [0]
             interrupted = [False]
             cancel_check = [0, False]
             started = time.monotonic()
@@ -374,13 +385,15 @@ def run(app, job_id):
                 cancel_check[:] = [now, stop]
                 return stop
             def progress(counters, force=False, observations=None):
-                if not force and time.monotonic() - last[0] < 2:
+                now = time.monotonic()
+                if not force and now - last[0] < 2:
                     return
                 row = db.session.get(NetworkDiscoveryJob, job_id)
                 row.progress = {**counters, "elapsed": round(time.monotonic() - started, 1)}
                 row.updated_at = datetime.now()
-                if observations is not None:
+                if observations is not None and (force or now - last_snapshot[0] >= 20):
                     row.results = build_results(observations, settings, row.map_id)
+                    last_snapshot[0] = now
                 db.session.commit()
                 emit_background("network_discovery_progress", dict(id=row.id, status=row.status,
                     progress={k: v for k, v in row.progress.items() if k != "address_results"}),

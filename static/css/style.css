@@ -5411,6 +5411,114 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   border-color: var(--border-color);
 }
 [data-network-panel] .text-muted { color: var(--text-secondary) !important; }
+
+.map-workflow .btn {
+  border-radius: 14px;
+  padding: .5rem 1.5rem;
+  font-weight: 500;
+}
+.map-workflow .btn-sm { border-radius: 12px; padding: .4rem 1rem; font-size: .85rem; }
+.map-workflow .btn-primary {
+  background: var(--accent-color); border-color: var(--accent-color); color: #fff;
+}
+.map-workflow .btn-primary:is(:hover, :focus, :active):not(:disabled) {
+  background: var(--accent-hover); border-color: var(--accent-hover); color: #fff;
+}
+.map-workflow :is(.btn-secondary, .btn-outline-secondary) {
+  background: transparent; border-color: var(--border-color); color: var(--text-primary);
+}
+.map-workflow :is(.btn-secondary, .btn-outline-secondary):is(:hover, :focus, :active):not(:disabled) {
+  background: var(--border-color); border-color: var(--border-color); color: var(--text-primary);
+}
+.map-workflow .btn-outline-primary {
+  background: transparent; border-color: var(--accent-color); color: var(--accent-color);
+}
+.map-workflow .btn-outline-primary:is(:hover, :focus, :active):not(:disabled) {
+  background: var(--accent-color); border-color: var(--accent-color); color: #fff;
+}
+.map-workflow .btn:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 25%, transparent);
+}
+.map-workflow .btn:focus-visible {
+  outline: 2px solid var(--accent-color); outline-offset: 2px;
+}
+.map-workflow .btn:disabled {
+  opacity: .55; transform: none; box-shadow: none;
+}
+.map-workflow :is(.form-control, .form-select) {
+  background-color: var(--bg-primary); color: var(--text-primary);
+  border-color: var(--border-color); border-radius: 16px;
+}
+.map-workflow :is(.form-control, .form-select):focus {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 20%, transparent);
+}
+.map-workflow .form-check-input:checked {
+  background-color: var(--accent-color); border-color: var(--accent-color);
+}
+.map-workflow .form-check-input:focus {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 20%, transparent);
+}
+.map-workflow progress { accent-color: var(--accent-color); }
+.map-workflow progress::-webkit-progress-value { background: var(--accent-color); }
+.map-workflow progress::-moz-progress-bar { background: var(--accent-color); }
+.map-workflow-tabs .btn[aria-pressed="false"] {
+  background: transparent; border-color: var(--border-color); color: var(--text-primary);
+}
+.map-workflow-tabs .btn[aria-pressed="false"]:is(:hover, :focus, :active):not(:disabled) {
+  background: var(--border-color); border-color: var(--border-color); color: var(--text-primary);
+}
+.map-workflow-tabs .btn[aria-pressed="true"],
+.map-workflow-tabs .btn[aria-pressed="true"]:is(:hover, :focus, :active):not(:disabled) {
+  background: var(--accent-color); border-color: var(--accent-color); color: #fff;
+}
+#smartLayoutDialog {
+  margin: auto;
+  border-radius: 28px;
+  box-shadow: 0 25px 50px -12px rgba(0,0,0,.25);
+}
+.map-workflow .btn-close:is(:focus, :focus-visible) {
+  outline: 2px solid var(--accent-color); outline-offset: 3px; box-shadow: none;
+}
+#smartLayoutDialog :is(.smart-layout-header, .smart-layout-footer) { padding: 1.2rem 1.8rem; }
+#smartLayoutDialog .smart-layout-header h2 { font-size: 1.2rem; font-weight: 600; }
+[data-theme="dark"] #smartLayoutDialog .btn-close { filter: invert(1); }
+.map-workflow .form-select:not([multiple]) {
+  appearance: none;
+  padding-inline-end: 2.3rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%23818b98' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 12px center;
+  background-repeat: no-repeat;
+  background-size: 12px 8px;
+}
+[data-network-panel] [hidden] { display: none !important; }
+[data-network-panel] .form-control::placeholder { color: var(--text-secondary); opacity: 1; }
+[data-network-panel] .discovery-section {
+  margin-bottom: 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  background: var(--bg-secondary);
+}
+[data-network-panel] .discovery-section > summary,
+[data-network-panel] .discovery-section-body,
+[data-network-panel] .discovery-progress { padding: .8rem 1rem; }
+[data-network-panel] summary { cursor: pointer; font-weight: 600; }
+[data-network-panel] details[open] > summary { margin-bottom: .35rem; }
+[data-network-panel] .discovery-history select { flex: 1 1 11rem; width: auto; min-width: 0; }
+[data-network-panel] .discovery-stage {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem;
+}
+[data-network-panel] .discovery-progress { background: var(--bg-primary); }
+[data-network-panel] .discovery-message:not(:empty) { margin: .75rem 0; overflow-wrap: anywhere; }
+[data-network-panel] .discovery-pagination {
+  display: flex; justify-content: center; align-items: center; gap: .5rem; margin-block: .6rem;
+}
+[data-network-panel] .discovery-pagination:empty { display: none; }
+[data-network-panel] .discovery-list { max-height: 55vh; overflow: auto; }
+[data-network-panel] .discovery-link { padding: .65rem; border-bottom: 1px solid var(--border-color); overflow-wrap: anywhere; }
+[data-network-panel] pre { max-height: 16rem; overflow: auto; overflow-wrap: anywhere; }
+.map-workflow-tabs { flex-wrap: wrap; }
 .snmp-page .snmp-target-field > small { display:block; margin-top:5px; }
 .snmp-page .snmp-target-field > label { margin:0; }
 .snmp-page .snmp-target-field option[hidden] { display:none; }

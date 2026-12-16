@@ -37,22 +37,58 @@ try {
     await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");
     await click('[data-network-mode="network"]');
     await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
-    await input('[data-network-scope]', size === 8 ? '192.0.2.1-192.0.2.9\n192.0.2.1' : '10.99.0.1-10.99.3.232\n10.99.0.1');
+    const rangeEnd = `10.99.${Math.floor(size / 256)}.${size % 256}`;
+    await input('[data-network-scope]', size === 8 ? '192.0.2.1-192.0.2.9\n192.0.2.1' : `10.99.0.1-${rangeEnd}\n10.99.0.1`);
     await click('[data-network-count]');
     await until(() => evaluate("document.querySelector('[data-network-count-text]').textContent" ).then(value => value === probes + ' IP')); checks.push('overlapping scope counted once');
     await image('01-scope');
     const started = Date.now();
-    await click('[data-network-start]');
+    await evaluate("const start = document.querySelector('[data-network-start]'); start.click(); start.click()");
+    if (size === 100) {
+        await until(() => evaluate(`(() => {
+            const bar = document.querySelector('[data-network-progress]');
+            return bar.max === 100 && bar.value > 0 && bar.value < 100
+                && document.querySelector('[data-network-results]').hidden;
+        })()`));
+        const summary = await evaluate(`fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>
+            fetch('/api/network-discovery/jobs/'+data.jobs[0].id+'?summary=1')).then(r=>r.json())`);
+        if ('results' in summary || 'address_results' in summary.progress) throw Error('Progress response includes full results');
+        await click('[data-network-refresh]');
+        checks.push('inventory progress moves while the results table stays hidden');
+        await image('01-inventory-progress');
+    }
     await evaluate("bootstrap.Modal.getInstance(document.getElementById('snmpBatchModal')).hide()");
     await pause(500);
     await until(() => evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs[0]?.status.startsWith('completed'))"), 120000);
     await evaluate("bootstrap.Modal.getInstance(document.getElementById('snmpBatchModal')).show()");
     checks.push('job continues after closing and reopening the modal');
     await until(() => evaluate("document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')"));
+    const jobs = await evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs)");
+    if (jobs.length !== 1) throw Error('Repeated start queued another job');
+    await evaluate("const history = document.querySelector('[data-network-history]'); history.value = ''; history.dispatchEvent(new Event('change'))");
+    if (!await evaluate("document.querySelector('[data-network-refresh]').disabled && document.querySelector('[data-network-results]').hidden")) {
+        throw Error('Clearing history did not reset the results');
+    }
+    await evaluate(`{const history = document.querySelector('[data-network-history]'); history.value = ${JSON.stringify(jobs[0].id)}; history.dispatchEvent(new Event('change'));}`);
+    await until(() => evaluate("!document.querySelector('[data-network-results]').hidden"));
+    checks.push('double start is ignored and history selection can be cleared and restored');
     const count = await evaluate("document.querySelector('[data-network-devices]').children.length");
-    if (count !== size) throw Error('Expected '+size+' identities, got ' + count); measurements.discoveryMs = Date.now()-started; checks.push(probes+' responding addresses become '+size+' devices');
+    if (count !== Math.min(size, 25)) throw Error('Unexpected page size: ' + count);
+    const total = await evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs[0].progress.devices)");
+    if (total !== size) throw Error('Expected '+size+' identities, got ' + total);
+    if (size > 25) {
+        await click('[data-network-pages="devices"] button:last-child');
+        const page = await evaluate("document.querySelector('[data-network-pages=devices] span').textContent");
+        if (!page.startsWith('2 /')) throw Error('Device page did not advance');
+        await click('[data-network-tab="links"]');
+        const rendered = await evaluate("document.querySelector('[data-network-links]').childElementCount");
+        if (rendered !== 25) throw Error('Unexpected link page size: ' + rendered);
+        await click('[data-network-tab="devices"]');
+        checks.push('device and link review render bounded pages');
+    } measurements.discoveryMs = Date.now()-started; checks.push(probes+' responding addresses become '+size+' devices');
     const state = await evaluate("fetch('/_lab/state').then(r=>r.json())"); if (state.devices !== 0) throw Error('Map changed before import'); checks.push('working map untouched while scanning');
     await image('02-devices');
+    await click('[data-network-tab="import"]');
     await click('[data-network-new-map]'); await input('[data-network-map-name]', 'Discovered lab topology');
     await evaluate("document.querySelector('[data-network-preview]').scrollIntoView({block:'center'})");
     const previewStarted = Date.now();
@@ -66,7 +102,7 @@ try {
     const topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
     if (size === 8) await evaluate('void cy.fit(undefined,70)');
     await image('04-imported-map');
-    if (size > 8) {
+    if (size === 1000) {
         const visible = await evaluate("cy.nodes().filter(n=>{const b=n.renderedBoundingBox();return b.x2>0&&b.y2>0&&b.x1<cy.width()&&b.y1<cy.height()}).length");
         if (!visible) throw Error('Imported viewport contains no devices'); checks.push('large map opens a visible key-node area');
         await evaluate('void cy.fit(undefined,70)'); await image('05-overview-limit');
@@ -77,6 +113,7 @@ try {
         await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
         await input('[data-network-scope]', '192.0.2.1-192.0.2.9'); await click('[data-network-start]');
         await until(() => evaluate("document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')"));
+        await click('[data-network-tab="import"]');
         await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
         await click('[data-network-import]');
@@ -90,6 +127,7 @@ try {
         if (!standalone) throw Error('Standalone Discovery requires an editor');
         await input('[data-network-scope]', '192.0.2.1-192.0.2.2'); await click('[data-network-start]');
         await until(() => evaluate("document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')"));
+        await click('[data-network-tab="import"]');
         await input('[data-network-map-name]', 'No editor discovery'); await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
         await image('06-without-editor'); await click('[data-network-import]');

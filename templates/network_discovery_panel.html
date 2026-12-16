@@ -1,6 +1,10 @@
 <section data-network-panel hidden data-worker="{{ url_for('static', filename='js/dist/layout-worker.min.js') }}?v={{ asset_version }}">
+    <div class="discovery-history d-flex flex-wrap gap-2 mb-3"><select class="form-select form-select-sm" aria-label="{{ 'Discovery history' if current_locale == 'en' else 'История обнаружения' }}" data-network-history></select><button type="button" class="btn btn-outline-secondary btn-sm" data-network-refresh disabled>{{ 'Refresh' if current_locale == 'en' else 'Обновить' }}</button></div>
+    <details class="discovery-section" data-network-settings open>
+        <summary>{{ 'Scan settings' if current_locale == 'en' else 'Настройки сканирования' }}</summary>
+        <div class="discovery-section-body">
     <p class="small text-muted">{{ 'Discovery stages a preview. Import confirms changes to the chosen map.' if current_locale == 'en' else 'Обнаружение формирует предварительный результат. Импорт применяет подтверждённые изменения к выбранной карте.' }}</p>
-    <div data-network-settings>
+
         <label class="form-label d-block">{{ 'IPv4 networks, ranges or addresses, one per line' if current_locale == 'en' else 'IPv4-подсети, диапазоны или адреса, по одному в строке' }}
             <textarea class="form-control" rows="3" data-network-scope placeholder="10.10.0.0/24&#10;192.168.1.10–192.168.1.100"></textarea>
         </label>
@@ -31,33 +35,52 @@
             <button type="button" class="btn btn-outline-secondary btn-sm mt-2" data-network-save-profile>{{ 'Save profile' if current_locale == 'en' else 'Сохранить профиль' }}</button>
         </details>
         <button type="button" class="btn btn-primary btn-sm" data-network-start>{{ 'Start network discovery' if current_locale == 'en' else 'Обнаружить сеть' }}</button>
+        </div>
+    </details>
+    <div class="discovery-section discovery-progress" data-network-run hidden>
+        <div class="discovery-stage">
+            <strong data-network-stage></strong>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-network-cancel hidden>{{ 'Cancel scan' if current_locale == 'en' else 'Отменить сканирование' }}</button>
+        </div>
+        <progress class="w-100" max="1" value="0" data-network-progress aria-label="{{ 'Current stage progress' if current_locale == 'en' else 'Прогресс текущего этапа' }}"></progress>
+        <div class="small text-muted" data-network-counters></div>
     </div>
-    <div class="d-flex gap-2 my-3"><select class="form-select form-select-sm" aria-label="Discovery history" data-network-history></select><button type="button" class="btn btn-outline-secondary btn-sm" data-network-refresh>{{ 'Refresh' if current_locale == 'en' else 'Обновить' }}</button><button type="button" class="btn btn-outline-danger btn-sm" data-network-cancel hidden>{{ 'Cancel scan' if current_locale == 'en' else 'Отменить сканирование' }}</button></div>
-    <div role="status" class="small mb-2" data-network-status></div>
-    <progress class="w-100" max="1" value="0" data-network-progress></progress>
+    <div role="status" class="small discovery-message" data-network-status></div>
     <section data-network-results hidden>
+        <div class="map-workflow-tabs d-flex flex-wrap gap-2 mb-3" role="group" aria-label="{{ 'Discovery results' if current_locale == 'en' else 'Результаты обнаружения' }}">
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="devices" aria-pressed="true">{{ 'Devices' if current_locale == 'en' else 'Устройства' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="links" aria-pressed="false">{{ 'Links' if current_locale == 'en' else 'Связи' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="import" aria-pressed="false">{{ 'Preview and import' if current_locale == 'en' else 'Предпросмотр и импорт' }}</button>
+        </div>
+        <section data-network-section="devices">
         <input type="search" class="form-control form-control-sm my-2" data-network-search placeholder="{{ 'Search devices or IP addresses' if current_locale == 'en' else 'Поиск по устройствам и IP' }}">
-        <div class="d-flex gap-2 mb-2">
+        <div class="discovery-history d-flex flex-wrap gap-2 mb-2">
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-select-all>{{ 'Select visible' if current_locale == 'en' else 'Выбрать видимые' }}</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-deselect>{{ 'Clear selection' if current_locale == 'en' else 'Снять выбор' }}</button>
             <select class="form-select form-select-sm" data-network-sort aria-label="Sort"><option value="name">{{ 'Name' if current_locale == 'en' else 'Имя' }}</option><option value="primary_ip">IP</option><option value="match">{{ 'Match status' if current_locale == 'en' else 'Сопоставление' }}</option></select>
         </div>
         <div class="table-responsive" style="max-height:420px;overflow:auto"><table class="table table-sm align-middle"><thead><tr><th></th><th>{{ 'Name / main IP' if current_locale == 'en' else 'Имя / основной IP' }}</th><th>{{ 'Vendor / model / type' if current_locale == 'en' else 'Производитель / модель / тип' }}</th><th>{{ 'Status / details' if current_locale == 'en' else 'Статус / подробности' }}</th></tr></thead><tbody data-network-devices></tbody></table></div>
+        <div class="discovery-pagination" data-network-pages="devices"></div>
         <details class="mb-2"><summary>{{ 'Address probes' if current_locale == 'en' else 'Результаты проверки IP-адресов' }}</summary><pre class="small text-wrap" style="max-height:300px;overflow:auto" data-network-addresses></pre></details>
-        <details class="mb-2"><summary>{{ 'Links and evidence' if current_locale == 'en' else 'Связи и подтверждения' }}</summary><div data-network-links></div></details>
         <details class="mb-2"><summary>{{ 'Identity review and diagnostics' if current_locale == 'en' else 'Объединение устройств и диагностика' }}</summary>
             <pre class="small text-wrap" data-network-diagnostics></pre>
             <p class="small">{{ 'Manual partition: each line is one device. Enter observed IP addresses separated by spaces. Every observed address must occur once.' if current_locale == 'en' else 'Ручное разделение: одна строка — одно устройство, обнаруженные адреса разделяются пробелами. Каждый опрошенный адрес должен встретиться ровно один раз.' }}</p>
             <textarea class="form-control form-control-sm" rows="4" data-network-partitions></textarea>
-            <button type="button" class="btn btn-outline-warning btn-sm mt-2" data-network-repartition>{{ 'Rebuild identities and links' if current_locale == 'en' else 'Пересобрать устройства и связи' }}</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm mt-2" data-network-repartition>{{ 'Rebuild identities and links' if current_locale == 'en' else 'Пересобрать устройства и связи' }}</button>
         </details>
-        <div class="border rounded p-2 mt-3">
+        </section>
+        <section data-network-section="links" hidden>
+            <div class="discovery-list" data-network-links></div>
+            <div class="discovery-pagination" data-network-pages="links"></div>
+        </section>
+        <section class="discovery-section discovery-section-body" data-network-section="import" hidden>
             <label class="form-check-label d-block mb-2"><input type="checkbox" class="form-check-input" data-network-new-map> {{ 'Create a new map' if current_locale == 'en' else 'Создать новую карту' }}</label>
             <input class="form-control form-control-sm mb-2" data-network-map-name placeholder="{{ 'New map name' if current_locale == 'en' else 'Название новой карты' }}">
             <select class="form-select form-select-sm mb-2" data-network-layout><option value="incremental">{{ 'Add to existing composition' if current_locale == 'en' else 'Дополнить текущую композицию' }}</option><option value="full">{{ 'Build a new composition' if current_locale == 'en' else 'Построить новую композицию' }}</option><option value="hybrid">{{ 'Hybrid' if current_locale == 'en' else 'Гибридная' }}</option></select>
             <p class="small text-muted">{{ 'On an existing map, these layout modes apply to new devices only. Existing positions and manual routes remain authoritative.' if current_locale == 'en' else 'На существующей карте режим применяется только к новым устройствам. Координаты существующих устройств и ручные маршруты сохраняются.' }}</p>
             <select class="form-select form-select-sm mb-2" data-network-routing aria-label="{{ 'New link geometry' if current_locale == 'en' else 'Геометрия новых связей' }}"><option value="preserve">{{ 'Standard geometry for new links' if current_locale == 'en' else 'Стандартная геометрия новых связей' }}</option><option value="orthogonal">{{ 'Orthogonal routing with layout' if current_locale == 'en' else 'Ортогональные маршруты при расстановке' }}</option></select>
             <button type="button" class="btn btn-outline-primary btn-sm mb-2" data-network-preview>{{ 'Save review and calculate preview' if current_locale == 'en' else 'Сохранить правки и рассчитать предпросмотр' }}</button>
+            <div class="small discovery-message" role="status" data-network-import-status></div>
             <div style="height:360px;position:relative" class="smart-layout-preview"><canvas tabindex="0" style="width:100%;height:100%" data-network-canvas></canvas></div>
             <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-addresses> {{ 'Add confirmed addresses to existing devices' if current_locale == 'en' else 'Дополнить существующие устройства подтверждёнными адресами' }}</label>
             <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-interfaces> {{ 'Add new interfaces to existing devices, preserving their monitoring' if current_locale == 'en' else 'Добавить найденные интерфейсы существующим устройствам, сохранив их мониторинг' }}</label>
@@ -65,7 +88,7 @@
             <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-monitoring> {{ 'Enable SNMP access for imported devices' if current_locale == 'en' else 'Включить SNMP для импортируемых устройств' }}</label>
             <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-monitor-links> {{ 'Monitor matched interfaces of selected new links' if current_locale == 'en' else 'Включить мониторинг сопоставленных интерфейсов выбранных новых связей' }}</label>
             <p class="small text-muted">{{ 'Only matched endpoints are polled; additional IPs are not separate monitoring targets.' if current_locale == 'en' else 'Опрос включается только для сопоставленных концов связей. Дополнительные IP не становятся отдельными целями мониторинга.' }}</p>
-            <button type="button" class="btn btn-success btn-sm mt-2" data-network-import disabled>{{ 'Confirm import' if current_locale == 'en' else 'Подтвердить импорт' }}</button>
-        </div>
+            <button type="button" class="btn btn-primary btn-sm mt-2" data-network-import disabled>{{ 'Confirm import' if current_locale == 'en' else 'Подтвердить импорт' }}</button>
+        </section>
     </section>
 </section>

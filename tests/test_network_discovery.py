@@ -110,9 +110,14 @@ def test_snmp_probe_runs_even_with_no_icmp_and_respects_scope(monkeypatch):
     monkeypatch.setattr(module, "collect", probe)
     monkeypatch.setattr(module, "enrich", enrich)
     settings = validate_settings({"scope": ["192.0.2.1", "192.0.2.1-192.0.2.2"], "options": {"icmp": False}})
-    rows, counts = asyncio.run(scan(settings, [("global", {})], lambda *args, **kwargs: None, lambda: False))
+    progress = []
+    def record(counters, **kwargs):
+        progress.append((counters.get("stage"), counters.get("inventory_checked"), counters.get("inventory_total")))
+    rows, counts = asyncio.run(scan(settings, [("global", {})], record, lambda: False))
     assert sorted(calls) == ["192.0.2.1", "192.0.2.2"]
     assert counts["snmp"] == 2 and len(rows) == 2
+    assert ("interfaces-neighbors", 0, 1) in progress
+    assert ("interfaces-neighbors", 1, 1) in progress
 
 
 def test_cancel_before_probe_has_partial_results_and_no_requests(monkeypatch):
@@ -132,6 +137,10 @@ def test_job_api_admin_only_and_icmp_job_queues_without_touching_map(app, client
     assert response.status_code == 202
     jid = response.get_json()["id"]
     assert client.get("/api/network-discovery/jobs/" + jid).get_json()["status"] == "queued"
+    summary = client.get("/api/network-discovery/jobs/" + jid + "?summary=1").get_json()
+    assert summary["status"] == "queued" and summary["progress"]["total"] == 1
+    assert "results" not in summary and "settings" not in summary
+    assert "address_results" not in summary["progress"]
     assert client.delete("/api/network-discovery/jobs/" + jid).get_json()["status"] == "cancelled"
 
 
