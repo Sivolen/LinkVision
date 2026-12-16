@@ -3,6 +3,7 @@ import asyncio
 import copy
 import ipaddress
 import math
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -204,8 +205,15 @@ def build_results(observations, settings, map_id):
             if device["existing_id"]:
                 continue
             description = device.get("system", {}).get("sysDescr", "").lower()
-            family = "switch" if "switch" in description else "router" if "router" in description else "firewall" if "fortigate" in description else ""
+            haystack = " ".join(str(value or "") for value in (
+                description, device.get("vendor"), device.get("model"), device.get("name"))).lower()
+            family = ("firewall" if re.search(r"firewall|fortigate|asa|ngfw|межсет", haystack)
+                      else "router" if re.search(r"router|маршрут", haystack)
+                      else "switch" if re.search(r"switch|коммут|cloudengine|catalyst|nexus|asw|dsw", haystack)
+                      else "")
             candidates = [kind for kind in types if family and family in kind.name.lower()]
+            if not candidates and device.get("snmp"):
+                candidates = [kind for kind in types if re.search(r"switch|коммут|комут|cloudengine", kind.name, re.I)]
             if len(candidates) == 1:
                 device["type_id"] = candidates[0].id
     links, unresolved = resolve_links(devices) if settings["options"]["build_links"] else ([], [])
@@ -296,14 +304,23 @@ async def scan(settings, profiles, progress, cancelled):
         progress(counters, force=True, observations=observations)
         async def extend(row):
             try:
-                result = await enrich(row, configs[row["profile"]], options, gate)
+                # A single device must not hold the whole discovery job until
+                # the global 5–30 minute deadline.  Inventory is best-effort
+                # and partial interface data is more useful than a frozen UI.
+                per_device = min(18, max(10, options["snmp_timeout"] * 3 + options["snmp_retries"] * 2 + 3))
+                result = await asyncio.wait_for(enrich(row, configs[row["profile"]], options, gate), timeout=per_device)
                 enriched.append(row["ip"])
                 counters["inventory_checked"] += 1
                 counters["interfaces"] += len(row["interfaces"])
                 counters["neighbors"] = counters.get("neighbors", 0) + len(row["neighbors"])
                 return result
+            except asyncio.TimeoutError:
+                counters["inventory_checked"] += 1
+                row["errors"].append("inventory-timeout")
+                raise
             except (ValueError, OSError):
                 counters["inventory_checked"] += 1
+                row["errors"].append("inventory-incomplete")
                 raise
         await bounded(leaders, extend)
         # Reuse the enriched agent data for positively matched aliases.

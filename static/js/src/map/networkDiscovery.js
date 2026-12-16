@@ -25,13 +25,28 @@ export function initNetworkDiscovery(cy, mapId) {
     }
     const status = text => {
         field('status').textContent = text;
-        field('import-status').textContent = text;
+        // Keep one status line for the whole workflow.  Repeating the same
+        // message inside the preview pane makes the compact dialog noisy.
+        field('import-status').textContent = '';
     };
     const key = `linkvision:network-discovery:${window.currentUserId}:${mapId}`;
     const historyLabel = job => {
         const date = new Date(job.created_at);
         const time = Number.isFinite(date.getTime()) ? date.toLocaleString(en ? 'en-GB' : 'ru-RU') : job.created_at;
         return `${time} · ${labels[job.status] || job.status}`;
+    };
+    const serverMessage = value => {
+        if (en || !value) return value;
+        return ({
+            'Choose a nonvirtual address of this device': 'Выберите обычный (не виртуальный) IP-адрес устройства.',
+            'Choose an existing device type': 'Выберите существующий тип устройства или задайте тип по умолчанию.',
+            'Choose a known interface for each SNMP endpoint': 'Укажите известный интерфейс для каждого SNMP-конца связи.',
+            'Calculate a preview before importing new devices': 'Сначала рассчитайте предпросмотр перед импортом новых устройств.',
+            'Choose at least one device': 'Выберите хотя бы одно устройство.',
+            'Results changed; reload the preview': 'Результаты изменились. Обновите предпросмотр.',
+            'Map changed; calculate a fresh preview before importing': 'Карта изменилась. Рассчитайте новый предпросмотр перед импортом.',
+            'Discovery has not finished': 'Обнаружение ещё не завершено.',
+        })[value] || value;
     };
     const request = async (path = '', method = 'GET', body) => {
         const response = await fetch('/api/network-discovery/' + path, { method, signal: controller.signal,
@@ -40,7 +55,7 @@ export function initNetworkDiscovery(cy, mapId) {
         const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null;
         if (!data) throw Error(t('Сервер не вернул данные Discovery. Проверьте подключение и вход в систему.',
             'The server did not return discovery data. Check your connection and sign-in.'));
-        if (!response.ok) throw Error(data.error || t('Ошибка запроса', 'Request failed'));
+        if (!response.ok) throw Error(serverMessage(data.error) || t('Ошибка запроса', 'Request failed'));
         return data;
     };
     const invalidate = () => {
@@ -93,9 +108,18 @@ export function initNetworkDiscovery(cy, mapId) {
         select.className = 'form-select form-select-sm';
         select.add(new Option(t('Выберите тип', 'Choose type'), ''));
         for (const type of types) select.add(new Option(type.name, type.id));
+        if (!row.existing_id && !row.type_id) row.type_id = defaultTypeId(row);
         select.value = row.type_id || ''; select.disabled = Boolean(row.existing_id);
         select.addEventListener('change', () => { row.type_id = Number(select.value) || null; invalidate(); });
         return select;
+    };
+    const defaultTypeId = row => {
+        const selected = Number(field('default-type')?.value);
+        if (Number.isInteger(selected) && selected > 0) return selected;
+        const text = [row.vendor, row.model, row.system?.sysDescr, row.name].filter(Boolean).join(' ').toLowerCase();
+        const preferred = types.find(type => /(switch|коммут|комут|cloudengine|catalyst|nexus|arista|экран|firewall)/i.test(type.name) &&
+            /(switch|коммут|комут|cloudengine|catalyst|nexus|arista|коммутатор)/i.test(text));
+        return (preferred || types.find(type => /(switch|коммут|комут|cloudengine|коммутатор)/i.test(type.name)) || types[0])?.id || null;
     };
     function visibleDevices() {
         const term = field('search').value.toLowerCase();
@@ -135,6 +159,7 @@ export function initNetworkDiscovery(cy, mapId) {
             check.addEventListener('change', () => { row.selected = check.checked; invalidate(); }); cells[0].append(check);
             const name = document.createElement('input'); name.className = 'form-control form-control-sm'; name.value = row.name; name.maxLength = 64; name.disabled = Boolean(row.existing_id);
             name.addEventListener('input', () => { row.name = name.value; invalidate(); });
+            if (!row.existing_id && !row.type_id) row.type_id = defaultTypeId(row);
             const ip = document.createElement('select'); ip.className = 'form-select form-select-sm';
             for (const value of row.ips.filter(ip => !ip.virtual && !ip.ambiguous)) ip.add(new Option(value.address, value.address));
             ip.value = row.primary_ip; ip.disabled = Boolean(row.existing_id); ip.addEventListener('change', () => { row.primary_ip = ip.value; invalidate(); });
@@ -207,10 +232,14 @@ export function initNetworkDiscovery(cy, mapId) {
         const names = new Map((current?.results?.devices || []).map(d => [d.id, d.name]));
         if (!links.length) field('links').textContent = t('Связи не обнаружены.', 'No links found.');
         for (const link of pageRows('links', links, renderLinks)) {
-            const label = document.createElement('label'); label.className = 'd-block small mb-1';
+            const label = document.createElement('label'); label.className = 'discovery-link-summary small';
             const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'form-check-input'; check.checked = link.selected; check.disabled = !canReview() || link.confidence === 'incomplete';
             check.addEventListener('change', () => { link.selected = check.checked; invalidate(); });
-            label.append(check, document.createTextNode(` ${names.get(link.source)} · ${link.source_interface} ↔ ${names.get(link.target)} · ${link.target_interface} · ${link.protocols.join('/')} · ${link.confidence}`));
+            const endpoints = document.createElement('span'); endpoints.className = 'discovery-link-endpoints';
+            const endpoint = (device, port) => { const value = document.createElement('span'); value.className = 'discovery-link-endpoint'; value.textContent = `${names.get(device) || device} · ${port || t('порт не определён', 'port unresolved')}`; return value; };
+            endpoints.append(endpoint(link.source, link.source_interface), document.createTextNode(' ↔ '), endpoint(link.target, link.target_interface));
+            const meta = document.createElement('span'); meta.className = 'discovery-link-meta'; meta.textContent = `${link.protocols.join('/')} · ${link.confidence}`;
+            label.append(check, endpoints, meta);
             const edit = document.createElement('details'), summary = document.createElement('summary');
             summary.textContent = t('Проверить интерфейсы', 'Review interfaces'); edit.append(summary);
             for (const side of ['source', 'target']) {
@@ -270,7 +299,7 @@ export function initNetworkDiscovery(cy, mapId) {
                 window.socket.emit('join_room', 'network-discovery:' + id); joined = id;
             }
             if (wasActive && !active(current)) {
-                if (current.error) status(current.error);
+                if (current.error) status(serverMessage(current.error));
                 else if (!current.results?.devices?.length) status(t('Устройства не найдены.', 'No devices found.'));
             }
             if (updated.results) render();
@@ -295,6 +324,14 @@ export function initNetworkDiscovery(cy, mapId) {
     async function history() {
         const data = await request('jobs');
         types = data.types;
+        const defaultType = field('default-type');
+        if (defaultType) {
+            const previous = defaultType.value;
+            defaultType.replaceChildren(new Option(t('Автовыбор сетевого типа', 'Automatic network type'), ''));
+            for (const type of types) defaultType.add(new Option(type.name, type.id));
+            const preferred = types.find(type => /(switch|коммут|комут|cloudengine|catalyst|коммутатор)/i.test(type.name)) || types[0];
+            defaultType.value = previous && types.some(type => String(type.id) === previous) ? previous : String(preferred?.id || '');
+        }
         const chosen = new Set([...field('profiles').selectedOptions].map(option => option.value));
         field('profiles').replaceChildren(...data.profiles.map(row => new Option(row.name, row.id, false, chosen.size ? chosen.has(row.id) : row.id === 'global')));
         renderBindings();
@@ -309,6 +346,12 @@ export function initNetworkDiscovery(cy, mapId) {
     }
     async function saveReview() {
         if (active(current)) throw Error(t('Дождитесь завершения обнаружения', 'Wait for discovery to finish'));
+        for (const row of current.results.devices) {
+            if (!row.existing_id && !row.type_id) row.type_id = defaultTypeId(row);
+            const usable = row.ips.filter(ip => !ip.virtual && !ip.ambiguous && ip.selected !== false);
+            if (row.selected && usable.length && !usable.some(ip => ip.address === row.primary_ip)) row.primary_ip = usable[0].address;
+            if (row.selected && !usable.length) row.selected = false;
+        }
         const data = await request('jobs/' + current.id, 'PATCH', {
             revision: current.results.revision,
             devices: current.results.devices.map(row => ({ id: row.id, name: row.name, primary_ip: row.primary_ip,
@@ -516,6 +559,12 @@ export function initNetworkDiscovery(cy, mapId) {
         visibleDevices().filter(row => row.match !== 'conflict').forEach(row => { row.selected = selected; }); invalidate(); renderDevices();
     }, events);
     field('preview').addEventListener('click', guarded(calculate), events);
+    field('default-type')?.addEventListener('change', () => {
+        const value = Number(field('default-type').value) || null;
+        if (value) current?.results?.devices?.forEach(row => { if (!row.existing_id && !row.type_id) row.type_id = value; });
+        invalidate();
+        renderDevices();
+    }, events);
     for (const name of ['new-map', 'layout', 'routing']) field(name).addEventListener('change', () => {
         invalidate(); if (name === 'new-map') field('layout').value = field(name).checked ? 'full' : 'incremental';
     }, events);

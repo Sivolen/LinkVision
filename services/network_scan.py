@@ -164,7 +164,16 @@ async def enrich(row, config, options, gate):
             return {}
     with session.activate():
         try:
-            hardware = parse_hardware(await read(ENTITY))
+            # collect() already queried the chassis columns needed for identity
+            # resolution.  Repeating a full ENTITY-MIB walk for every device
+            # makes a 100-device scan needlessly slow and often exhausts the
+            # global discovery deadline.  Only fall back to the full walk when
+            # the identification phase did not provide chassis data.
+            if row.get("identity", {}).get("chassis_members"):
+                hardware = dict(model=row.get("model", ""), vendor=row.get("vendor", ""),
+                                chassis=row["identity"].get("chassis_members", []))
+            else:
+                hardware = parse_hardware(await read(ENTITY))
             row["model"] = hardware["model"] or row.get("model", "")
             row["vendor"] = hardware["vendor"] or row.get("vendor", "")
             row["identity"]["chassis_members"] = hardware["chassis"]

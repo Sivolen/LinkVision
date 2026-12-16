@@ -76,19 +76,33 @@
         <section class="discovery-section discovery-section-body" data-network-section="import" hidden>
             <label class="form-check-label d-block mb-2"><input type="checkbox" class="form-check-input" data-network-new-map> {{ 'Create a new map' if current_locale == 'en' else 'Создать новую карту' }}</label>
             <input class="form-control form-control-sm mb-2" data-network-map-name placeholder="{{ 'New map name' if current_locale == 'en' else 'Название новой карты' }}">
-            <select class="form-select form-select-sm mb-2" data-network-layout><option value="incremental">{{ 'Add to existing composition' if current_locale == 'en' else 'Дополнить текущую композицию' }}</option><option value="full">{{ 'Build a new composition' if current_locale == 'en' else 'Построить новую композицию' }}</option><option value="hybrid">{{ 'Hybrid' if current_locale == 'en' else 'Гибридная' }}</option></select>
+            <div class="discovery-import-grid">
+                <label class="small d-block">{{ 'Layout mode' if current_locale == 'en' else 'Режим расстановки' }}
+                    <select class="form-select form-select-sm" data-network-layout><option value="incremental">{{ 'Add to existing composition' if current_locale == 'en' else 'Дополнить текущую композицию' }}</option><option value="full">{{ 'Build a new composition' if current_locale == 'en' else 'Построить новую композицию' }}</option><option value="hybrid">{{ 'Hybrid' if current_locale == 'en' else 'Гибридная' }}</option></select>
+                </label>
+                <label class="small d-block">{{ 'Default type for new devices' if current_locale == 'en' else 'Тип новых устройств по умолчанию' }}
+                    <select class="form-select form-select-sm" data-network-default-type aria-describedby="network-default-type-help"></select>
+                </label>
+            </div>
+            <p class="small text-muted" id="network-default-type-help">{{ 'You can change a type on any row. Untyped devices use this default.' if current_locale == 'en' else 'Тип можно изменить в любой строке. Для остальных устройств будет использован этот тип.' }}</p>
             <p class="small text-muted">{{ 'On an existing map, these layout modes apply to new devices only. Existing positions and manual routes remain authoritative.' if current_locale == 'en' else 'На существующей карте режим применяется только к новым устройствам. Координаты существующих устройств и ручные маршруты сохраняются.' }}</p>
             <select class="form-select form-select-sm mb-2" data-network-routing aria-label="{{ 'New link geometry' if current_locale == 'en' else 'Геометрия новых связей' }}"><option value="preserve">{{ 'Standard geometry for new links' if current_locale == 'en' else 'Стандартная геометрия новых связей' }}</option><option value="orthogonal">{{ 'Orthogonal routing with layout' if current_locale == 'en' else 'Ортогональные маршруты при расстановке' }}</option></select>
-            <button type="button" class="btn btn-outline-primary btn-sm mb-2" data-network-preview>{{ 'Save review and calculate preview' if current_locale == 'en' else 'Сохранить правки и рассчитать предпросмотр' }}</button>
+            <div class="discovery-import-actions">
+                <button type="button" class="btn btn-outline-primary btn-sm" data-network-preview>{{ 'Save review and calculate preview' if current_locale == 'en' else 'Сохранить правки и рассчитать предпросмотр' }}</button>
+                <button type="button" class="btn btn-primary btn-sm" data-network-import disabled>{{ 'Confirm import' if current_locale == 'en' else 'Подтвердить импорт' }}</button>
+            </div>
             <div class="small discovery-message" role="status" data-network-import-status></div>
-            <div style="height:360px;position:relative" class="smart-layout-preview"><canvas tabindex="0" style="width:100%;height:100%" data-network-canvas></canvas></div>
-            <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-addresses> {{ 'Add confirmed addresses to existing devices' if current_locale == 'en' else 'Дополнить существующие устройства подтверждёнными адресами' }}</label>
-            <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-interfaces> {{ 'Add new interfaces to existing devices, preserving their monitoring' if current_locale == 'en' else 'Добавить найденные интерфейсы существующим устройствам, сохранив их мониторинг' }}</label>
-            <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-icmp-monitoring> {{ 'Enable ICMP monitoring for imported devices' if current_locale == 'en' else 'Включить ICMP-мониторинг импортируемых устройств' }}</label>
-            <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-monitoring> {{ 'Enable SNMP access for imported devices' if current_locale == 'en' else 'Включить SNMP для импортируемых устройств' }}</label>
-            <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-monitor-links> {{ 'Monitor matched interfaces of selected new links' if current_locale == 'en' else 'Включить мониторинг сопоставленных интерфейсов выбранных новых связей' }}</label>
-            <p class="small text-muted">{{ 'Only matched endpoints are polled; additional IPs are not separate monitoring targets.' if current_locale == 'en' else 'Опрос включается только для сопоставленных концов связей. Дополнительные IP не становятся отдельными целями мониторинга.' }}</p>
-            <button type="button" class="btn btn-primary btn-sm mt-2" data-network-import disabled>{{ 'Confirm import' if current_locale == 'en' else 'Подтвердить импорт' }}</button>
+            <div class="discovery-preview-frame" data-network-preview-frame><canvas tabindex="0" data-network-canvas aria-label="{{ 'Topology preview' if current_locale == 'en' else 'Предпросмотр топологии' }}"></canvas></div>
+            <details class="discovery-import-options mt-3"><summary>{{ 'Import and monitoring options' if current_locale == 'en' else 'Параметры импорта и мониторинга' }}</summary>
+                <div class="pt-2">
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-addresses> {{ 'Add confirmed addresses to existing devices' if current_locale == 'en' else 'Дополнить существующие устройства подтверждёнными адресами' }}</label>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-interfaces> {{ 'Add new interfaces to existing devices, preserving their monitoring' if current_locale == 'en' else 'Добавить найденные интерфейсы существующим устройствам, сохранив их мониторинг' }}</label>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-icmp-monitoring> {{ 'Enable ICMP monitoring for imported devices' if current_locale == 'en' else 'Включить ICMP-мониторинг импортируемых устройств' }}</label>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-monitoring> {{ 'Enable SNMP access for imported devices' if current_locale == 'en' else 'Включить SNMP для импортируемых устройств' }}</label>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-monitor-links> {{ 'Monitor matched interfaces of selected new links' if current_locale == 'en' else 'Включить мониторинг сопоставленных интерфейсов выбранных новых связей' }}</label>
+                    <p class="small text-muted mb-0">{{ 'Only matched endpoints are polled; additional IPs are not separate monitoring targets.' if current_locale == 'en' else 'Опрос включается только для сопоставленных концов связей. Дополнительные IP не становятся отдельными целями мониторинга.' }}</p>
+                </div>
+            </details>
         </section>
     </section>
 </section>

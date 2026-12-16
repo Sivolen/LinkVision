@@ -5473,6 +5473,146 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 .map-workflow-tabs .btn[aria-pressed="true"]:is(:hover, :focus, :active):not(:disabled) {
   background: var(--accent-color); border-color: var(--accent-color); color: #fff;
 }
+#snmpBatchModal .modal-dialog {
+  width: min(1420px, calc(100vw - 2rem));
+  max-width: none;
+  margin: 1rem auto;
+}
+#snmpBatchModal .modal-content {
+  height: min(94vh, 980px);
+  min-height: 0;
+}
+#snmpBatchModal .modal-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 1.1rem 1.25rem;
+}
+#snmpBatchModal [data-network-panel] {
+  max-width: 1320px;
+  margin-inline: auto;
+}
+#snmpBatchModal [data-network-results] {
+  min-height: 0;
+}
+#snmpBatchModal [data-network-section="devices"] .table-responsive {
+  max-height: min(52vh, 560px) !important;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-primary);
+}
+#snmpBatchModal [data-network-section="devices"] table {
+  min-width: 900px;
+  margin-bottom: 0;
+}
+#snmpBatchModal [data-network-section="devices"] th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-secondary);
+  box-shadow: 0 1px 0 var(--border-color);
+  white-space: nowrap;
+}
+#snmpBatchModal [data-network-section="devices"] td {
+  vertical-align: top;
+  padding-block: .7rem;
+}
+#snmpBatchModal [data-network-section="devices"] td:nth-child(2) { min-width: 250px; }
+#snmpBatchModal [data-network-section="devices"] td:nth-child(3) { min-width: 220px; }
+#snmpBatchModal [data-network-section="devices"] td:nth-child(4) { min-width: 260px; }
+#snmpBatchModal .discovery-import-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+#snmpBatchModal .discovery-preview-frame {
+  position: relative;
+  height: min(58vh, 620px);
+  min-height: 360px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+#snmpBatchModal .discovery-preview-frame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+#snmpBatchModal .discovery-preview-frame canvas:active { cursor: grabbing; }
+#snmpBatchModal .discovery-import-actions {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  padding: .5rem 0;
+  margin-bottom: .35rem;
+  background: var(--bg-secondary);
+}
+#snmpBatchModal .discovery-import-actions .btn { min-width: 13rem; }
+#snmpBatchModal .discovery-import-options {
+  margin-top: .75rem;
+  padding: .65rem .8rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+}
+#snmpBatchModal .discovery-link {
+  display: grid;
+  gap: .35rem;
+  padding: .8rem .9rem;
+  margin-bottom: .5rem;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-primary);
+}
+#snmpBatchModal .discovery-link > label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .55rem;
+  align-items: start;
+  margin: 0;
+  line-height: 1.45;
+}
+#snmpBatchModal .discovery-link-endpoints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  min-width: 0;
+}
+#snmpBatchModal .discovery-link-endpoint {
+  display: inline-block;
+  max-width: 100%;
+  padding: .18rem .45rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  overflow-wrap: anywhere;
+}
+#snmpBatchModal .discovery-link-meta {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-size: .75rem;
+}
+#snmpBatchModal .discovery-link details {
+  margin-inline-start: 1.65rem;
+}
+#snmpBatchModal [data-network-links] {
+  max-height: min(64vh, 680px);
+  overflow: auto;
+  padding: .15rem;
+}
+@media (max-width: 800px) {
+  #snmpBatchModal .modal-dialog { width: calc(100vw - .75rem); margin: .375rem auto; }
+  #snmpBatchModal .modal-content { height: calc(100vh - .75rem); }
+  #snmpBatchModal .modal-body { padding: .8rem; }
+  #snmpBatchModal .discovery-import-grid { grid-template-columns: 1fr; }
+  #snmpBatchModal .discovery-preview-frame { min-height: 300px; height: 52vh; }
+  #snmpBatchModal .discovery-link > label { grid-template-columns: auto minmax(0, 1fr); }
+  #snmpBatchModal .discovery-link-meta { grid-column: 2; }
+}
 #smartLayoutDialog {
   margin: auto;
   border-radius: 28px;
