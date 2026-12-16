@@ -224,7 +224,7 @@ def resolve_links(devices):
                 local = local_ports[0]["name"]
             if len(remote_ports) == 1:
                 remote = remote_ports[0]["name"]
-            confirmed = bool(local and remote and len(local_ports) == 1 and
+            confirmed = bool(local and remote and max(len(local), len(remote)) <= 32 and len(local_ports) == 1 and
                              (len(remote_ports) == 1 or not target["snmp"]))
             endpoints = sorted([(source["id"], port_key(local)), (target["id"], port_key(remote))])
             key = stable_key(endpoints)
@@ -239,7 +239,7 @@ def resolve_links(devices):
             if confirmed:
                 link["confidence"] = "bidirectional" if len(directions) == 2 else "unidirectional"
                 link["selected"] = True
-            if any(p.get("if_type") == 161 for p in local_ports + remote_ports):
+            if any(p.get("if_type") == 161 or (p.get("lag") or {}).get("is_aggregate") for p in local_ports + remote_ports):
                 # Preserve the observation but never invent physical members of a LAG.
                 link["confidence"], link["selected"] = "logical-aggregate", False
     return sorted(links.values(), key=lambda x: x["id"]), unresolved

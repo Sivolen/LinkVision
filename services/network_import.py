@@ -4,11 +4,40 @@ import math
 import time
 from datetime import datetime
 from uuid import uuid4
+from sqlalchemy.orm import selectinload
 
 from models import Device, DeviceIP, DeviceType, Link, Map, UserMapSettings, NetworkDeviceIdentity, NetworkLinkEvidence, SnmpConfiguration, SnmpInterface, SnmpInterfaceMonitor, SnmpLinkInterface, db
 from services.network_identity import port_key, resolve_links
 from services.network_discovery import inventory_revision, reconcile, reconcile_links
 from services import snmp_configuration, snmp_interfaces
+
+
+def validate_ports(link, devices):
+    if link["confidence"] == "logical-aggregate":
+        raise ValueError("A logical aggregate is not a physical connection")
+    for side in ("source", "target"):
+        device = devices[link[side]]
+        port = link[side + "_interface"]
+        matches = [p for p in device["interfaces"] if port_key(p.get("name")) == port_key(port)]
+        if not port or len(port) > 32 or device["snmp"] and len(matches) != 1:
+            raise ValueError("Choose a known interface for each SNMP endpoint")
+        if any(p.get("if_type") == 161 or (p.get("lag") or {}).get("is_aggregate") for p in matches):
+            raise ValueError("A logical aggregate is not a physical connection")
+
+
+def keep_confirmed_ports(previous, result):
+    confirmed = {link["id"]: link for link in previous if link["confidence"] == "manual"}
+    devices = {row["id"]: row for row in result["devices"]}
+    for link in result["links"]:
+        old = confirmed.get(link["id"])
+        if not old or (old["source"], old["target"]) != (link["source"], link["target"]):
+            continue
+        edited = {**link, "source_interface": old["source_interface"], "target_interface": old["target_interface"]}
+        try:
+            validate_ports(edited, devices)
+        except ValueError:
+            continue
+        link.update(edited, confidence="manual", selected=old["selected"])
 
 
 def review(job, data):
@@ -18,6 +47,8 @@ def review(job, data):
         raise ValueError("Results changed; reload the preview")
     result = copy.deepcopy(job.results)
     by_id = {d["id"]: d for d in result["devices"]}
+    reconcile(result["devices"], job.map_id)
+    type_ids = {row.id for row in DeviceType.query.with_entities(DeviceType.id)}
     patches = data.get("devices", [])
     if not isinstance(patches, list) or len(patches) > 1000:
         raise ValueError("Invalid device selection")
@@ -38,10 +69,13 @@ def review(job, data):
             available = {ip["address"]: ip for ip in row["ips"]}
             if not isinstance(patch["ips"], list) or not set(patch["ips"]) <= available.keys():
                 raise ValueError("Invalid additional address selection")
-            row["ips"] = [available[ip] for ip in dict.fromkeys(patch["ips"])]
-        if row["selected"] and row["primary_ip"] not in {ip["address"] for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")}:
+            included = set(patch["ips"])
+            row["ips"] = [{**ip, "selected": ip["address"] in included} for ip in row["ips"]]
+        if row["selected"] and not row["existing_id"] and row["primary_ip"] not in {
+            ip["address"] for ip in row["ips"] if ip.get("selected", True) and not ip.get("virtual") and not ip.get("ambiguous")
+        }:
             raise ValueError("Choose a nonvirtual address of this device")
-        if row["type_id"] is not None and (type(row["type_id"]) is not int or not db.session.get(DeviceType, row["type_id"])):
+        if row["type_id"] is not None and (type(row["type_id"]) is not int or row["type_id"] not in type_ids):
             raise ValueError("Choose an existing device type")
     if "partitions" in data:
         # Explicit admin decision. Every observed address must occur once.
@@ -78,6 +112,7 @@ def review(job, data):
         result["devices"] = reconcile(rebuilt, job.map_id)
         result["links"], result["unresolved"] = resolve_links(result["devices"])
     links = {link["id"]: link for link in result["links"]}
+    devices = {row["id"]: row for row in result["devices"]}
     link_patches = data.get("links", [])
     if not isinstance(link_patches, list) or len(link_patches) > 10000:
         raise ValueError("Invalid link selection")
@@ -94,19 +129,10 @@ def review(job, data):
                 raise ValueError("Interface labels must be 1 to 32 characters")
         row.update(patch)
         if patch.get("confirm") is True:
-            devices = {d["id"]: d for d in result["devices"]}
-            for side in ("source", "target"):
-                device = devices[row[side]]
-                port = row[side + "_interface"]
-                matches = [p for p in device["interfaces"] if port_key(p.get("name")) == port_key(port)]
-                if not port or device["snmp"] and len(matches) != 1:
-                    raise ValueError("Choose a known interface for each SNMP endpoint")
-                if any(p.get("if_type") == 161 for p in matches):
-                    raise ValueError("A logical aggregate is not a physical connection")
-            row["confidence"], row["selected"] = "manual", True
+            validate_ports(row, devices)
+            row["confidence"], row["selected"] = "manual", patch.get("selected", True)
         elif "source_interface" in patch or "target_interface" in patch:
-            if row["confidence"] != "manual":
-                row["confidence"], row["selected"] = "incomplete", False
+            row["confidence"], row["selected"] = "incomplete", False
     result["revision"] = str(uuid4())
     reconcile_links(result["links"], result["devices"], job.map_id)
     result["inventory_revision"] = inventory_revision(job.map_id)
@@ -166,6 +192,7 @@ def import_results(job, data, owner_id):
         raise ValueError("Invalid preview routes")
     mapping, created, updated = {}, [], []
     for row in selected:
+        row["ips"] = [ip for ip in row["ips"] if ip.get("selected", True)]
         if row.get("existing_id"):
             device = db.session.get(Device, row["existing_id"])
             # Existing map properties remain authoritative. Adding discovered
@@ -193,6 +220,8 @@ def import_results(job, data, owner_id):
         else:
             if row["type_id"] is None or not db.session.get(DeviceType, row["type_id"]):
                 raise ValueError("Choose a type for every new device")
+            if row["primary_ip"] not in {ip["address"] for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")}:
+                raise ValueError("Choose a nonvirtual address of this device")
             point = positions.get(row["id"])
             if not isinstance(point, dict) or any(type(point.get(k)) not in (int, float)
                 or not math.isfinite(point[k]) or abs(point[k]) > 1e7 for k in ("x", "y")):
@@ -236,6 +265,12 @@ def import_results(job, data, owner_id):
     for link in Link.query.filter_by(map_id=map_id):
         keys.add(key(link.source_device_id, link.target_device_id, link.source_interface, link.target_interface))
     new_links, monitoring_endpoints = [], 0
+    ports = {}
+    if job.results.get("links"):
+        for interface in SnmpInterface.query.options(selectinload(SnmpInterface.device)).filter(
+            SnmpInterface.device_id.in_(set(mapping.values())), SnmpInterface.active.is_(True)
+        ):
+            ports.setdefault((interface.device_id, port_key(interface.name)), []).append(interface)
     for row in job.results.get("links", []):
         if not row.get("selected") or row["source"] not in mapping or row["target"] not in mapping:
             continue
@@ -256,8 +291,7 @@ def import_results(job, data, owner_id):
         db.session.add(NetworkLinkEvidence(link_id=link.id, job_id=job.id, confidence=row["confidence"],
             evidence=dict(protocols=row["protocols"], observations=row["evidence"])))
         for side, device_id, port in (("source", a, source_port), ("target", b, target_port)):
-            matches = [interface for interface in SnmpInterface.query.filter_by(device_id=device_id, active=True)
-                       if port_key(interface.name) == port_key(port)]
+            matches = ports.get((device_id, port_key(port)), [])
             if len(matches) != 1:
                 continue
             interface = matches[0]

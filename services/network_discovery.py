@@ -9,10 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
+from sqlalchemy.orm import selectinload
 
 from models import Device, Link, Group, MapShape, Map, NetworkDiscoveryJob, NetworkDeviceIdentity, SnmpConfiguration, DeviceType, User, db
 from services import snmp_configuration, snmp_jobs
-from services.network_identity import consolidate, conflicting_identity, normalize_scope, resolve_links, strong_match, stable_key, port_key
+from services.network_identity import consolidate, conflicting_identity, hardware_chassis, normalize_scope, resolve_links, strong_match, stable_key, port_key
 from services.network_scan import RequestLimiter, collect, enrich
 from services.notifications import emit_background
 
@@ -103,7 +104,7 @@ def inventory_revision(map_id):
     if not map_id:
         return None
     nodes = [(d.id, d.name, d.type_id, d.pos_x, d.pos_y, d.group_id,
-              sorted(ip.ip_address for ip in d.ips)) for d in Device.query.filter_by(map_id=map_id).order_by(Device.id)]
+              sorted(ip.ip_address for ip in d.ips)) for d in Device.query.options(selectinload(Device.ips)).filter_by(map_id=map_id).order_by(Device.id)]
     edges = [(e.id, e.source_device_id, e.target_device_id, e.source_interface, e.target_interface, e.manual_route)
              for e in Link.query.filter_by(map_id=map_id).order_by(Link.id)]
     groups = [dict((column.name, getattr(g, column.name)) for column in Group.__table__.columns)
@@ -140,22 +141,32 @@ def public_job(job, results=True):
 
 
 def reconcile(devices, map_id):
-    existing = Device.query.filter_by(map_id=map_id).all() if map_id else []
+    existing = Device.query.options(selectinload(Device.ips)).filter_by(map_id=map_id).all() if map_id else []
     identities = {r.device_id: r for r in NetworkDeviceIdentity.query.filter(
         NetworkDeviceIdentity.device_id.in_([d.id for d in existing])).all()} if existing else {}
+    def identity_keys(evidence):
+        return {("serial", value) for value in evidence.get("serials", [])} | {
+            ("engine", value) for value in evidence.get("engine", [])
+        } | ({("chassis", chassis)} if (chassis := hardware_chassis(evidence)) else set())
+    identity_index = {}
+    for device_id, identity in identities.items():
+        for key in identity_keys(identity.evidence):
+            identity_index.setdefault(key, set()).add(device_id)
+    by_id = {dev.id: dev for dev in existing}
     ip_owners = {}
     for dev in existing:
         for ip in dev.ips:
             ip_owners.setdefault(ip.ip_address, set()).add(dev.id)
     for row in devices:
-        strong = [dev for dev in existing if dev.id in identities and
-                  strong_match(row["identity"], identities[dev.id].evidence)]
+        candidates = set().union(*(identity_index.get(key, set()) for key in identity_keys(row["identity"]))) if identities else set()
+        strong = [by_id[device_id] for device_id in sorted(candidates)
+                  if strong_match(row["identity"], identities[device_id].evidence)]
         # A known address is an inventory hint. Conflict in hardware forbids it.
         address_ids = set().union(*(ip_owners.get(ip["address"], set()) for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")))
-        matches = strong or [dev for dev in existing if dev.id in address_ids and
-            (dev.id not in identities and not row["context"] or dev.id in identities
-             and identities[dev.id].context == row["context"]
-             and not conflicting_identity(row["identity"], identities[dev.id].evidence))]
+        matches = strong or [by_id[device_id] for device_id in sorted(address_ids)
+            if (device_id not in identities and not row["context"] or device_id in identities
+                and identities[device_id].context == row["context"]
+                and not conflicting_identity(row["identity"], identities[device_id].evidence))]
         row["existing_id"] = matches[0].id if len(matches) == 1 else None
         row["candidates"] = [dict(id=d.id, name=d.name) for d in matches]
         row["match"] = "existing" if len(matches) == 1 else "conflict" if matches or address_ids else "new"
@@ -304,24 +315,20 @@ async def scan(settings, profiles, progress, cancelled):
         progress(counters, force=True, observations=observations)
         async def extend(row):
             try:
-                # A single device must not hold the whole discovery job until
-                # the global 5–30 minute deadline.  Inventory is best-effort
-                # and partial interface data is more useful than a frozen UI.
-                per_device = min(18, max(10, options["snmp_timeout"] * 3 + options["snmp_retries"] * 2 + 3))
+                # Include time spent waiting for the shared request gate.
+                per_device = min(90, max(30, 20 * options["workers"] / options["rate"],
+                                         options["snmp_timeout"] * (options["snmp_retries"] + 1) * 6))
                 result = await asyncio.wait_for(enrich(row, configs[row["profile"]], options, gate), timeout=per_device)
                 enriched.append(row["ip"])
+                return result
+            except asyncio.TimeoutError:
+                row["errors"].append("inventory-timeout")
+            except (ValueError, OSError):
+                row["errors"].append("inventory-incomplete")
+            finally:
                 counters["inventory_checked"] += 1
                 counters["interfaces"] += len(row["interfaces"])
                 counters["neighbors"] = counters.get("neighbors", 0) + len(row["neighbors"])
-                return result
-            except asyncio.TimeoutError:
-                counters["inventory_checked"] += 1
-                row["errors"].append("inventory-timeout")
-                raise
-            except (ValueError, OSError):
-                counters["inventory_checked"] += 1
-                row["errors"].append("inventory-incomplete")
-                raise
         await bounded(leaders, extend)
         # Reuse the enriched agent data for positively matched aliases.
         for group in groups:
@@ -335,7 +342,6 @@ async def scan(settings, profiles, progress, cancelled):
                         for key in ("vendor", "model"):
                             row[key] = source.get(key, row.get(key, ""))
         progress(counters, force=True, observations=observations)
-        counters["interfaces"] = sum(len(r["interfaces"]) for r in observations if r["ip"] in enriched)
         if not options["recursive"] or depth >= options["depth"]:
             break
         allowed = set(settings["addresses"])

@@ -6,7 +6,11 @@ export function initNetworkDiscovery(cy, mapId) {
     const modal = document.getElementById('snmpBatchModal');
     const root = modal?.querySelector('[data-network-panel]');
     if (!root) return () => {};
-    const field = name => root.querySelector(`[data-network-${name}]`);
+    const fields = new Map();
+    const field = name => {
+        if (!fields.has(name)) fields.set(name, root.querySelector(`[data-network-${name}]`));
+        return fields.get(name);
+    };
     const en = document.documentElement.lang.startsWith('en');
     const t = (ru, english) => en ? english : ru;
     const labels = { queued: t('В очереди', 'Queued'), running: t('Выполняется', 'Running'), cancelling: t('Отменяется', 'Cancelling'),
@@ -17,17 +21,19 @@ export function initNetworkDiscovery(cy, mapId) {
     const controller = new AbortController(), events = { signal: controller.signal };
     const active = job => ['queued', 'running', 'cancelling'].includes(job?.status);
     let joined, refreshing, starting = false, cancelling = false;
-    let saving = false, tab = 'devices', jobEpoch = 0;
+    let saving = false, tab = 'devices', jobEpoch = 0, searchTimer, detailId;
     const pages = { devices: 0, links: 0 }, pageSize = 25;
+    const collator = new Intl.Collator(undefined, { numeric: true });
+    const details = new Map();
+    let deviceIndex = new Map();
+    let metadataLoaded = false;
     let current, timer, types = [], worker, workerDeadline, preview, layout, importing = false, generation = 0;
     if (!cy) {
         field('new-map').checked = true; field('new-map').disabled = true; field('layout').value = 'full';
     }
     const status = text => {
-        field('status').textContent = text;
-        // Keep one status line for the whole workflow.  Repeating the same
-        // message inside the preview pane makes the compact dialog noisy.
-        field('import-status').textContent = '';
+        field('status').textContent = root.dataset.message = text;
+        field('import-status').textContent = text;
     };
     const key = `linkvision:network-discovery:${window.currentUserId}:${mapId}`;
     const historyLabel = job => {
@@ -60,8 +66,11 @@ export function initNetworkDiscovery(cy, mapId) {
     };
     const invalidate = () => {
         layout = null; field('import').disabled = true;
+        field('canvas').hidden = field('preview-fit').hidden = true;
+        field('preview-empty').hidden = false;
         clearTimeout(workerDeadline); worker?.terminate(); worker = null; generation++;
         field('preview').disabled = !canReview() || saving;
+        if (tab === 'import') updateSelectionSummary();
     };
     const options = {
         icmp: [true, 'ICMP', 'ICMP'], snmp: [true, 'SNMP', 'SNMP'],
@@ -106,25 +115,22 @@ export function initNetworkDiscovery(cy, mapId) {
     const typeSelect = row => {
         const select = document.createElement('select');
         select.className = 'form-select form-select-sm';
-        select.add(new Option(t('Выберите тип', 'Choose type'), ''));
+        select.add(new Option(t('Тип по умолчанию', 'Default type'), ''));
         for (const type of types) select.add(new Option(type.name, type.id));
-        if (!row.existing_id && !row.type_id) row.type_id = defaultTypeId(row);
         select.value = row.type_id || ''; select.disabled = Boolean(row.existing_id);
         select.addEventListener('change', () => { row.type_id = Number(select.value) || null; invalidate(); });
         return select;
     };
-    const defaultTypeId = row => {
+    const defaultTypeId = () => {
         const selected = Number(field('default-type')?.value);
         if (Number.isInteger(selected) && selected > 0) return selected;
-        const text = [row.vendor, row.model, row.system?.sysDescr, row.name].filter(Boolean).join(' ').toLowerCase();
-        const preferred = types.find(type => /(switch|коммут|комут|cloudengine|catalyst|nexus|arista|экран|firewall)/i.test(type.name) &&
-            /(switch|коммут|комут|cloudengine|catalyst|nexus|arista|коммутатор)/i.test(text));
-        return (preferred || types.find(type => /(switch|коммут|комут|cloudengine|коммутатор)/i.test(type.name)) || types[0])?.id || null;
+        return (types.find(type => /(switch|коммут|комут)/i.test(type.name)) || types[0])?.id || null;
     };
     function visibleDevices() {
-        const term = field('search').value.toLowerCase();
-        return (current?.results?.devices || []).filter(row => [row.name, ...row.ips.map(ip => ip.address)].join(' ').toLowerCase().includes(term))
-            .sort((a, b) => String(a[field('sort').value] || '').localeCompare(String(b[field('sort').value] || ''), undefined, { numeric: true }));
+        const term = field('search').value.trim().toLowerCase(), sort = field('sort').value;
+        return (current?.results?.devices || []).filter(row => !term ||
+            [row.name, row.vendor, row.model, ...row.ips.map(ip => ip.address)].join(' ').toLowerCase().includes(term))
+            .sort((a, b) => collator.compare(a[sort] || '', b[sort] || ''));
     }
     function pageRows(name, rows, repaint) {
         const container = root.querySelector(`[data-network-pages="${name}"]`);
@@ -147,47 +153,107 @@ export function initNetworkDiscovery(cy, mapId) {
         const offset = pages[name] * pageSize;
         return rows.slice(offset, offset + pageSize);
     }
-    const canReview = () => ['completed', 'completed_with_warnings', 'cancelled'].includes(current?.status)
+    const reusable = () => current?.results?.devices?.length && (current.status === 'imported' || current.map_id !== mapId);
+    const canReview = () => !reusable() && ['completed', 'completed_with_warnings', 'cancelled'].includes(current?.status)
         && Boolean(current.results?.devices?.length);
+    const usableAddresses = row => row.ips.filter(ip => !ip.virtual && !ip.ambiguous && ip.selected !== false);
+    const needsAddress = row => field('new-map').checked || !row.existing_id;
+    const deviceEligible = row => row.match !== 'conflict' && (!needsAddress(row) || usableAddresses(row).length > 0);
+    const textElement = (tag, text, className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    function deviceDetails(id) {
+        if (!details.has(id)) {
+            details.set(id, request('jobs/' + current.id + '/devices/' + id).catch(error => {
+                details.delete(id);
+                throw error;
+            }));
+        }
+        return details.get(id);
+    }
+    async function openDevice(row) {
+        const panel = field('device-detail'), epoch = jobEpoch;
+        if (detailId === row.id) { detailId = null; panel.hidden = true; return; }
+        detailId = row.id;
+        panel.hidden = false;
+        panel.replaceChildren(textElement('p', t('Загрузка устройства…', 'Loading device…')));
+        const detail = await deviceDetails(row.id);
+        if (epoch !== jobEpoch || detailId !== row.id) return;
+        const head = textElement('div', '', 'discovery-stage');
+        const close = textElement('button', t('Закрыть', 'Close'), 'btn btn-outline-secondary btn-sm');
+        close.type = 'button';
+        close.onclick = () => { detailId = null; panel.hidden = true; };
+        head.append(textElement('strong', row.name), close);
+        const name = Object.assign(document.createElement('input'), { className: 'form-control form-control-sm',
+            value: row.name, maxLength: 64, disabled: !canReview() || Boolean(row.existing_id) });
+        name.setAttribute('aria-label', t('Имя устройства', 'Device name'));
+        name.onchange = () => { row.name = name.value; invalidate(); renderDevices(); };
+        const ip = textElement('select', '', 'form-select form-select-sm');
+        ip.setAttribute('aria-label', t('Основной IP', 'Primary IP'));
+        for (const value of row.ips.filter(ip => !ip.virtual && !ip.ambiguous)) ip.add(new Option(value.address, value.address));
+        ip.value = row.primary_ip;
+        ip.disabled = !canReview() || Boolean(row.existing_id);
+        ip.onchange = () => {
+            row.primary_ip = ip.value;
+            const primary = row.ips.find(address => address.address === ip.value);
+            if (primary) primary.selected = true;
+            invalidate(); renderDevices();
+            detailId = null; guarded(() => openDevice(row))();
+        };
+        const type = typeSelect(row);
+        type.setAttribute('aria-label', t('Тип устройства', 'Device type'));
+        type.disabled ||= !canReview();
+        type.addEventListener('change', renderDevices);
+        const form = textElement('div', '', 'discovery-device-edit');
+        for (const [label, input] of [[t('Имя', 'Name'), name], [t('Основной IP', 'Primary IP'), ip], [t('Тип', 'Type'), type]]) {
+            const wrapper = textElement('label', label, 'small'); wrapper.append(input); form.append(wrapper);
+        }
+        const addressList = textElement('details', '', 'small');
+        addressList.append(textElement('summary', t('Дополнительные адреса', 'Additional addresses')));
+        const addresses = new Map(detail.ips.map(entry => [entry.address, entry]));
+        for (const entry of row.ips) {
+            const blocked = entry.virtual || entry.ambiguous;
+            const label = textElement('label', '', 'd-block');
+            const check = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'form-check-input',
+                checked: !blocked && entry.selected !== false, disabled: !canReview() || blocked || entry.address === row.primary_ip });
+            check.onchange = () => { entry.selected = check.checked; invalidate(); };
+            const note = blocked ? t('неоднозначный или виртуальный адрес', 'ambiguous or virtual address') : addresses.get(entry.address)?.interface;
+            label.append(check, document.createTextNode(' ' + [entry.address, note].filter(Boolean).join(' · ')));
+            addressList.append(label);
+        }
+        const inventory = textElement('details', '', 'small');
+        inventory.append(textElement('summary', t('Интерфейсы', 'Interfaces') + ' · ' + detail.interfaces.length));
+        inventory.addEventListener('toggle', () => {
+            if (!inventory.open || inventory.children.length > 1) return;
+            inventory.append(textElement('pre', detail.interfaces.map(p => [p.if_index, p.name, p.description, p.alias, p.mac,
+                p.oper_status, p.speed_bps].filter(value => value != null && value !== '').join(' · ')).join('\n')));
+        });
+        const identity = textElement('details', '', 'small');
+        identity.append(textElement('summary', t('Аппаратные идентификаторы', 'Hardware identity')));
+        identity.addEventListener('toggle', () => {
+            if (identity.open && identity.children.length === 1) {
+                identity.append(textElement('pre', JSON.stringify(detail.identity, null, 2)));
+            }
+        });
+        panel.replaceChildren(head, form, addressList, inventory, identity);
+    }
     function renderDevices() {
         const body = field('devices');
         body.replaceChildren();
         for (const row of pageRows('devices', visibleDevices(), renderDevices)) {
             const tr = document.createElement('tr');
             const cells = Array.from({ length: 4 }, () => { const td = document.createElement('td'); tr.append(td); return td; });
-            const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'form-check-input'; check.checked = row.selected; check.disabled = row.match === 'conflict';
-            check.addEventListener('change', () => { row.selected = check.checked; invalidate(); }); cells[0].append(check);
-            const name = document.createElement('input'); name.className = 'form-control form-control-sm'; name.value = row.name; name.maxLength = 64; name.disabled = Boolean(row.existing_id);
-            name.addEventListener('input', () => { row.name = name.value; invalidate(); });
-            if (!row.existing_id && !row.type_id) row.type_id = defaultTypeId(row);
-            const ip = document.createElement('select'); ip.className = 'form-select form-select-sm';
-            for (const value of row.ips.filter(ip => !ip.virtual && !ip.ambiguous)) ip.add(new Option(value.address, value.address));
-            ip.value = row.primary_ip; ip.disabled = Boolean(row.existing_id); ip.addEventListener('change', () => { row.primary_ip = ip.value; invalidate(); });
-            cells[1].append(name, ip);
-            const detail = document.createElement('details'), summary = document.createElement('summary');
-            summary.textContent = t('Все адреса и идентификаторы', 'Addresses and identity'); detail.append(summary);
-            for (const entry of row.ips) {
-                const label = document.createElement('label'); label.className = 'd-block small';
-                const selected = document.createElement('input'); selected.type = 'checkbox'; selected.className = 'form-check-input'; selected.checked = entry.selected !== false;
-                selected.addEventListener('change', () => { entry.selected = selected.checked; invalidate(); });
-                label.append(selected, document.createTextNode(' ' + entry.address + ' ' + (entry.interface || '') + (entry.virtual ? ' [virtual]' : entry.ambiguous ? ' [ambiguous]' : '')));
-                detail.append(label);
-            }
-            const identity = document.createElement('pre'); identity.className = 'small text-wrap'; identity.textContent = JSON.stringify(row.identity, null, 2); detail.append(identity); cells[1].append(detail);
-            const hardware = document.createElement('div'); hardware.textContent = [row.vendor, row.model].filter(Boolean).join(' ');
-            cells[2].append(hardware, typeSelect(row));
-            cells[3].textContent = [labels[row.match], labels[row.confidence] || row.confidence, row.snmp ? 'SNMP' : 'ICMP',
-                `${row.interfaces.length} IF · ${row.neighbors.length} LLDP/CDP`].join(' · ');
-            const inventory = document.createElement('details'), inventoryTitle = document.createElement('summary');
-            inventoryTitle.textContent = t('Интерфейсы', 'Interfaces'); inventory.append(inventoryTitle);
-            inventory.addEventListener('toggle', () => {
-                if (!inventory.open || inventory.children.length > 1) return;
-                const text = document.createElement('pre'); text.className = 'small text-wrap';
-                text.textContent = row.interfaces.map(p => [p.if_index, p.name, p.description, p.alias, p.mac,
-                    p.oper_status, p.speed_bps].filter(value => value != null).join(' · ')).join('\n');
-                inventory.append(text);
-            }); cells[3].append(inventory);
-            if (!canReview()) tr.querySelectorAll('input, select').forEach(input => { input.disabled = true; });
+            const check = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'form-check-input',
+                checked: row.selected && deviceEligible(row), disabled: !canReview() || !deviceEligible(row) });
+            check.setAttribute('aria-label', row.name);
+            check.onchange = () => { row.selected = check.checked; invalidate(); }; cells[0].append(check);
+            const button = textElement('button', row.name, 'discovery-device-name');
+            button.type = 'button'; button.onclick = guarded(() => openDevice(row));
+            cells[1].append(button, textElement('div', row.primary_ip, 'small text-muted'));
+            const type = types.find(value => value.id === row.type_id);
+            cells[2].append(textElement('div', [row.vendor, row.model].filter(Boolean).join(' ') || '—'),
+                textElement('span', type?.name || t('Тип по умолчанию', 'Default type'), 'small text-muted'));
+            const state = row.match === 'conflict' || deviceEligible(row) ? labels[row.match] : t('Нужен основной IP', 'Primary IP required');
+            cells[3].append(textElement('span', state, 'discovery-state'),
+                textElement('div', [row.snmp ? 'SNMP' : 'ICMP', row.interface_count + ' IF', row.neighbor_count + ' LLDP/CDP'].join(' · '), 'small text-muted'));
             body.append(tr);
         }
     }
@@ -197,7 +263,7 @@ export function initNetworkDiscovery(cy, mapId) {
         field('refresh').disabled = !current || starting || saving || importing;
         field('history').disabled = starting || saving || importing;
         field('run').hidden = !current;
-        field('start').disabled = starting || active(current);
+        field('start').disabled = starting || saving || importing || active(current);
         field('cancel').hidden = !active(current);
         field('cancel').disabled = cancelling || current?.status === 'cancelling';
         if (!current) return;
@@ -226,55 +292,149 @@ export function initNetworkDiscovery(cy, mapId) {
             typeof progress.elapsed === 'number' ? `${Math.floor(progress.elapsed)} ${t('с', 's')}` : '',
         ].filter(Boolean).join(' · ');
     }
+    const confirmedLink = link => (link.edited ? link.confirm :
+        ['bidirectional', 'unidirectional', 'manual'].includes(link.confidence))
+        && Boolean(link.source_interface && link.target_interface && link.source !== link.target &&
+            Math.max(link.source_interface.length, link.target_interface.length) <= 32);
+    const onTarget = link => !field('new-map').checked && Boolean(link.existing_id);
+    const endpointsSelected = link => [link.source, link.target].every(id => {
+        const row = deviceIndex.get(id);
+        return row?.selected && deviceEligible(row);
+    });
+    const canSelectLink = link => confirmedLink(link) && !onTarget(link) && endpointsSelected(link);
+    const shownLinks = () => {
+        const filter = field('link-filter').value, term = field('link-search').value.trim().toLowerCase();
+        return (current?.results?.links || []).filter(link => {
+            if (filter === 'ready' && !canSelectLink(link) || filter === 'review' && confirmedLink(link) ||
+                filter === 'existing' && !onTarget(link)) return false;
+            return !term || [deviceIndex.get(link.source)?.name, deviceIndex.get(link.target)?.name,
+                link.source_interface, link.target_interface].join(' ').toLowerCase().includes(term);
+        });
+    };
+    function updateSelectionSummary() {
+        const devices = current?.results?.devices || [], links = current?.results?.links || [];
+        const selected = devices.filter(row => row.selected && deviceEligible(row));
+        const skipped = devices.filter(row => row.selected && !deviceEligible(row)).length;
+        const newDevices = selected.filter(row => field('new-map').checked || !row.existing_id);
+        const selectedLinks = links.filter(link => link.selected && canSelectLink(link));
+        field('selection-summary').textContent = [
+            t('Добавится устройств', 'New devices') + ' · ' + newDevices.length,
+            t('Добавится связей', 'New links') + ' · ' + selectedLinks.length,
+            t('Уже на карте', 'Existing devices') + ' · ' + (selected.length - newDevices.length),
+            skipped ? t('Нужна проверка IP', 'IP review required') + ' · ' + skipped : '',
+        ].filter(Boolean).join('   /   ');
+        return selectedLinks;
+    }
     function renderLinks() {
         field('links').replaceChildren();
         const links = current?.results?.links || [];
-        const names = new Map((current?.results?.devices || []).map(d => [d.id, d.name]));
-        if (!links.length) field('links').textContent = t('Связи не обнаружены.', 'No links found.');
-        for (const link of pageRows('links', links, renderLinks)) {
+        const rows = shownLinks();
+        const unresolved = current?.results?.unresolved_count || 0;
+        const warnings = current?.progress || {};
+        field('link-help').textContent = [
+            t('Найдено', 'Found') + ' · ' + links.length,
+            t('Подтверждено', 'Confirmed') + ' · ' + links.filter(confirmedLink).length,
+            t('Несопоставленные соседи', 'Unmatched neighbors') + ' · ' + unresolved,
+            warnings.limit_reason === 'duration-limit' || warnings.inventory_checked < warnings.inventory_total
+                ? t('Сбор завершён частично. Показаны доступные данные.', 'Collection was incomplete. Showing available data.') : '',
+        ].filter(Boolean).join('   /   ');
+        if (!rows.length) field('links').append(textElement('p', links.length
+            ? t('По этому фильтру связей нет.', 'No links match the filter.')
+            : t('Связи не найдены. Проверьте LLDP/CDP и диагностику запуска.', 'No links found. Check LLDP/CDP and the run diagnostics.'), 'discovery-notice'));
+        for (const link of pageRows('links', rows, renderLinks)) {
             const label = document.createElement('label'); label.className = 'discovery-link-summary small';
-            const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'form-check-input'; check.checked = link.selected; check.disabled = !canReview() || link.confidence === 'incomplete';
+            const check = document.createElement('input'); check.type = 'checkbox'; check.className = 'form-check-input';
+            check.checked = link.selected && canSelectLink(link); check.disabled = !canReview() || !canSelectLink(link);
+            check.setAttribute('aria-label', t('Выбрать связь', 'Select link'));
             check.addEventListener('change', () => { link.selected = check.checked; invalidate(); });
             const endpoints = document.createElement('span'); endpoints.className = 'discovery-link-endpoints';
-            const endpoint = (device, port) => { const value = document.createElement('span'); value.className = 'discovery-link-endpoint'; value.textContent = `${names.get(device) || device} · ${port || t('порт не определён', 'port unresolved')}`; return value; };
-            endpoints.append(endpoint(link.source, link.source_interface), document.createTextNode(' ↔ '), endpoint(link.target, link.target_interface));
-            const meta = document.createElement('span'); meta.className = 'discovery-link-meta'; meta.textContent = `${link.protocols.join('/')} · ${link.confidence}`;
+            const endpoint = (device, port) => {
+                const value = textElement('span', '', 'discovery-link-endpoint');
+                value.append(textElement('strong', deviceIndex.get(device)?.name || '—'),
+                    textElement('span', port || t('Порт не определён', 'Port unresolved'), 'text-muted'));
+                return value;
+            };
+            const arrow = textElement('span', '↔', 'discovery-link-arrow');
+            arrow.setAttribute('aria-hidden', 'true');
+            endpoints.append(endpoint(link.source, link.source_interface), arrow, endpoint(link.target, link.target_interface));
+            const meta = textElement('span', '', 'discovery-link-meta');
+            const reason = onTarget(link) ? t('Уже на карте', 'Already on map') : link.confidence === 'logical-aggregate'
+                ? t('Логический агрегат', 'Logical aggregate') : !confirmedLink(link)
+                ? t('Проверьте порты', 'Review ports') : !endpointsSelected(link)
+                ? t('Выберите оба устройства', 'Select both devices') : link.confirm || link.confidence === 'manual'
+                ? t('Подтверждено вручную', 'Manually confirmed') : link.confidence === 'bidirectional'
+                ? t('Двусторонняя', 'Bidirectional') : t('Односторонняя', 'Unidirectional');
+            meta.append(textElement('strong', reason), textElement('span', link.protocols.join(' / ')));
             label.append(check, endpoints, meta);
             const edit = document.createElement('details'), summary = document.createElement('summary');
-            summary.textContent = t('Проверить интерфейсы', 'Review interfaces'); edit.append(summary);
-            for (const side of ['source', 'target']) {
-                const input = document.createElement('input'); input.className = 'form-control form-control-sm mb-1';
-                input.maxLength = 32; input.value = link[side + '_interface'];
-                input.addEventListener('change', () => { link[side + '_interface'] = input.value; link.edited = true; link.confirm = false; invalidate(); });
-                edit.append(input);
+            summary.textContent = t('Проверить порты', 'Review ports'); edit.append(summary);
+            if (canReview() && !onTarget(link) && link.confidence !== 'logical-aggregate') {
+                edit.addEventListener('toggle', guarded(async () => {
+                    if (!edit.open || edit.children.length > 1) return;
+                    const form = textElement('div', t('Загрузка интерфейсов…', 'Loading interfaces…'), 'discovery-port-editor');
+                    edit.append(form);
+                    let endpoints;
+                    try { endpoints = await Promise.all(['source', 'target'].map(side => deviceDetails(link[side]))); }
+                    catch (error) { form.remove(); throw error; }
+                    const controls = ['source', 'target'].map((side, index) => {
+                        const device = deviceIndex.get(link[side]);
+                        const label = textElement('label', device?.name || '—', 'small');
+                        const ports = endpoints[index].interfaces.filter(port =>
+                            port.name && port.if_type !== 161 && !port.lag?.is_aggregate && port.name.length <= 32);
+                        const input = textElement(device?.snmp ? 'select' : 'input', '', device?.snmp
+                            ? 'form-select form-select-sm' : 'form-control form-control-sm');
+                        if (device?.snmp) {
+                            input.add(new Option(t('Выберите порт', 'Choose port'), ''));
+                            for (const name of new Set(ports.map(port => port.name))) input.add(new Option(name, name));
+                        } else input.maxLength = 32;
+                        input.value = link[side + '_interface'];
+                        label.append(input);
+                        return { label, input };
+                    });
+                    const apply = textElement('button', t('Подтвердить порты', 'Confirm ports'), 'btn btn-outline-primary btn-sm');
+                    apply.type = 'button';
+                    const update = () => { apply.disabled = controls.some(({ input }) => !input.value.trim()); };
+                    for (const { input } of controls) input.oninput = update;
+                    apply.onclick = () => {
+                        [link.source_interface, link.target_interface] = controls.map(({ input }) => input.value.trim());
+                        link.edited = link.confirm = link.selected = true;
+                        invalidate(); renderLinks();
+                    };
+                    update(); form.replaceChildren(...controls.map(({ label }) => label), apply);
+                }));
             }
-            const confirm = document.createElement('label'), accept = document.createElement('input'); accept.type = 'checkbox'; accept.className = 'form-check-input'; accept.checked = link.confirm === true;
-            accept.addEventListener('change', () => { link.confirm = accept.checked; invalidate(); });
-            confirm.append(accept, document.createTextNode(t(' Подтверждаю соответствие портов', ' Confirm port mapping'))); edit.append(confirm);
             const row = document.createElement('div');
             row.className = 'discovery-link';
-            if (!canReview()) edit.querySelectorAll('input').forEach(input => { input.disabled = true; });
-            row.append(label, edit); field('links').append(row);
+            row.append(label); if (edit.hasChildNodes() && canReview() && !onTarget(link) && link.confidence !== 'logical-aggregate') row.append(edit);
+            field('links').append(row);
         }
     }
     function showTab(name) {
         tab = name;
+        root.dataset.resultTab = name;
         root.querySelectorAll('[data-network-tab]').forEach(button =>
             button.setAttribute('aria-pressed', String(button.dataset.networkTab === name)));
         root.querySelectorAll('[data-network-section]').forEach(section =>
             { section.hidden = section.dataset.networkSection !== name; });
         if (name === 'devices') renderDevices();
         if (name === 'links') renderLinks();
-        if (name === 'import') preview?.fit();
+        if (name === 'import') { updateSelectionSummary(); if (layout) preview?.fit(); }
     }
     function render() {
         renderProgress();
+        deviceIndex = new Map((current?.results?.devices || []).map(row => [row.id, row]));
         field('results').hidden = active(current) || !current?.results?.devices?.length;
+        field('reuse-panel').hidden = !reusable();
+        field('reuse-text').textContent = current?.status === 'imported'
+            ? t('Этот запуск уже импортирован. Откройте его результаты для повторной сверки с текущей картой.',
+                'This run was imported. Reuse its results to compare them with the current map.')
+            : t('Результаты получены для другой карты. Сопоставьте их с текущей картой, чтобы продолжить.',
+                'This run belongs to another map. Reconcile it with the current map to continue.');
         field('preview').disabled = !canReview() || saving || Boolean(worker);
         field('repartition').disabled = !canReview() || saving;
         if (field('results').hidden) return;
+        field('settings').open = false;
         showTab(tab);
-        field('partitions').value = current.results.devices.map(row => row.members.join(' ')).join('\n');
     }
     function scheduleRefresh() {
         clearTimeout(timer);
@@ -289,8 +449,8 @@ export function initNetworkDiscovery(cy, mapId) {
         clearTimeout(timer);
         try {
             const path = 'jobs/' + id;
-            let updated = await request(details ? path : path + '?summary=1');
-            if (!active(updated) && !details && (active(current) || !current.results)) updated = await request(path);
+            let updated = await request(details ? path + '?view=review' : path + '?summary=1');
+            if (!active(updated) && !details && (active(current) || !current.results)) updated = await request(path + '?view=review');
             if (epoch !== jobEpoch) return;
             if (layout && updated.results && layout.revision !== updated.results.revision) invalidate();
             const wasActive = active(current);
@@ -302,7 +462,7 @@ export function initNetworkDiscovery(cy, mapId) {
                 if (current.error) status(serverMessage(current.error));
                 else if (!current.results?.devices?.length) status(t('Устройства не найдены.', 'No devices found.'));
             }
-            if (updated.results) render();
+            if (updated.results) { invalidate(); render(); }
             else renderProgress();
         } finally {
             if (refreshing === epoch) refreshing = undefined;
@@ -324,6 +484,7 @@ export function initNetworkDiscovery(cy, mapId) {
     async function history() {
         const data = await request('jobs');
         types = data.types;
+        metadataLoaded = true;
         const defaultType = field('default-type');
         if (defaultType) {
             const previous = defaultType.value;
@@ -340,64 +501,79 @@ export function initNetworkDiscovery(cy, mapId) {
         field('history').value = current?.id || '';
         if (!current) {
             let saved; try { saved = localStorage.getItem(key); } catch { /* Optional storage. */ }
-            const previous = data.jobs.find(job => job.id === saved) || data.jobs[0];
+            const previous = data.jobs.find(job => job.id === saved) || data.jobs.find(job => job.map_id === mapId) || data.jobs[0];
             if (previous) { current = previous; await refresh(true); field('history').value = previous.id; }
         }
     }
     async function saveReview() {
         if (active(current)) throw Error(t('Дождитесь завершения обнаружения', 'Wait for discovery to finish'));
-        for (const row of current.results.devices) {
-            if (!row.existing_id && !row.type_id) row.type_id = defaultTypeId(row);
-            const usable = row.ips.filter(ip => !ip.virtual && !ip.ambiguous && ip.selected !== false);
-            if (row.selected && usable.length && !usable.some(ip => ip.address === row.primary_ip)) row.primary_ip = usable[0].address;
-            if (row.selected && !usable.length) row.selected = false;
-        }
-        const data = await request('jobs/' + current.id, 'PATCH', {
+        const devices = current.results.devices.map(row => {
+            const usable = usableAddresses(row);
+            const primary = !needsAddress(row) || usable.some(ip => ip.address === row.primary_ip) ? row.primary_ip : usable[0]?.address;
+            return { id: row.id, name: row.name, primary_ip: primary || row.primary_ip,
+                type_id: row.type_id || defaultTypeId(), selected: row.selected && deviceEligible(row),
+                ips: row.ips.filter(ip => ip.selected !== false).map(ip => ip.address) };
+        });
+        if (!devices.some(row => row.selected)) throw Error(t('У выбранных устройств нет допустимых основных IP.', 'The selected devices have no eligible primary addresses.'));
+        const data = await request('jobs/' + current.id + '?view=review', 'PATCH', {
             revision: current.results.revision,
-            devices: current.results.devices.map(row => ({ id: row.id, name: row.name, primary_ip: row.primary_ip,
-                type_id: row.type_id, selected: row.selected, ips: row.ips.filter(ip => ip.selected !== false).map(ip => ip.address) })),
+            devices,
             links: current.results.links.map(row => ({ id: row.id, selected: row.selected,
                 ...(row.edited && { source_interface: row.source_interface, target_interface: row.target_interface }),
                 ...(row.confirm && { confirm: true }) })),
         });
         current.results = data.results;
+        deviceIndex = new Map(data.results.devices.map(row => [row.id, row]));
     }
     async function calculate() {
-        if (saving || worker || importing) return;
+        if (starting || saving || worker || importing) return;
         invalidate();
         if (!canReview()) return;
         if (!current.results.devices.some(row => row.selected)) throw Error(t('Выберите устройства для импорта.', 'Choose devices to import.'));
+        if (field('new-map').checked && !field('map-name').value.trim()) throw Error(t('Введите название новой карты.', 'Enter a name for the new map.'));
         saving = true;
+        const reviewGeneration = generation;
         renderProgress();
         field('preview').disabled = true;
         try { await saveReview(); }
         finally { saving = false; renderProgress(); field('preview').disabled = false; }
+        if (reviewGeneration !== generation) return;
         const newMap = field('new-map').checked, mode = field('layout').value;
         const graph = newMap ? { nodes: [], groups: [], edges: [] } : captureTopology(cy, new Set(), true).topology;
         [...graph.nodes, ...graph.groups].forEach(node => { node.fixed = true; });
         const mapping = new Map();
+        const nodeIndex = new Map(graph.nodes.map(node => [node.id, node]));
+        const measure = document.createElement('canvas').getContext('2d');
+        measure.font = 'bold 12px Arial';
         for (const row of current.results.devices.filter(row => row.selected)) {
             const id = !newMap && row.existing_id ? String(row.existing_id) : 'discovery-' + row.id;
             mapping.set(row.id, id);
-            if (!graph.nodes.some(node => node.id === id)) {
+            if (!nodeIndex.has(id) && !(!newMap && row.existing_id)) {
                 const type = types.find(type => type.id === row.type_id);
                 const w = type?.width || 40, h = type?.height || 40;
-                const measure = document.createElement('canvas').getContext('2d'); measure.font = 'bold 12px Arial';
                 const labelW = Math.max(100, measure.measureText(row.name).width + 20);
-                graph.nodes.push({ id, name: row.name, type: type?.name, visible: true, w, h, iconW: w, iconH: h,
+                const node = { id, name: row.name, type: type?.name, visible: true, w, h, iconW: w, iconH: h,
                     icon: type?.icon ? '/static/uploads/icons/' + encodeURIComponent(type.icon) : undefined,
                     label: { x: 0, y: h / 2 + 20, w: labelW, h: 36 }, labelW, unplaced: true,
-                    ...(mode !== 'full' && { x: 0, y: 0 }) });
+                    ...(mode !== 'full' && { x: 0, y: 0 }) };
+                graph.nodes.push(node); nodeIndex.set(id, node);
             }
         }
-        for (const link of current.results.links.filter(link => link.selected && (newMap || !link.existing_id) && mapping.has(link.source) && mapping.has(link.target))) {
-            graph.edges.push({ id: 'discovery-' + link.id, source: mapping.get(link.source), target: mapping.get(link.target), visible: true, enabled: true });
+        for (const link of updateSelectionSummary()) {
+            const source = mapping.get(link.source), target = mapping.get(link.target);
+            if (!nodeIndex.has(source) || !nodeIndex.has(target)) continue;
+            graph.edges.push({ id: 'discovery-' + link.id, source, target, visible: true, enabled: true, width: 2 });
         }
+        const present = result => {
+            field('canvas').hidden = field('preview-fit').hidden = false;
+            field('preview-empty').hidden = true;
+            preview ||= createPreview(field('canvas'));
+            preview.present(graph, result);
+            field('import').disabled = false;
+        };
         if (!newMap && !current.results.devices.some(row => row.selected && !row.existing_id)) {
             layout = { positions: {}, revision: current.results.revision };
-            preview ||= createPreview(field('canvas'));
-            preview.present(graph, { positions: {}, groupBounds: {} });
-            field('import').disabled = false;
+            present({ positions: {}, groupBounds: {} });
             status(t('Новых устройств нет. Проверьте обновления и новые связи перед импортом.', 'No new devices. Review updates and new links before import.'));
             return;
         }
@@ -416,7 +592,10 @@ export function initNetworkDiscovery(cy, mapId) {
             const result = data.candidates?.find(c => c.variant !== 'original' && c.applicable);
             if (!result) { status(t('Раскладка не помещается. Измените режим.', 'No applicable layout. Change the mode.')); return; }
             const positions = {};
-            for (const [temporary, id] of mapping) positions[temporary] = result.positions[id] || graph.nodes.find(n => n.id === id);
+            for (const [temporary, id] of mapping) {
+                const point = result.positions[id] || nodeIndex.get(id);
+                if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) positions[temporary] = { x: point.x, y: point.y };
+            }
             const routes = {};
             for (const [id, path] of Object.entries(result.routes || {})) {
                 if (!id.startsWith('discovery-') || path.length < 3 || path.length > 18) continue;
@@ -442,9 +621,7 @@ export function initNetworkDiscovery(cy, mapId) {
                 }
             }
             layout = { positions, routes, viewport, revision: current.results.revision };
-            preview ||= createPreview(field('canvas'));
-            preview.present(graph, result);
-            field('import').disabled = false;
+            present(result);
             status(viewport ? t('Общий вид слишком велик для минимального зума редактора. После импорта откроется участок у ключевого узла; проверьте композицию.', 'The diagram exceeds the editor overview zoom range. Import opens a key node area; review the composition.')
                 : t('Проверьте схему и подтвердите импорт.', 'Review the diagram and confirm import.'));
         })();
@@ -460,9 +637,10 @@ export function initNetworkDiscovery(cy, mapId) {
         const network = button.dataset.networkMode === 'network';
         modal.querySelectorAll('[data-network-mode]').forEach(mode => mode.setAttribute('aria-pressed', String(mode === button)));
         root.hidden = !network;
+        modal.classList.toggle('discovery-workspace', network);
         modal.querySelector('[data-network-neighbors]').hidden = network;
         modal.querySelector('.modal-footer').hidden = network;
-        if (network) { await history(); if (active(current)) await refresh(); preview?.fit(); } else clearTimeout(timer);
+        if (network) { if (!metadataLoaded) await history(); if (active(current)) await refresh(); if (layout) preview?.fit(); } else clearTimeout(timer);
     }), events));
     field('save-profile').addEventListener('click', guarded(async () => {
         const inputs = [...root.querySelectorAll('[data-network-secret]')];
@@ -487,8 +665,14 @@ export function initNetworkDiscovery(cy, mapId) {
     }), events);
     function showJob(job) {
         jobEpoch++;
-        invalidate();
+        details.clear();
+        field('device-detail').hidden = true; detailId = null;
+        for (const key of ['addresses', 'diagnostics']) {
+            field(key).textContent = '';
+            field(key).closest('details').open = false;
+        }
         current = job;
+        invalidate();
         pages.devices = pages.links = 0;
         tab = 'devices';
         if (job) {
@@ -496,10 +680,26 @@ export function initNetworkDiscovery(cy, mapId) {
         }
         render();
     }
+    field('scan-settings').addEventListener('click', () => {
+        field('settings').open = !field('settings').open;
+        if (field('settings').open) field('scope').focus();
+    }, events);
+    field('reuse').addEventListener('click', guarded(async () => {
+        if (!reusable() || saving || importing) return;
+        saving = field('reuse').disabled = true;
+        renderProgress();
+        try {
+            const job = await request('jobs/' + current.id + '/reuse', 'POST', { map_id: mapId });
+            showJob(job);
+            field('history').add(new Option(historyLabel(job), job.id, true, true));
+            status(t('Результаты сопоставлены с текущей картой.', 'Results reconciled with the current map.'));
+        } finally { saving = field('reuse').disabled = false; render(); }
+    }), events);
     field('start').addEventListener('click', guarded(async () => {
-        if (starting || active(current)) return;
+        if (starting || saving || importing || active(current)) return;
         starting = true;
         renderProgress();
+        field('preview').disabled = field('import').disabled = true;
         try {
             const job = await request('jobs', 'POST', { ...settings(), map_id: mapId });
             showJob(job);
@@ -507,7 +707,12 @@ export function initNetworkDiscovery(cy, mapId) {
             field('settings').open = false;
             status('');
             scheduleRefresh();
-        } finally { starting = false; renderProgress(); }
+        } finally {
+            starting = false;
+            renderProgress();
+            field('preview').disabled = !canReview() || Boolean(worker);
+            field('import').disabled = !layout || !canReview();
+        }
     }), events);
     field('refresh').addEventListener('click', guarded(() => refresh(!active(current))), events);
     field('cancel').addEventListener('click', guarded(async () => {
@@ -534,40 +739,61 @@ export function initNetworkDiscovery(cy, mapId) {
     }, events));
     for (const key of ['addresses', 'diagnostics']) {
         const output = field(key);
-        output.closest('details').addEventListener('toggle', () => {
+        output.closest('details').addEventListener('toggle', guarded(async () => {
             if (!output.closest('details').open || !current?.results) return;
-            const { address_results: addresses = [], ...progress } = current.progress || {};
+            const epoch = jobEpoch;
+            const full = await request('jobs/' + current.id);
+            if (epoch !== jobEpoch || !output.closest('details').open) return;
+            const { address_results: addresses = [], ...progress } = full.progress || {};
             output.textContent = key === 'addresses' ? addresses.map(row =>
                 [row.ip, row.context || 'default', row.icmp ? 'ICMP OK' : 'ICMP —', row.snmp ? 'SNMP OK' : 'SNMP —',
                     row.response_ms != null ? row.response_ms + ' ms' : '', (row.ranges || []).join(', ')].join(' · ')).join('\n')
-                : JSON.stringify({ conflicts: current.results.conflicts, unresolved: current.results.unresolved,
-                    notObserved: current.results.not_observed, progress,
-                    errors: (current.results.observations || []).filter(row => row.errors?.length)
+                : JSON.stringify({ conflicts: full.results.conflicts, unresolved: full.results.unresolved,
+                    notObserved: full.results.not_observed, progress,
+                    errors: (full.results.observations || []).filter(row => row.errors?.length)
                         .map(row => ({ ip: row.ip, reasons: row.errors })) }, null, 2);
-        }, events);
+            if (key === 'diagnostics') field('partitions').value = full.results.devices.map(row => row.members.join(' ')).join('\n');
+        }), events);
     }
     field('repartition').addEventListener('click', guarded(async () => {
         if (!canReview()) return;
         invalidate();
-        const data = await request('jobs/' + current.id, 'PATCH', { revision: current.results.revision,
+        const data = await request('jobs/' + current.id + '?view=review', 'PATCH', { revision: current.results.revision,
             partitions: field('partitions').value.trim().split('\n').map(line => line.trim().split(/\s+/)) });
-        current.results = data.results; render();
+        current.results = data.results; details.clear(); field('device-detail').hidden = true; detailId = null; render();
     }), events);
-    for (const name of ['search', 'sort']) field(name).addEventListener('input', () => { pages.devices = 0; renderDevices(); }, events);
+    for (const [name, page, renderPage] of [['search', 'devices', renderDevices], ['sort', 'devices', renderDevices],
+        ['link-search', 'links', renderLinks], ['link-filter', 'links', renderLinks]]) {
+        field(name).addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => { pages[page] = 0; if (tab === page) renderPage(); }, 120);
+        }, events);
+    }
     for (const [name, selected] of [['select-all', true], ['deselect', false]]) field(name).addEventListener('click', () => {
         if (!canReview()) return;
-        visibleDevices().filter(row => row.match !== 'conflict').forEach(row => { row.selected = selected; }); invalidate(); renderDevices();
+        visibleDevices().filter(deviceEligible).forEach(row => { row.selected = selected; }); invalidate(); renderDevices();
+    }, events);
+    field('select-links').addEventListener('click', () => {
+        if (!canReview()) return;
+        shownLinks().filter(canSelectLink).forEach(link => { link.selected = true; });
+        invalidate(); renderLinks();
     }, events);
     field('preview').addEventListener('click', guarded(calculate), events);
-    field('default-type')?.addEventListener('change', () => {
-        const value = Number(field('default-type').value) || null;
-        if (value) current?.results?.devices?.forEach(row => { if (!row.existing_id && !row.type_id) row.type_id = value; });
-        invalidate();
-        renderDevices();
-    }, events);
+    field('fit').addEventListener('click', () => preview?.fit(), events);
+    field('zoom-in').addEventListener('click', () => preview?.zoomBy(1.25), events);
+    field('zoom-out').addEventListener('click', () => preview?.zoomBy(0.8), events);
+    field('default-type').addEventListener('change', invalidate, events);
+    field('map-name').addEventListener('input', () => { field('import').disabled = !layout || !field('map-name').value.trim(); }, events);
     for (const name of ['new-map', 'layout', 'routing']) field(name).addEventListener('change', () => {
-        invalidate(); if (name === 'new-map') field('layout').value = field(name).checked ? 'full' : 'incremental';
+        if (name === 'new-map') updateTarget();
+        invalidate();
     }, events);
+    function updateTarget() {
+        const newMap = field('new-map').checked;
+        field('layout').value = newMap ? 'full' : 'incremental';
+        field('map-name').hidden = !newMap;
+    }
+    updateTarget();
     field('import').addEventListener('click', guarded(async () => {
         if (!layout || !canReview() || importing) return;
         importing = true; field('import').disabled = true;
@@ -586,6 +812,6 @@ export function initNetworkDiscovery(cy, mapId) {
     window.socket?.on('connect', reconnect);
     modal.addEventListener('hidden.bs.modal', () => { clearTimeout(timer); timer = null; if (worker) invalidate(); }, events);
     modal.addEventListener('shown.bs.modal', guarded(async () => { if (!root.hidden) { if (current) await refresh(); else await history(); } }), events);
-    return () => { controller.abort(); clearTimeout(timer); invalidate(); preview?.destroy();
+    return () => { controller.abort(); clearTimeout(timer); clearTimeout(searchTimer); invalidate(); preview?.destroy();
         window.socket?.off('network_discovery_progress', socketUpdate); window.socket?.off('connect', reconnect); };
 }

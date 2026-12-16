@@ -76,7 +76,31 @@ try {
     if (count !== Math.min(size, 25)) throw Error('Unexpected page size: ' + count);
     const total = await evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs[0].progress.devices)");
     if (total !== size) throw Error('Expected '+size+' identities, got ' + total);
+    if (size === 8) {
+        await click('[data-network-devices] .discovery-device-name');
+        await until(() => evaluate("document.querySelector('[data-network-device-detail] input') !== null"));
+        await image('02-device-details');
+        await click('[data-network-tab="links"]');
+        await evaluate("{const filter = document.querySelector('[data-network-link-filter]'); filter.value = 'review'; filter.dispatchEvent(new Event('input'))}");
+        await until(() => evaluate("document.querySelectorAll('[data-network-links] .discovery-link').length === 1"));
+        const checkBefore = await evaluate("document.querySelector('[data-network-links] input[type=checkbox]').disabled");
+        if (!checkBefore) throw Error('Incomplete link can be imported without port validation');
+        await click('[data-network-links] summary');
+        await until(() => evaluate("document.querySelectorAll('.discovery-port-editor select').length === 2"));
+        await evaluate("for (const select of document.querySelectorAll('.discovery-port-editor select')) { select.value = 'Gi0/8'; select.dispatchEvent(new Event('input')); }");
+        await click('.discovery-port-editor button');
+        await evaluate("{const filter = document.querySelector('[data-network-link-filter]'); filter.value = 'ready'; filter.dispatchEvent(new Event('input'))}");
+        await until(() => evaluate("document.querySelectorAll('[data-network-links] input[type=checkbox]:checked:not(:disabled)').length === 7"));
+        await image('02-link-review');
+        await click('[data-network-tab="devices"]');
+        checks.push('device details load on demand and a reviewed link becomes selectable');
+    }
     if (size > 25) {
+        const sizes = await evaluate(`Promise.all(['', '?view=review'].map(async query =>
+            (await (await fetch('/api/network-discovery/jobs/' + ${JSON.stringify(jobs[0].id)} + query)).text()).length))`);
+        [measurements.fullResultSize, measurements.reviewResultSize] = sizes;
+        if (sizes[1] > sizes[0] / 2) throw Error('Review response retained bulk discovery data');
+        checks.push('review loads a compact result without full interface walks or raw evidence');
         await click('[data-network-pages="devices"] button:last-child');
         const page = await evaluate("document.querySelector('[data-network-pages=devices] span').textContent");
         if (!page.startsWith('2 /')) throw Error('Device page did not advance');
@@ -111,8 +135,17 @@ try {
         await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");
         await click('[data-network-mode="network"]');
         await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
-        await input('[data-network-scope]', '192.0.2.1-192.0.2.9'); await click('[data-network-start]');
+        await until(() => evaluate("!document.querySelector('[data-network-reuse-panel]').hidden"));
+        await click('[data-network-reuse]');
         await until(() => evaluate("document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')"));
+        await click('[data-network-tab="links"]');
+        await until(() => evaluate("Array.from(document.querySelectorAll('.discovery-link-meta strong')).filter(e => e.textContent === 'Уже на карте').length === 7"));
+        checks.push('imported history reconciles against the current map and identifies existing links');
+        const reusedJob = await evaluate("document.querySelector('[data-network-history]').value");
+        await click('[data-network-scan-settings]');
+        await input('[data-network-scope]', '192.0.2.1-192.0.2.9'); await click('[data-network-start]');
+        await until(() => evaluate(`document.querySelector('[data-network-history]').value !== ${JSON.stringify(reusedJob)}
+            && document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')`));
         await click('[data-network-tab="import"]');
         await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));

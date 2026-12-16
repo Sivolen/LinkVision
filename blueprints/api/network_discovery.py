@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from flask import Blueprint, jsonify, request
 from flask_login import login_required, current_user
+from sqlalchemy.orm import defer
 
 from models import DeviceType, Map, NetworkDiscoveryJob, SnmpConfiguration, db
 from services import network_discovery as engine, network_import
@@ -21,6 +22,20 @@ def authorized(job=None):
     if not current_user.is_admin:
         return False
     return job is None or job.owner_id == current_user.id
+
+
+def review_view(result):
+    """Keep walks, raw observations and evidence out of the results screen."""
+    devices = [dict(
+        (key, device.get(key)) for key in ("id", "name", "primary_ip", "type_id", "selected",
+                                           "vendor", "model", "snmp", "match", "existing_id")
+    ) | dict(ips=[{key: ip[key] for key in ("address", "virtual", "ambiguous", "selected") if key in ip}
+                   for ip in device["ips"]], interface_count=len(device["interfaces"]),
+             neighbor_count=len(device["neighbors"])) for device in result.get("devices", [])]
+    return dict(revision=result.get("revision"), devices=devices,
+                links=[{key: value for key, value in link.items() if key != "evidence"}
+                       for link in result.get("links", [])],
+                unresolved_count=len(result.get("unresolved", [])))
 
 
 @network_discovery_bp.post("/network-discovery/profiles")
@@ -58,7 +73,7 @@ def jobs():
     if not authorized():
         return jsonify(error="Administrator permission required"), 403
     if request.method == "GET":
-        rows = NetworkDiscoveryJob.query.filter_by(owner_id=current_user.id).order_by(
+        rows = NetworkDiscoveryJob.query.options(defer(NetworkDiscoveryJob.results)).filter_by(owner_id=current_user.id).order_by(
             NetworkDiscoveryJob.created_at.desc()).limit(30).all()
         return jsonify(jobs=[engine.public_job(row, False) for row in rows],
             profiles=[dict(id=row.scope, name="Global" if row.scope == "global" else row.scope.removeprefix("discovery:"))
@@ -106,6 +121,12 @@ def job(job_id):
     if not row or not authorized(row):
         return jsonify(error="Discovery not found"), 404
     if request.method == "GET":
+        if request.args.get("view") == "review":
+            devices = engine.reconcile([dict(device, ips=list(device["ips"])) for device in row.results.get("devices", [])],
+                                       row.map_id)
+            links = engine.reconcile_links([dict(link) for link in row.results.get("links", [])], devices, row.map_id)
+            return jsonify(**engine.public_job(row, False),
+                           results=review_view({**row.results, "devices": devices, "links": links}))
         value = engine.public_job(row)
         if row.map_id:
             value["results"] = {**row.results, "devices": engine.reconcile(
@@ -122,10 +143,52 @@ def job(job_id):
     try:
         result = network_import.review(row, request.get_json(silent=True) or {})
         db.session.commit()
-        return jsonify(results=result)
+        return jsonify(results=review_view(result) if request.args.get("view") == "review" else result)
     except (ValueError, TypeError, KeyError) as error:
         db.session.rollback()
         return jsonify(error=str(error)), 400
+
+
+@network_discovery_bp.get("/network-discovery/jobs/<job_id>/devices/<device_id>")
+@login_required
+def review_device(job_id, device_id):
+    row = db.session.get(NetworkDiscoveryJob, job_id)
+    if not row or not authorized(row):
+        return jsonify(error="Discovery not found"), 404
+    device = next((device for device in row.results.get("devices", []) if device["id"] == device_id), None)
+    if not device:
+        return jsonify(error="Device not found"), 404
+    return jsonify(interfaces=device["interfaces"], ips=device["ips"], identity=device["identity"])
+
+
+@network_discovery_bp.post("/network-discovery/jobs/<job_id>/reuse")
+@login_required
+def reuse_job(job_id):
+    source = db.session.get(NetworkDiscoveryJob, job_id)
+    if not source or not authorized(source):
+        return jsonify(error="Discovery not found"), 404
+    if source.status in engine.ACTIVE or not source.results.get("devices"):
+        return jsonify(error="Results are not available"), 409
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"map_id"}:
+        return jsonify(error="Invalid target map"), 400
+    map_id = data["map_id"]
+    if map_id is not None:
+        target = db.session.get(Map, map_id) if type(map_id) is int else None
+        if not target or target.is_locked or not can_edit_map(map_id):
+            return jsonify(error="Target map unavailable"), 403
+    observations = source.results.get("observations")
+    if not observations:
+        return jsonify(error="Discovery observations are unavailable"), 409
+    results = engine.build_results(observations, source.settings, map_id)
+    network_import.keep_confirmed_ports(source.results.get("links", []), results)
+    engine.reconcile_links(results["links"], results["devices"], map_id)
+    row = NetworkDiscoveryJob(id=str(uuid4()), owner_id=current_user.id, map_id=map_id, settings=source.settings,
+                              status="completed_with_warnings" if source.progress.get("errors") else "completed",
+                              results=results, progress=source.progress)
+    db.session.add(row)
+    db.session.commit()
+    return jsonify(**engine.public_job(row, False), results=review_view(results)), 201
 
 
 @network_discovery_bp.post("/network-discovery/jobs/<job_id>/import")

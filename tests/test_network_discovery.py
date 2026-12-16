@@ -249,6 +249,70 @@ def test_enrichment_uses_legacy_ip_fallback_and_existing_lldp_decoder(monkeypatc
     assert result["neighbors"][0]["local_port"] == "Ethernet1"
 
 
+def test_optional_inventory_cancellation_keeps_topology_evidence(monkeypatch):
+    from services import network_scan as module
+    from services import snmp_lag
+    from tests.test_snmp_discovery import lldp_values
+
+    async def request(config, oids, operation="get", raw=False):
+        prefix = oids[0]
+        if prefix == snmp_lag.AGGREGATE:
+            raise asyncio.CancelledError
+        if prefix == "1.3.6.1.2.1.2.2.1":
+            return {prefix + ".1.300": "300", prefix + ".2.300": "Ethernet1", prefix + ".3.300": "6"}
+        return {key: value for key, value in lldp_values().items() if key.startswith(prefix + ".")}
+
+    monkeypatch.setattr(module, "request", request)
+    row = observed("192.0.2.1")
+    options = validate_settings({"scope": ["192.0.2.1"]})["options"]
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(module.enrich(row, {}, options, module.RequestLimiter(20)))
+    assert row["interfaces"][0]["name"] == "Ethernet1"
+    assert row["neighbors"][0]["local_port"] == "Ethernet1"
+
+
+def test_reuse_history_confirms_and_imports_link_between_existing_devices(app, client):
+    login(client, "admin", "Admin123!")
+    with app.app_context():
+        owner = User.query.filter_by(username="admin").one()
+        source = Map.query.filter_by(name="Foreign Map").one()
+        target = Map.query.filter_by(name="Own Map").one()
+        kind = DeviceType.query.first()
+        rows = [observed("192.0.2.51"), observed("192.0.2.52", "other", "other", "00:12:34:56:78:90")]
+        for index, row in enumerate(rows):
+            db.session.add(Device(map_id=target.id, type_id=kind.id, name=f"Fixture {index}",
+                                  ips=[DeviceIP(ip_address=row["ip"])], pos_x=index * 300, pos_y=0))
+            row["interfaces"] = [dict(if_index=1, name="Gi0/1", if_type=6)]
+        rows[0]["neighbors"] = [dict(local_port="Gi0/1", remote_port="unknown", management_ips=[rows[1]["ip"]],
+                                    protocols=["LLDP"])]
+        settings = validate_settings({"scope": [row["ip"] for row in rows]})
+        original = build_results(rows, settings, source.id)
+        db.session.add(NetworkDiscoveryJob(id="previous-topology", owner_id=owner.id, map_id=source.id,
+                                          status="imported", results=original, settings=settings))
+        db.session.commit()
+        target_id = target.id
+    path = "/api/network-discovery/jobs/"
+    reuse = client.post(path + "previous-topology/reuse", json={"map_id": target_id})
+    assert reuse.status_code == 201
+    job = reuse.get_json()
+    assert job["map_id"] == target_id
+    result = job["results"]
+    assert "observations" not in result and all("interfaces" not in row for row in result["devices"])
+    assert all(row["match"] == "existing" for row in result["devices"])
+    link, = result["links"]
+    assert link["confidence"] == "incomplete" and "evidence" not in link
+    device = client.get(path + job["id"] + "/devices/" + link["target"])
+    assert device.get_json()["interfaces"][0]["name"] == "Gi0/1"
+    reviewed = client.patch(path + job["id"] + "?view=review",
+        json={"revision": result["revision"], "links": [
+            {"id": link["id"], "target_interface": "Gi0/1", "confirm": True, "selected": True}]}).get_json()["results"]
+    assert reviewed["links"][0]["confidence"] == "manual" and reviewed["links"][0]["selected"]
+    imported = client.post(path + job["id"] + "/import", json={"revision": reviewed["revision"], "map_id": target_id})
+    assert imported.status_code == 200
+    assert len(imported.get_json()["links"]) == 1 and not imported.get_json()["devices"]
+    assert client.get(path + "previous-topology?view=review").get_json()["status"] == "imported"
+
+
 def test_scan_has_bounded_workers_and_cancelled_requests(monkeypatch):
     from services import network_discovery as module
     state = dict(active=0, peak=0, calls=0)

@@ -193,6 +193,9 @@ export function createPreview(canvas) {
             else schedule();
         },
         fit,
+        zoomBy(factor) {
+            zoom(factor, canvas.clientWidth / 2, canvas.clientHeight / 2);
+        },
         destroy() {
             disposed = true;
             cancelAnimationFrame(frame);

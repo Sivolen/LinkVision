@@ -5473,16 +5473,16 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 .map-workflow-tabs .btn[aria-pressed="true"]:is(:hover, :focus, :active):not(:disabled) {
   background: var(--accent-color); border-color: var(--accent-color); color: #fff;
 }
-#snmpBatchModal .modal-dialog {
+#snmpBatchModal.discovery-workspace .modal-dialog {
   width: min(1420px, calc(100vw - 2rem));
   max-width: none;
   margin: 1rem auto;
 }
-#snmpBatchModal .modal-content {
-  height: min(94vh, 980px);
+#snmpBatchModal.discovery-workspace .modal-content {
+  height: min(94dvh, 980px);
   min-height: 0;
 }
-#snmpBatchModal .modal-body {
+#snmpBatchModal.discovery-workspace .modal-body {
   min-height: 0;
   overflow: auto;
   padding: 1.1rem 1.25rem;
@@ -5495,13 +5495,13 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   min-height: 0;
 }
 #snmpBatchModal [data-network-section="devices"] .table-responsive {
-  max-height: min(52vh, 560px) !important;
+  max-height: min(52dvh, 560px);
   border: 1px solid var(--border-color);
   border-radius: 12px;
   background: var(--bg-primary);
 }
 #snmpBatchModal [data-network-section="devices"] table {
-  min-width: 900px;
+  min-width: 480px;
   margin-bottom: 0;
 }
 #snmpBatchModal [data-network-section="devices"] th {
@@ -5516,17 +5516,14 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   vertical-align: top;
   padding-block: .7rem;
 }
-#snmpBatchModal [data-network-section="devices"] td:nth-child(2) { min-width: 250px; }
-#snmpBatchModal [data-network-section="devices"] td:nth-child(3) { min-width: 220px; }
-#snmpBatchModal [data-network-section="devices"] td:nth-child(4) { min-width: 260px; }
 #snmpBatchModal .discovery-import-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: .75rem;
 }
 #snmpBatchModal .discovery-preview-frame {
   position: relative;
-  height: min(58vh, 620px);
+  height: min(59dvh, 620px);
   min-height: 360px;
   border: 1px solid var(--border-color);
   border-radius: 14px;
@@ -5541,9 +5538,6 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 }
 #snmpBatchModal .discovery-preview-frame canvas:active { cursor: grabbing; }
 #snmpBatchModal .discovery-import-actions {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: .55rem;
@@ -5577,13 +5571,14 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   line-height: 1.45;
 }
 #snmpBatchModal .discovery-link-endpoints {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
   gap: .35rem;
   min-width: 0;
 }
 #snmpBatchModal .discovery-link-endpoint {
-  display: inline-block;
+  display: grid;
   max-width: 100%;
   padding: .18rem .45rem;
   border: 1px solid var(--border-color);
@@ -5592,8 +5587,8 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   overflow-wrap: anywhere;
 }
 #snmpBatchModal .discovery-link-meta {
+  display: grid;
   color: var(--text-secondary);
-  white-space: nowrap;
   font-size: .75rem;
 }
 #snmpBatchModal .discovery-link details {
@@ -5605,13 +5600,82 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   padding: .15rem;
 }
 @media (max-width: 800px) {
-  #snmpBatchModal .modal-dialog { width: calc(100vw - .75rem); margin: .375rem auto; }
-  #snmpBatchModal .modal-content { height: calc(100vh - .75rem); }
-  #snmpBatchModal .modal-body { padding: .8rem; }
+  #snmpBatchModal.discovery-workspace .modal-dialog { width: calc(100vw - .75rem); margin: .375rem auto; }
+  #snmpBatchModal.discovery-workspace .modal-content { height: calc(100dvh - .75rem); }
+  #snmpBatchModal.discovery-workspace .modal-body { padding: .8rem; }
   #snmpBatchModal .discovery-import-grid { grid-template-columns: 1fr; }
   #snmpBatchModal .discovery-preview-frame { min-height: 300px; height: 52vh; }
   #snmpBatchModal .discovery-link > label { grid-template-columns: auto minmax(0, 1fr); }
   #snmpBatchModal .discovery-link-meta { grid-column: 2; }
+}
+#snmpBatchModal .discovery-result-tabs {
+  display: flex;
+  gap: .35rem;
+  margin-bottom: .85rem;
+  padding-bottom: .6rem;
+  border-bottom: 1px solid var(--border-color);
+}
+#snmpBatchModal .discovery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  margin-bottom: .7rem;
+}
+#snmpBatchModal .discovery-toolbar input { flex: 1 1 14rem; width: auto; }
+#snmpBatchModal .discovery-toolbar select { width: auto; max-width: 100%; }
+#snmpBatchModal .discovery-device-name {
+  border: 0;
+  padding: 0;
+  color: var(--accent-color);
+  background: transparent;
+  text-align: start;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+#snmpBatchModal .discovery-device-name:is(:hover, :focus-visible) { text-decoration: underline; }
+#snmpBatchModal .discovery-detail-panel,
+#snmpBatchModal .discovery-import-settings,
+#snmpBatchModal .discovery-notice {
+  padding: .85rem;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-primary);
+}
+#snmpBatchModal .discovery-notice { margin-bottom: .75rem; }
+#snmpBatchModal [data-network-reuse-panel] { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+#snmpBatchModal .discovery-device-workspace,
+#snmpBatchModal .discovery-import-workspace {
+  display: grid;
+  align-items: start;
+  gap: .8rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+#snmpBatchModal .discovery-device-edit, #snmpBatchModal .discovery-port-editor {
+  display: grid;
+  gap: .45rem;
+  margin-block: .6rem;
+}
+#snmpBatchModal .discovery-port-editor { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: end; }
+#snmpBatchModal .discovery-state { font-size: .79rem; font-weight: 600; }
+#snmpBatchModal .discovery-preview-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  margin: 0;
+  padding: 1.25rem;
+  text-align: center;
+  color: var(--text-secondary);
+}
+#snmpBatchModal .discovery-preview-fit { position: absolute; inset: .6rem .6rem auto auto; display: flex; gap: .25rem; }
+#snmpBatchModal .discovery-preview-fit .btn { background-color: var(--bg-secondary); padding-inline: .65rem; }
+#snmpBatchModal [data-result-tab="import"] [data-network-status] { display: none; }
+@media (min-width: 1000px) {
+  #snmpBatchModal .discovery-scan-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .68fr); gap: 1rem; }
+  #snmpBatchModal .discovery-import-workspace { grid-template-columns: minmax(18rem, .39fr) minmax(0, 1fr); }
+  #snmpBatchModal .discovery-device-workspace:has(.discovery-detail-panel:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) minmax(17rem, .44fr);
+  }
 }
 #smartLayoutDialog {
   margin: auto;

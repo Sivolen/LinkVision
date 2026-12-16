@@ -2,10 +2,11 @@
 import asyncio
 import ipaddress
 import time
+from collections import Counter
 from types import SimpleNamespace
 
 from services import snmp_discovery, snmp_interfaces
-from services.snmp_client import SYSTEM_OIDS, PollSession, request
+from services.snmp_client import SYSTEM_OIDS, PollSession, SnmpWalkError, request
 from services.network_identity import address, clean_identifier
 
 ENTITY = "1.3.6.1.2.1.47.1.1.1.1"
@@ -50,7 +51,7 @@ def parse_addresses(values, interfaces):
         index = snmp_discovery.number(cols.get(3))
         interface = by_index.get(index, {})
         result[ip] = dict(address=ip, if_index=index, interface=interface.get("name", ""),
-            if_type=interface.get("if_type"), source="IP-MIB", virtual=snmp_discovery.number(cols.get(4)) != 1
+            if_type=interface.get("if_type"), source="IP-MIB", virtual=snmp_discovery.number(cols.get(4)) in {2, 3}
                 or snmp_discovery.number(cols.get(7)) in {3, 7},
             status=snmp_discovery.number(cols.get(7)))
         pointer = snmp_discovery.text(cols.get(5))
@@ -86,6 +87,18 @@ class RequestLimiter:
             if delay > 0:
                 await asyncio.sleep(delay)
             self.next = time.monotonic() + self.interval
+
+
+def parse_discovery_interfaces(values):
+    rows = snmp_interfaces.parse_inventory(values)
+    labels = Counter(row.get("name") or row.get("description") for row in rows)
+    for row in rows:
+        description = row.get("description")
+        # Older agents may lack ifName. A unique ifDescr is readable inventory
+        # and can be verified against LLDP/CDP without inventing a port name.
+        if not row.get("name") and description and labels[description] == 1:
+            row["name"] = description
+    return rows
 
 
 async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
@@ -153,54 +166,54 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
 
 
 async def enrich(row, config, options, gate):
-    config = {**config, "target": row["ip"], "timeout": options["snmp_timeout"], "retries": options["snmp_retries"], "_request_gate": gate.wait}
-    values = {}
+    config = {**config, "target": row["ip"], "timeout": options["snmp_timeout"], "retries": options["snmp_retries"],
+              "_request_gate": gate.wait, "_walk_repetitions": 30}
     session = PollSession()
     async def read(prefix, raw=False):
         try:
             return await request(config, [prefix], operation="walk", raw=raw)
+        except SnmpWalkError as error:
+            row["errors"].append("table-incomplete:" + prefix)
+            return error.partial_values
         except ValueError:
             row["errors"].append("table-unavailable:" + prefix)
             return {}
     with session.activate():
         try:
-            # collect() already queried the chassis columns needed for identity
-            # resolution.  Repeating a full ENTITY-MIB walk for every device
-            # makes a 100-device scan needlessly slow and often exhausts the
-            # global discovery deadline.  Only fall back to the full walk when
-            # the identification phase did not provide chassis data.
-            if row.get("identity", {}).get("chassis_members"):
-                hardware = dict(model=row.get("model", ""), vendor=row.get("vendor", ""),
-                                chassis=row["identity"].get("chassis_members", []))
-            else:
-                hardware = parse_hardware(await read(ENTITY))
-            row["model"] = hardware["model"] or row.get("model", "")
-            row["vendor"] = hardware["vendor"] or row.get("vendor", "")
-            row["identity"]["chassis_members"] = hardware["chassis"]
-            # Existing IF-MIB parser + LAG decoder are shared with inventory.
+            # Collect evidence before optional inventory. Keep each successful
+            # stage available even if a later walk reaches the agent deadline.
+            lldp, cdp = {}, {}
+            if options["lldp"]:
+                for prefix in ("1.0.8802.1.1.2.1.4.1.1", "1.0.8802.1.1.2.1.3.7.1", "1.0.8802.1.1.2.1.4.2.1"):
+                    lldp.update(await read(prefix, True))
+                    row["neighbors"] = snmp_discovery.parse_lldp(lldp, [])
+            if options["cdp"]:
+                cdp = await read(snmp_discovery.CDP, True)
+                row["neighbors"] = snmp_discovery.deduplicate(row["neighbors"] + snmp_discovery.parse_cdp(cdp, []))
+            values = {}
             values.update(await read("1.3.6.1.2.1.2.2.1"))
+            row["interfaces"] = parse_discovery_interfaces(values)
             values.update(await read("1.3.6.1.2.1.31.1.1.1"))
-            from services import snmp_lag
-            lag = {}
-            for prefix in (snmp_lag.AGGREGATE, snmp_lag.ATTACHED, snmp_lag.STACK):
-                lag.update(await read(prefix))
-            row["interfaces"] = snmp_lag.attach_inventory(snmp_interfaces.parse_inventory(values), lag, False)
+            row["interfaces"] = parse_discovery_interfaces(values)
+            adapters = [SimpleNamespace(id=i["if_index"], if_index=i["if_index"], name=i.get("name", ""),
+                description=i.get("description", ""), mac=i.get("mac", "")) for i in row["interfaces"]]
+            row["neighbors"] = snmp_discovery.deduplicate(
+                snmp_discovery.parse_lldp(lldp, adapters) + snmp_discovery.parse_cdp(cdp, adapters))
             if options["additional_ips"]:
                 ips = await read(IP_ADDRESS)
                 if not ips:
                     ips = await read(LEGACY_IP)
                 row["addresses"] = parse_addresses(ips, row["interfaces"])
-            adapters = [SimpleNamespace(id=i["if_index"], if_index=i["if_index"], name=i.get("name", ""),
-                description=i.get("description", ""), mac=i.get("mac", "")) for i in row["interfaces"]]
-            neighbors = []
-            if options["lldp"]:
-                values = {}
-                for prefix in ("1.0.8802.1.1.2.1.3.7.1", "1.0.8802.1.1.2.1.4.1.1", "1.0.8802.1.1.2.1.4.2.1"):
-                    values.update(await read(prefix, True))
-                neighbors += snmp_discovery.parse_lldp(values, adapters)
-            if options["cdp"]:
-                neighbors += snmp_discovery.parse_cdp(await read(snmp_discovery.CDP, True), adapters)
-            row["neighbors"] = snmp_discovery.deduplicate(neighbors)
+            from services import snmp_lag
+            lag = {}
+            for prefix in (snmp_lag.AGGREGATE, snmp_lag.ATTACHED, snmp_lag.STACK):
+                lag.update(await read(prefix))
+            row["interfaces"] = snmp_lag.attach_inventory(row["interfaces"], lag, False)
+            hardware = parse_hardware(await read(ENTITY))
+            row["model"] = hardware["model"] or row.get("model", "")
+            row["vendor"] = hardware["vendor"] or row.get("vendor", "")
+            if hardware["chassis"]:
+                row["identity"]["chassis_members"] = hardware["chassis"]
         finally:
             session.close()
     return row

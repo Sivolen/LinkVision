@@ -59,6 +59,12 @@ async def enrich(row, *args):
     endpoints = [((i % size)+1,1,2), ((i-2) % size+1,2,1), ((i % size)+1,3,4), ((i-2) % size+1,4,3)] if size > 8 else [(n,n if i==1 else i,n if i==1 else i) for n in (list(range(2,9)) if i==1 else [1])]
     row['neighbors'] = [dict(local_port='Gi0/'+str(local), remote_port='Gi0/'+str(remote),
         management_ips=[ip_for(n)], protocols=['LLDP'], chassis_id='chassis-'+str(n)) for n,local,remote in endpoints]
+    if size == 8:
+        for neighbor in row['neighbors']:
+            if neighbor['management_ips'] == [ip_for(8)]:
+                neighbor['remote_port'] = 'Legacy port ID'
+            elif i == 8:
+                neighbor['local_port'] = 'Legacy port ID'
     return row
 
 engine.collect, engine.enrich = collect, enrich

@@ -2,9 +2,9 @@
     <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
         <div class="modal-header"><h5 class="modal-title" id="snmpBatchTitle">{{ _('Обнаружение топологии') }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
         <div class="modal-body">
-            <div class="d-flex gap-2 mb-3 map-workflow-tabs">
+            <div class="d-flex gap-2 mb-3 map-workflow-tabs discovery-mode-switch">
                 {% if map is defined and map %}<button type="button" class="btn btn-outline-secondary btn-sm" data-network-mode="neighbors" aria-pressed="true">{{ 'Existing device neighbors' if current_locale == 'en' else 'Соседи существующих устройств' }}</button>{% endif %}
-                {% if current_user.is_admin %}<button type="button" class="btn btn-outline-primary btn-sm" data-network-mode="network" aria-pressed="{{ 'false' if map is defined and map else 'true' }}">Network Auto Discovery</button>{% endif %}
+                {% if current_user.is_admin %}<button type="button" class="btn btn-outline-primary btn-sm" data-network-mode="network" aria-pressed="{{ 'false' if map is defined and map else 'true' }}">{{ 'Network discovery' if current_locale == 'en' else 'Обнаружение сети' }}</button>{% endif %}
             </div>
             {% if current_user.is_admin %}{% include 'network_discovery_panel.html' %}{% endif %}
             <div data-network-neighbors>
