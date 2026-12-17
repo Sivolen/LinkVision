@@ -98,6 +98,7 @@ export function initNetworkDiscovery(cy, mapId) {
     };
     const invalidate = () => {
         dirtyPages.add('links');
+        if (current?.results) updateScreen();
         if (tab === 'import') updateSelectionSummary();
         if (!layout && !worker) return;
         layout = null; field('import').disabled = true;
@@ -345,10 +346,16 @@ export function initNetworkDiscovery(cy, mapId) {
             cells[2].append(primary);
             cells[3].textContent = row.ips.length > 1 ? '+' + (row.ips.length - 1) : '—';
             const type = types.find(value => value.id === row.type_id);
+            const icon = document.createElement('i');
+            icon.className = 'fas fa-server discovery-row-icon';
+            icon.setAttribute('aria-hidden', 'true');
+            cells[1].prepend(icon);
             cells[4].append(textElement('div', [row.vendor, row.model].filter(Boolean).join(' ') || '—'),
                 textElement('span', type?.name || t('Тип по умолчанию', 'Default type'), 'small text-muted'));
             const state = row.match === 'conflict' || deviceEligible(row) ? labels[row.match] : t('Нужен основной IP', 'Primary IP required');
-            cells[5].append(textElement('span', state, 'discovery-state'),
+            const badge = textElement('span', state, 'discovery-state');
+            badge.dataset.match = row.match;
+            cells[5].append(badge,
                 textElement('div', [row.lldp_only && t('Только LLDP', 'LLDP only'), ({
                     working: t('SNMP работает', 'SNMP working'), disabled: t('SNMP отключён', 'SNMP disabled'),
                     unavailable: t('SNMP недоступен', 'SNMP unreachable'), auth_error: t('Ошибка авторизации SNMP', 'SNMP authentication failed'),
@@ -367,15 +374,27 @@ export function initNetworkDiscovery(cy, mapId) {
         const review = screen === 'review', importTab = review && tab === 'import';
         field('review-tabs').hidden = importTab;
         field('back-review').hidden = !importTab;
+        const progress = current?.progress || {};
+        field('completion').replaceChildren(
+            textElement('i', '', 'fas fa-check-circle'),
+            textElement('strong', labels[current?.status] || ''),
+            textElement('span', [`${progress.checked || 0} / ${progress.total || 0} IP`,
+                `${progress.snmp || 0} SNMP`,
+                `${progress.interfaces || 0} ${t('интерфейсов', 'interfaces')}`,
+                `${progress.errors || 0} ${t('замечаний', 'warnings')}`,
+                progress.elapsed != null ? `${Math.round(progress.elapsed)} ${t('с', 's')}` : ''].filter(Boolean).join(' · '))
+        );
         const rows = current?.results?.devices || [];
         field('result-summary').replaceChildren(...[
-            [t('Устройства', 'Devices'), rows.length],
-            [t('Связи', 'Links'), current?.results?.links?.length || 0],
-            [t('Конфликты', 'Conflicts'), current?.results?.conflict_count ?? rows.filter(row => row.match === 'conflict').length],
-            [t('Несопоставленные соседи', 'Unmatched neighbors'), current?.results?.unresolved_count || 0]
-        ].map(([label, count]) => {
+            [t('Устройства', 'Devices'), rows.length, 'server'],
+            [t('Связи', 'Links'), current?.results?.links?.length || 0, 'link'],
+            [t('Выбрано устройств', 'Selected devices'), rows.filter(row => row.selected && deviceEligible(row)).length, 'check-circle'],
+            [t('Конфликты', 'Conflicts'), current?.results?.conflict_count ?? rows.filter(row => row.match === 'conflict').length, 'exclamation-triangle'],
+            [t('Диагностика', 'Diagnostics'), current?.results?.unresolved_count || progress.errors || 0, 'info-circle']
+        ].map(([label, count, icon]) => {
             const item = document.createElement('div');
-            item.append(textElement('strong', String(count)), textElement('span', label));
+            item.dataset.stat = icon;
+            item.append(textElement('i', '', 'fas fa-' + icon), textElement('strong', String(count)), textElement('span', label));
             return item;
         }));
         if (modal.dataset.networkScreen !== screen) {
@@ -383,12 +402,15 @@ export function initNetworkDiscovery(cy, mapId) {
             field('body').scrollTop = 0;
         }
         root.querySelectorAll('[data-discovery-step]').forEach(step => {
-            if (step.dataset.discoveryStep === (importTab ? 'import' : screen)) step.setAttribute('aria-current', 'step');
+            const activeStep = importTab ? 'import' : screen;
+            const sequence = ['setup', 'progress', 'review', 'import'];
+            step.dataset.state = sequence.indexOf(step.dataset.discoveryStep) < sequence.indexOf(activeStep) ? 'complete' : 'pending';
+            if (step.dataset.discoveryStep === activeStep) step.setAttribute('aria-current', 'step');
             else step.removeAttribute('aria-current');
         });
         field('settings').hidden = screen !== 'setup';
         field('results').hidden = !review;
-        field('run').hidden = screen !== 'progress' && !(review && current?.status === 'completed_with_warnings');
+        field('run').hidden = screen !== 'progress';
         field('reuse-panel').hidden = !review || !reusable();
         field('start').hidden = screen !== 'setup';
         field('return-results').hidden = screen !== 'setup' || !hasResults();
@@ -455,7 +477,8 @@ export function initNetworkDiscovery(cy, mapId) {
         const row = deviceIndex.get(id);
         return row?.selected && deviceEligible(row);
     });
-    const canSelectLink = link => confirmedLink(link) && !onTarget(link) && endpointsSelected(link);
+    const canSelectLink = link => confirmedLink(link) && !onTarget(link) && endpointsSelected(link)
+        && (link.kind !== 'logical' || field('include-logical').checked);
     const shownLinks = () => {
         const filter = field('link-filter').value, term = field('link-search').value.trim().toLowerCase();
         return (current?.results?.links || []).filter(link => {
@@ -514,7 +537,8 @@ export function initNetworkDiscovery(cy, mapId) {
             arrow.setAttribute('aria-hidden', 'true');
             endpoints.append(endpoint(link.source, link.source_interface), arrow, endpoint(link.target, link.target_interface));
             const meta = textElement('span', '', 'discovery-link-meta');
-            const reason = onTarget(link) ? t('Уже на карте', 'Already on map') : link.confidence === 'logical-aggregate'
+            const reason = onTarget(link) ? t('Уже на карте', 'Already on map') : link.kind === 'logical' && link.confidence !== 'logical-aggregate'
+                ? t('Логическая связь · включается отдельно', 'Logical connection · separate opt-in') : link.confidence === 'logical-aggregate'
                 ? t('Логический агрегат', 'Logical aggregate') : !confirmedLink(link)
                 ? reasonLabel(link.reason) : !endpointsSelected(link)
                 ? t('Выберите оба устройства', 'Select both devices') : link.confirm || link.confidence === 'manual'
@@ -576,6 +600,9 @@ export function initNetworkDiscovery(cy, mapId) {
             section.hidden = section.dataset.networkSection !== (name === 'topology' ? 'import' : name);
         });
         field('import-settings').hidden = name === 'topology';
+        const reviewing = name !== 'import' && name !== 'topology';
+        field('review-layout').hidden = !reviewing;
+        (reviewing ? field('review-policies') : field('policy-home')).append(field('policies'));
         if (name === 'topology' && !layout && canReview() && !saving && !worker) guarded(calculate)();
         if (name === 'devices' && dirtyPages.has(name)) renderDevices();
         if (name === 'links' && dirtyPages.has(name)) renderLinks();
@@ -638,6 +665,8 @@ export function initNetworkDiscovery(cy, mapId) {
         const previous = new Map([...bindings].map(([key, input]) => [key, input.value]));
         bindings.clear(); field('profile-ranges').replaceChildren();
         const names = [...field('profiles').selectedOptions].map(option => option.label);
+        const first = field('profiles').selectedOptions[0];
+        if (first) field('main-profile').value = first.value;
         field('profiles-summary').textContent = [
             t('Профили SNMP', 'SNMP profiles'),
             names.length === 1 ? names[0] : names.length || t('выберите профиль', 'choose a profile'),
@@ -667,6 +696,8 @@ export function initNetworkDiscovery(cy, mapId) {
         field('profiles').replaceChildren(...data.profiles.map(row => new Option(
             row.id === 'global' ? t('Глобальный профиль', 'Global profile') : row.name,
             row.id, false, chosen.size ? chosen.has(row.id) : row.id === 'global')));
+        field('main-profile').replaceChildren(...data.profiles.map(row => new Option(
+            row.id === 'global' ? t('Глобальный профиль', 'Global profile') : row.name, row.id)));
         renderBindings();
         renderSetupSummary();
         field('import-profile').replaceChildren(new Option(t('Сохранить профиль обнаружения', 'Keep discovered profile'), ''),
@@ -956,6 +987,10 @@ export function initNetworkDiscovery(cy, mapId) {
         syncProfileForm();
         renderBindings(); status(t('Профиль сохранён. Выберите область и запустите обнаружение.', 'Profile saved. Choose a scope and start discovery.'));
     }), events);
+    field('main-profile').addEventListener('change', () => {
+        for (const option of field('profiles').options) option.selected = option.value === field('main-profile').value;
+        renderBindings();
+    }, events);
     field('profiles').addEventListener('change', renderBindings, events);
     field('count').addEventListener('click', guarded(async () => {
         const value = await request('scope', 'POST', {
@@ -1165,6 +1200,13 @@ export function initNetworkDiscovery(cy, mapId) {
         invalidate(); renderLinks();
     }, events);
     field('preview').addEventListener('click', guarded(calculate), events);
+    field('include-logical').addEventListener('change', () => {
+        for (const link of current?.results?.links || []) {
+            if (link.kind === 'logical') link.selected = field('include-logical').checked && confirmedLink(link) && endpointsSelected(link);
+        }
+        invalidate();
+        if (tab === 'links') renderLinks();
+    }, events);
     field('fit').addEventListener('click', () => preview?.fit(), events);
     field('zoom-in').addEventListener('click', () => preview?.zoomBy(1.25), events);
     field('zoom-out').addEventListener('click', () => preview?.zoomBy(0.8), events);
@@ -1223,6 +1265,7 @@ export function initNetworkDiscovery(cy, mapId) {
                 map_id: field('new-map').checked ? null : mapId, map_name: field('map-name').value,
                 positions: layout.positions, viewport: layout.viewport, routes: layout.routes || {}, add_addresses: field('add-addresses').checked, add_interfaces: field('add-interfaces').checked,
                 layout: field('layout').value !== 'none',
+                include_logical: field('include-logical').checked,
                 icmp_monitoring: field('icmp-monitoring').checked, monitor_links: field('monitor-links').checked,
                 snmp_monitoring: field('snmp-monitoring').checked, snmp_verified_only: true,
                 snmp_access: field('snmp-access').checked, snmp_profile: field('import-profile').value || null,
@@ -1234,7 +1277,9 @@ export function initNetworkDiscovery(cy, mapId) {
             open.href = '/map/' + result.map_id;
             open.hidden = false;
             const summary = t('Импортировано', 'Imported') + ' · ' + result.devices.length + ' ' + t('устройств', 'devices')
-                + ' · ' + result.links.length + ' ' + t('связей', 'links');
+                + ' · ' + result.links.length + ' ' + t('связей', 'links')
+                + ' · ICMP ' + (result.icmp_enabled ?? 0) + '/' + result.devices.length
+                + (result.icmp_without_address?.length ? ' · ' + t('Нет адреса для мониторинга', 'No monitoring address') + ' ' + result.icmp_without_address.length : '');
             const missing = result.snmp_unavailable?.length || 0;
             status(missing ? summary + ' · ' + t('Требуется настроить SNMP', 'SNMP setup required') + ' · ' + missing : summary);
             render();

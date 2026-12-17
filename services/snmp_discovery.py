@@ -425,8 +425,6 @@ async def read_lldp(config, reader=None, repetitions=2, on_error=None):
         prefix = LLDP + f".1.4.1.1.{column}"
         try:
             current = await reader(config, [prefix], operation="walk", raw=True)
-            if column == 4 and not current:
-                return values
         except ValueError as error:
             if on_error is None:
                 raise

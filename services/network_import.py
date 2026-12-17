@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy.orm import selectinload
 
 from models import Device, DeviceIP, DeviceType, Link, Map, UserMapSettings, NetworkDeviceIdentity, NetworkLinkEvidence, SnmpConfiguration, SnmpDeviceSchedule, SnmpInterface, SnmpInterfaceMonitor, SnmpLinkInterface, db
-from services.network_identity import add_lldp_neighbors, aggregate_name, is_aggregate, port_key, resolve_links
+from services.network_identity import add_lldp_neighbors, aggregate_name, is_aggregate, logical_interface, port_key, resolve_links
 from services.network_discovery import inventory_revision, reconcile, reconcile_links
 from services import snmp_configuration, snmp_interfaces
 
@@ -370,7 +370,7 @@ def import_results(job, data, owner_id):
                 primary_ip=row["primary_ip"] or None,
                 monitoring_ip=row.get("monitoring_ip") or None,
                 pos_x=point["x"], pos_y=point["y"], unplaced=data.get("layout") is False,
-                monitoring_enabled=data.get("icmp_monitoring", True) is True and bool(row["primary_ip"]) and not row.get("lldp_only"))
+                monitoring_enabled=data.get("icmp_monitoring", True) is True and bool(row["primary_ip"]))
             db.session.add(device)
             db.session.flush()
             own_ips = [ip for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")]
@@ -409,6 +409,9 @@ def import_results(job, data, owner_id):
             continue
         if row["confidence"] not in {"unidirectional", "bidirectional", "manual"}:
             continue
+        logical = row.get("kind") == "logical" or logical_interface(row["source_interface"]) or logical_interface(row["target_interface"])
+        if logical and data.get("include_logical") is not True:
+            continue
         a, b = mapping[row["source"]], mapping[row["target"]]
         source_port, target_port = row["source_interface"], row["target_interface"]
         if a == b or not source_port or not target_port or max(len(source_port), len(target_port)) > 32:
@@ -444,6 +447,9 @@ def import_results(job, data, owner_id):
         new_links.append(link.id)
     result = dict(map_id=map_id, devices=created, existing_devices=updated, links=new_links,
                   identities=mapping, monitoring_endpoints=monitoring_endpoints, snmp_unavailable=snmp_unavailable,
+                  icmp_enabled=Device.query.filter(Device.id.in_(created), Device.monitoring_enabled.is_(True)).count(),
+                  icmp_without_address=[mapping[row["id"]] for row in selected
+                                        if row["id"] in mapping and mapping[row["id"]] in created and not row["primary_ip"]],
                   elapsed_ms=round((time.perf_counter() - started) * 1000))
     job.imported, job.status, job.updated_at = result, "imported", datetime.now()
     return result

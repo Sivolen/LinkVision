@@ -228,6 +228,7 @@ try {
         checks.push('device and link review render bounded pages');
     } measurements.discoveryMs = Date.now()-started; checks.push(probes+' responding addresses become '+size+' devices');
     await click('[data-network-tab="devices"]');
+    await evaluate("const panel=document.querySelector('[data-network-device-detail]'); if (!panel.hidden) panel.querySelector('button').click()");
     await bothThemes('stage-3-results');
     if (size === 8) {
         await click('[data-network-tab="conflicts"]');

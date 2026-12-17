@@ -14,6 +14,7 @@ from services.map_service import invalidate_map_elements_cache
 from services.notifications import notify_map_updated
 from services import log_map_action
 from services import snmp_configuration
+from services.network_identity import logical_interface
 
 network_discovery_bp = Blueprint("network_discovery", __name__)
 
@@ -35,7 +36,9 @@ def review_view(result):
              icmp=device.get("icmp", any(ip.get("icmp") for ip in device["ips"])),
              neighbor_count=len(device["neighbors"])) for device in result.get("devices", [])]
     return dict(revision=result.get("revision"), devices=devices,
-                links=[{key: value for key, value in link.items() if key != "evidence"}
+                links=[{key: value for key, value in link.items() if key != "evidence"} | {
+                    "kind": "logical" if link.get("kind") == "logical" or logical_interface(link.get("source_interface"))
+                        or logical_interface(link.get("target_interface")) else "physical"}
                        for link in result.get("links", [])],
                 unresolved_count=len(result.get("unresolved", [])),
                 conflict_count=len(result.get("conflicts", [])))

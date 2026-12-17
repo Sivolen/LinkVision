@@ -1,4 +1,5 @@
 const reasons = {
+        'logical-interface-opt-in': ['Связь виртуальных интерфейсов. Включите импорт логических связей, если она нужна на карте.', 'Virtual interface connection. Enable logical link import if it belongs on this map.'],
     'neighbor-not-found': ['Соседнее устройство не найдено', 'Neighbor not found'],
     'outside-scan-scope': ['Сосед за пределами сканирования', 'Neighbor outside scan scope'],
     'outside-import': ['Устройство исключено из импорта', 'Endpoint excluded from import'],

@@ -1,10 +1,10 @@
 <section data-network-panel hidden data-worker="{{ url_for('static', filename='js/dist/layout-worker.min.js') }}?v={{ asset_version }}">
     <div class="discovery-workspace-bar">
         <ol class="discovery-steps list-unstyled m-0" aria-label="{{ 'Discovery steps' if current_locale == 'en' else 'Этапы обнаружения' }}">
-            <li data-discovery-step="setup">{{ 'Setup' if current_locale == 'en' else 'Настройка' }}</li>
-            <li data-discovery-step="progress">{{ 'Scan' if current_locale == 'en' else 'Обнаружение' }}</li>
-            <li data-discovery-step="review">{{ 'Review' if current_locale == 'en' else 'Проверка' }}</li>
-            <li data-discovery-step="import">{{ 'Import' if current_locale == 'en' else 'Импорт' }}</li>
+            <li data-discovery-step="setup">{{ 'Setup' if current_locale == 'en' else 'Настройка' }}<small>{{ "Ranges, methods, SNMP" if current_locale == "en" else "Диапазоны, методы, SNMP" }}</small></li>
+            <li data-discovery-step="progress">{{ 'Scan' if current_locale == 'en' else 'Обнаружение' }}<small>{{ "Network scan" if current_locale == "en" else "Сканирование сети" }}</small></li>
+            <li data-discovery-step="review">{{ 'Review' if current_locale == 'en' else 'Проверка' }}<small>{{ "Devices, links, conflicts" if current_locale == "en" else "Устройства, связи, конфликты" }}</small></li>
+            <li data-discovery-step="import">{{ 'Import' if current_locale == 'en' else 'Импорт' }}<small>{{ "Map, monitoring, layout" if current_locale == "en" else "Карта, мониторинг, расстановка" }}</small></li>
         </ol>
         <div class="discovery-workspace-tools">
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-scan-settings hidden>{{ 'New scan' if current_locale == 'en' else 'Новый поиск' }}</button>
@@ -19,15 +19,15 @@
     </div>
     <div class="discovery-workspace-body" data-network-body>
     <section class="discovery-setup" data-network-settings><div class="discovery-setup-fields">
-        <label class="form-label d-block" for="discoveryScope">{{ 'Where to look for devices' if current_locale == 'en' else 'Где искать устройства' }}</label>
+        <section class="discovery-config-card discovery-ranges-card"><h3><i class="fas fa-network-wired" aria-hidden="true"></i> {{ "Discovery ranges" if current_locale == "en" else "Диапазоны обнаружения" }}</h3><label class="form-label d-block visually-hidden" for="discoveryScope">{{ 'Where to look for devices' if current_locale == 'en' else 'Где искать устройства' }}</label>
         <div class="small text-muted mb-2">{{ 'Enter IPv4 subnets, ranges or individual addresses, one per line.' if current_locale == 'en' else 'Введите IPv4-подсети, диапазоны или отдельные адреса, по одному в строке.' }}</div>
         <div class="discovery-scope-entry">
             <textarea id="discoveryScope" class="form-control" rows="4" spellcheck="false" data-network-scope placeholder="10.10.0.0/24&#10;192.168.1.10–192.168.1.100"></textarea>
             <div class="d-flex flex-wrap gap-2 align-items-center"><button type="button" class="btn btn-outline-secondary btn-sm" data-network-count>{{ 'Count addresses' if current_locale == 'en' else 'Проверить адреса' }}</button><span class="small" role="status" data-network-count-text></span></div>
         </div>
-        <div class="discovery-probe-options" data-network-probe-options></div>
+        </section><section class="discovery-config-card discovery-methods-card"><h3><i class="fas fa-broadcast-tower" aria-hidden="true"></i> {{ "Discovery methods" if current_locale == "en" else "Методы обнаружения" }}</h3><div class="discovery-probe-options" data-network-probe-options></div>
         <p class="small text-muted mb-2">{{ 'Ping finds reachable devices. SNMP also checks addresses that do not answer ping and reads interfaces and neighbors.' if current_locale == 'en' else 'Ping находит доступные устройства. SNMP также проверяет адреса без ответа на ping и читает интерфейсы и соседей.' }}</p>
-        <section class="discovery-settings-fold" data-network-snmp-settings>
+        </section><section class="discovery-config-card" data-network-snmp-settings><h3><i class="fas fa-shield-alt" aria-hidden="true"></i> {{ "SNMP settings" if current_locale == "en" else "Настройки SNMP" }}</h3>
             <label class="form-label d-block small">{{ 'SNMP credentials' if current_locale == 'en' else 'Учётные данные SNMP' }}
                 <select class="form-select form-select-sm" data-network-profile-mode>
                     <option value="saved">{{ 'Saved profiles' if current_locale == 'en' else 'Сохранённые профили' }}</option>
@@ -37,7 +37,8 @@
             </label>
             <div data-network-saved-profiles>
             <div class="small text-muted mb-1" data-network-profiles-summary></div>
-            <label class="form-label d-block small">{{ 'Choose one or more profiles' if current_locale == 'en' else 'Выберите один или несколько профилей' }}<select class="form-select form-select-sm" multiple size="3" data-network-profiles></select></label>
+            <label class="form-label d-block small">{{ 'Profile' if current_locale == 'en' else 'Профиль' }}<select class="form-select form-select-sm" data-network-main-profile></select></label>
+            <details class="small mt-2"><summary>{{ 'Use several profiles' if current_locale == 'en' else 'Использовать несколько профилей' }}</summary><select class="form-select form-select-sm mt-2" multiple size="3" data-network-profiles aria-label="{{ 'Multiple SNMP profiles' if current_locale == 'en' else 'Несколько профилей SNMP' }}"></select></details>
             <details class="small mt-2"><summary>{{ 'Profile address ranges' if current_locale == 'en' else 'Область применения профилей' }}</summary><div data-network-profile-ranges></div></details>
             </div>
             <div data-network-profile-form hidden>
@@ -60,18 +61,27 @@
             <button type="button" class="btn btn-outline-secondary btn-sm mt-2" data-network-save-profile>{{ 'Save profile' if current_locale == 'en' else 'Сохранить профиль' }}</button>
             </div>
         </section>
-        <details class="discovery-settings-fold"><summary>{{ 'Advanced settings' if current_locale == 'en' else 'Дополнительные настройки' }}</summary>
+        <details class="discovery-config-card discovery-settings-fold"><summary><i class="fas fa-sliders-h" aria-hidden="true"></i> {{ 'Advanced settings' if current_locale == 'en' else 'Дополнительные настройки' }}</summary>
             <label class="form-label d-block">{{ 'Excluded IPv4 addresses' if current_locale == 'en' else 'Исключаемые IPv4-адреса' }}
                 <textarea class="form-control form-control-sm" rows="2" data-network-exclusions></textarea>
             </label>
             <div class="row g-2 mt-1" data-network-options></div>
             <label class="form-label d-block mt-2">{{ 'Preferred management ranges' if current_locale == 'en' else 'Приоритетные management-диапазоны' }}<textarea class="form-control form-control-sm" rows="2" data-network-preferred></textarea></label>
         </details>
-        </div><aside class="discovery-task-summary">
-        <h3>{{ 'Scan summary' if current_locale == 'en' else 'Сводка задачи' }}</h3>
+        </div><div class="discovery-setup-aside"><aside class="discovery-task-summary">
+        <h3><i class="far fa-file-alt" aria-hidden="true"></i> {{ 'Scan summary' if current_locale == 'en' else 'Сводка задачи' }}</h3>
         <dl data-network-setup-summary></dl>
         <p>{{ 'Review discovered devices and links before importing them into a map.' if current_locale == 'en' else 'После поиска проверьте устройства и связи и выберите карту для импорта.' }}</p>
         </aside>
+        <aside class="discovery-outcome-card">
+            <h3><i class="fas fa-info-circle" aria-hidden="true"></i> {{ 'What will happen' if current_locale == 'en' else 'Что будет сделано' }}</h3>
+            <ul>
+                <li>{{ 'Find responding devices in the selected ranges' if current_locale == 'en' else 'Найдём доступные устройства в указанных диапазонах' }}</li>
+                <li>{{ 'Identify hardware and consolidate confirmed addresses' if current_locale == 'en' else 'Определим оборудование и объединим подтверждённые адреса' }}</li>
+                <li>{{ 'Read interfaces and LLDP/CDP neighbors' if current_locale == 'en' else 'Получим интерфейсы и соседей LLDP/CDP' }}</li>
+                <li>{{ 'Prepare the topology for review and import' if current_locale == 'en' else 'Подготовим топологию к проверке и импорту' }}</li>
+            </ul>
+        </aside></div>
     </section>
     <div class="discovery-section discovery-progress" data-network-run hidden>
         <div class="discovery-stage">
@@ -85,15 +95,16 @@
         <span data-network-reuse-text></span>
         <button type="button" class="btn btn-primary btn-sm" data-network-reuse>{{ 'Use results on this map' if current_locale == 'en' else 'Использовать результаты здесь' }}</button>
     </div>
-    <section data-network-results hidden><div class="discovery-result-summary" data-network-result-summary></div>
+    <section data-network-results hidden><div class="discovery-completion" data-network-completion></div><div class="discovery-result-summary" data-network-result-summary></div>
         <div data-network-review-tabs class="map-workflow-tabs discovery-result-tabs" role="group" aria-label="{{ 'Discovery results' if current_locale == 'en' else 'Результаты обнаружения' }}">
-            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="devices" aria-pressed="true">{{ 'Devices' if current_locale == 'en' else 'Устройства' }}</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="links" aria-pressed="false">{{ 'Links' if current_locale == 'en' else 'Связи' }}</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="conflicts" aria-pressed="false">{{ 'Conflicts' if current_locale == 'en' else 'Конфликты' }}</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="topology" aria-pressed="false">{{ 'Topology' if current_locale == 'en' else 'Топология' }}</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="diagnostics" aria-pressed="false">{{ 'Diagnostics' if current_locale == 'en' else 'Диагностика' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="devices" aria-pressed="true"><i class="fas fa-server" aria-hidden="true"></i> {{ 'Devices' if current_locale == 'en' else 'Устройства' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="links" aria-pressed="false"><i class="fas fa-link" aria-hidden="true"></i> {{ 'Links' if current_locale == 'en' else 'Связи' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="conflicts" aria-pressed="false"><i class="fas fa-exclamation-triangle" aria-hidden="true"></i> {{ 'Conflicts' if current_locale == 'en' else 'Конфликты' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="topology" aria-pressed="false"><i class="fas fa-project-diagram" aria-hidden="true"></i> {{ 'Topology' if current_locale == 'en' else 'Топология' }}</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="diagnostics" aria-pressed="false"><i class="fas fa-info-circle" aria-hidden="true"></i> {{ 'Diagnostics' if current_locale == 'en' else 'Диагностика' }}</button>
 
         </div>
+        <div class="discovery-review-layout" data-network-review-layout><div class="discovery-review-main">
         <section data-network-section="devices">
         <div class="discovery-toolbar">
             <select class="form-select form-select-sm" data-network-device-filter aria-label="{{ 'Device status' if current_locale == 'en' else 'Статус устройства' }}"><option value="all">{{ 'All devices' if current_locale == 'en' else 'Все устройства' }}</option><option value="new">{{ 'New' if current_locale == 'en' else 'Новые' }}</option><option value="existing">{{ 'Existing' if current_locale == 'en' else 'Существующие' }}</option><option value="conflict">{{ 'Conflicts' if current_locale == 'en' else 'Конфликты' }}</option></select><input type="search" class="form-control form-control-sm" data-network-search placeholder="{{ 'Search by name, address or model' if current_locale == 'en' else 'Поиск по имени, адресу или модели' }}" aria-label="{{ 'Search devices' if current_locale == 'en' else 'Поиск устройств' }}">
@@ -139,6 +150,7 @@
             <div class="discovery-list" data-network-links></div>
             <div class="discovery-pagination" data-network-pages="links"></div>
         </section>
+        </div><aside class="discovery-review-policies" data-network-review-policies><h3><i class="fas fa-download" aria-hidden="true"></i> {{ 'Import settings' if current_locale == 'en' else 'Параметры импорта' }}</h3></aside></div>
         <section class="discovery-import-workspace" data-network-section="import" hidden>
             <div class="discovery-import-settings" data-network-import-settings>
             <label class="form-check-label d-block mb-2"><input type="checkbox" class="form-check-input" data-network-new-map> {{ 'Create a new map' if current_locale == 'en' else 'Создать новую карту' }}</label>
@@ -148,21 +160,21 @@
                 <select class="form-select form-select-sm" data-network-target-map aria-label="{{ 'Existing target map' if current_locale == 'en' else 'Существующая целевая карта' }}"></select>
                 <button type="button" class="btn btn-outline-secondary btn-sm flex-shrink-0" data-network-go-target>{{ 'Open target' if current_locale == 'en' else 'Открыть карту' }}</button>
             </div>
-            <fieldset class="discovery-import-options mb-3"><legend class="small fw-semibold">{{ 'Monitoring' if current_locale == 'en' else 'Мониторинг' }}</legend>
+            <div data-network-policy-home><div data-network-policies><div class="discovery-logical-setting"><label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-include-logical> {{ 'Include verified subinterface and virtual interface links' if current_locale == 'en' else 'Импортировать подтверждённые связи сабинтерфейсов и виртуальных интерфейсов' }}</label></div><fieldset class="discovery-import-options mb-3"><legend class="small fw-semibold">{{ 'Monitoring' if current_locale == 'en' else 'Мониторинг' }}</legend>
                 <div>
-                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-access checked> {{ 'Enable manual SNMP access' if current_locale == 'en' else 'Разрешить ручной SNMP-опрос' }}</label>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-access checked> {{ 'SNMP access' if current_locale == 'en' else 'SNMP-доступ' }}</label>
                     <label class="small d-block my-2">{{ 'SNMP credentials after import' if current_locale == 'en' else 'Профиль SNMP после импорта' }}<select class="form-select form-select-sm" data-network-import-profile><option value="">{{ 'Keep discovered profile' if current_locale == 'en' else 'Сохранить профиль обнаружения' }}</option></select></label>
                     <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-icmp-monitoring checked> {{ 'Enable ICMP monitoring' if current_locale == 'en' else 'Включить ICMP-мониторинг' }}</label>
-                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-monitoring checked> {{ 'Enable scheduled polling for devices that responded to SNMP' if current_locale == 'en' else 'Включить периодический опрос устройств, ответивших по SNMP' }}</label>
-                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-monitor-links> {{ 'Monitor matched interfaces of selected new links' if current_locale == 'en' else 'Включить мониторинг сопоставленных интерфейсов выбранных новых связей' }}</label>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-monitoring checked> {{ 'Scheduled SNMP monitoring' if current_locale == 'en' else 'Периодический SNMP-мониторинг' }}</label>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-monitor-links> {{ 'Monitor interfaces of new links' if current_locale == 'en' else 'Мониторинг интерфейсов новых связей' }}</label>
                     <p class="small text-muted mb-0">{{ 'Saved credentials enable manual SNMP queries. Scheduled polling follows the global policy.' if current_locale == 'en' else 'Сохранённые учётные данные доступны для ручного SNMP-опроса. Периодический опрос учитывает общую политику.' }}</p>
                     <p class="small text-muted mb-0" data-network-import-temporary hidden>{{ 'Configure SNMP access on the imported devices. This scan used temporary credentials.' if current_locale == 'en' else 'Настройте SNMP-доступ для импортированных устройств. В этом поиске использованы временные учётные данные.' }}</p>
-                    <div class="pt-2" data-network-existing-options>
+                    <details class="pt-2" data-network-existing-options><summary>{{ "Existing device settings" if current_locale == "en" else "Настройки существующих устройств" }}</summary>
                         <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-addresses> {{ 'Add confirmed addresses to existing devices' if current_locale == 'en' else 'Дополнить существующие устройства подтверждёнными адресами' }}</label>
                         <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-add-interfaces> {{ 'Add new interfaces to existing devices, preserving their monitoring' if current_locale == 'en' else 'Добавить найденные интерфейсы существующим устройствам, сохранив их мониторинг' }}</label>
                         <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-update-monitoring> {{ 'Also apply monitoring settings to existing devices' if current_locale == 'en' else 'Применить параметры мониторинга и к существующим устройствам' }}</label>
                         <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-update-snmp-access> {{ 'Update SNMP access for existing devices that responded' if current_locale == 'en' else 'Обновить SNMP-доступ существующих устройств, ответивших при поиске' }}</label>
-                    </div>
+                    </details>
                 </div>
             </fieldset>
             <div class="discovery-import-grid">
@@ -176,7 +188,7 @@
                     <select class="form-select form-select-sm" data-network-default-type aria-describedby="network-default-type-help"></select>
                 </label>
             </div>
-            <p class="small text-muted" id="network-default-type-help">{{ 'You can change a type on any row. Untyped devices use this default.' if current_locale == 'en' else 'Тип можно изменить в любой строке. Для остальных устройств будет использован этот тип.' }}</p>
+            </div></div><p class="small text-muted" id="network-default-type-help">{{ 'You can change a type on any row. Untyped devices use this default.' if current_locale == 'en' else 'Тип можно изменить в любой строке. Для остальных устройств будет использован этот тип.' }}</p>
             <p class="small text-muted">{{ 'On an existing map, these layout modes apply to new devices only. Existing positions and manual routes remain authoritative.' if current_locale == 'en' else 'На существующей карте режим применяется только к новым устройствам. Координаты существующих устройств и ручные маршруты сохраняются.' }}</p>
             <select class="form-select form-select-sm mb-2" data-network-routing aria-label="{{ 'New link geometry' if current_locale == 'en' else 'Геометрия новых связей' }}"><option value="preserve">{{ 'Standard geometry for new links' if current_locale == 'en' else 'Стандартная геометрия новых связей' }}</option><option value="orthogonal">{{ 'Orthogonal routing with layout' if current_locale == 'en' else 'Ортогональные маршруты при расстановке' }}</option></select>
             <div class="small text-muted" data-network-selection-summary></div>
@@ -196,6 +208,7 @@
     </section>
     </div>
     <div class="discovery-workspace-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ 'Close' if current_locale == 'en' else 'Закрыть' }}</button>
         <span class="small text-muted" data-network-footer-note></span>
         <div class="discovery-footer-actions"><button type="button" class="btn btn-outline-secondary btn-sm" data-network-back-review hidden>{{ 'Back to results' if current_locale == 'en' else 'Назад к результатам' }}</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-return-results hidden>{{ 'Back to results' if current_locale == 'en' else 'К результатам' }}</button>

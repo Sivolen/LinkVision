@@ -200,6 +200,77 @@ def test_hostname_without_reciprocal_ports_does_not_invent_link():
     assert not links and unresolved
 
 
+def test_s5700_lldp_neighbors_outside_scan_scope_and_their_monitoring(app):
+    with app.app_context():
+        source = observed("10.255.100.200")
+        source["interfaces"] = [dict(if_index=i, name=f"GE0/0/{i}") for i in range(1, 4)]
+        source["neighbors"] = [dict(protocols=["LLDP"], chassis_id=f"cisco-{i}", chassis_type=7,
+            management_ips=[f"10.255.104.{161 + i}"], local_port=f"GigabitEthernet0/0/{i}",
+            remote_port="Gi1/0/1", system_name=f"cisco-{i}") for i in range(1, 4)]
+        settings = validate_settings({"scope": ["10.255.100.0/24"]})
+        results = build_results([source], settings, None)
+        assert len(results["devices"]) == 4 and len(results["links"]) == 3
+        assert all(link["selected"] and link["confidence"] == "unidirectional" for link in results["links"])
+        owner = User.query.filter_by(username="admin").one()
+        kind = DeviceType.query.first()
+        for row in results["devices"]:
+            row["type_id"] = kind.id
+        job = NetworkDiscoveryJob(id="huawei-outside-scope", owner_id=owner.id, settings=settings,
+                                  results=results, status="completed")
+        db.session.add(job)
+        imported = import_results(job, dict(revision=results["revision"], map_name="S5700",
+            layout=False, icmp_monitoring=True), owner.id)
+        db.session.commit()
+        assert len(imported["links"]) == 3 and imported["icmp_enabled"] == 4
+        assert not imported["icmp_without_address"]
+
+
+def test_huawei_numeric_port_id_uses_exact_advertised_port_description():
+    from services.network_identity import interface_matches
+    ports = [dict(if_index=104, name="10GE0/0/4", description="Ethernet interface")]
+    assert interface_matches(ports, "4", description="TenGigabitEthernet0/0/4", subtype=7) == ports
+    assert interface_matches(ports, "4", description="10GE0/0/5", subtype=7) == []
+
+
+@pytest.mark.parametrize("local,remote", [("GE0/0/1.100", "Gi1/0/1.100"), ("Eth-Trunk1.100", "Port-channel1.100")])
+def test_subinterface_links_are_identified_and_require_explicit_selection(local, remote):
+    a = observed("192.0.2.1")
+    b = observed("192.0.2.2", serial="edge", engine="edge", chassis="00:11:22:33:44:77")
+    a["interfaces"] = [dict(if_index=1, name=local)]
+    b["interfaces"] = [dict(if_index=1, name=remote)]
+    a["neighbors"] = [dict(protocols=["LLDP"], management_ips=[b["ip"]],
+        local_port=local, remote_port=remote)]
+    links, unresolved = resolve_links(consolidate([a, b])[0])
+    assert not unresolved
+    assert links[0]["kind"] == "logical"
+    assert not links[0]["selected"]
+
+
+@pytest.mark.parametrize("include_logical", [False, True])
+def test_logical_link_import_respects_option_for_older_snapshots(app, include_logical):
+    with app.app_context():
+        a = observed("192.0.2.1")
+        b = observed("192.0.2.2", serial="edge", engine="edge", chassis="00:11:22:33:44:77")
+        for row in (a, b):
+            row["interfaces"] = [dict(if_index=1, name="GE0/0/1.100")]
+        a["neighbors"] = [dict(protocols=["LLDP"], management_ips=[b["ip"]],
+            local_port="GE0/0/1.100", remote_port="GE0/0/1.100")]
+        settings = validate_settings({"scope": ["192.0.2.1-192.0.2.2"]})
+        results = build_results([a, b], settings, None)
+        owner = User.query.filter_by(username="admin").one()
+        kind = DeviceType.query.first()
+        for row in results["devices"]:
+            row["type_id"] = kind.id
+        results["links"][0].pop("kind")
+        results["links"][0]["selected"] = True
+        job = NetworkDiscoveryJob(id="logical-snapshot", owner_id=owner.id, settings=settings,
+                                  results=results, status="completed")
+        db.session.add(job)
+        imported = import_results(job, dict(revision=results["revision"], map_name="Subinterfaces",
+            layout=False, include_logical=include_logical), owner.id)
+        assert len(imported["links"]) == int(include_logical)
+
+
 def test_aggregate_observation_is_kept_for_review_and_does_not_hide_physical_members():
     a = observed("192.0.2.1")
     b = observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")

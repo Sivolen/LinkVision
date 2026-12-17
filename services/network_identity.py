@@ -247,9 +247,10 @@ def mac_key(value):
 def port_key(value):
     value = str(value or "").strip().lower().replace(" ", "")
     for full, short in (("twentyfivegige", "twe"), ("fortygigabitethernet", "fo"), ("hundredgige", "hu"),
+                        ("hundredgigabitethernet", "hu"), ("100gigabitethernet", "hu"),
                         ("100ge", "hu"), ("40ge", "fo"), ("25ge", "twe"),
                         ("xgigabitethernet", "te"), ("tengigabitethernet", "te"),
-                        ("gigabitethernet", "gi"), ("10ge", "te"), ("xgi", "te"), ("ge", "gi"),
+                        ("gigabitethernet", "gi"), ("10gige", "te"), ("10ge", "te"), ("xge", "te"), ("xgi", "te"), ("ge", "gi"),
                         ("fastethernet", "fa"), ("ethernet", "eth"), ("port-channel", "po")):
         if value.startswith(full) and value[len(full):len(full) + 1].isdigit():
             return short + value[len(full):]
@@ -276,7 +277,7 @@ def interface_matches(interfaces, port, description=None, subtype=None, index=No
         if by_name:
             return by_name
     hints = {key, port_key(description)} - {""}
-    return [row for row in named if any(port_key(row.get(field)) in hints for field in ("description", "alias"))]
+    return [row for row in named if any(port_key(row.get(field)) in hints for field in ("name", "description", "alias"))]
 
 
 def local_interfaces(source, neighbor):
@@ -290,7 +291,12 @@ def is_aggregate(interface):
 
 
 def aggregate_name(value):
-    return bool(re.match(r"^(?:po|eth-trunk|bridge-aggregation|bagg)\d", port_key(value)))
+    return bool(re.fullmatch(r"(?:po|eth-trunk|bridge-aggregation|bagg)\d+", port_key(value)))
+
+
+def logical_interface(value):
+    name = port_key(value)
+    return bool(re.search(r"\.\d+$", name) or re.match(r"^(?:vlan-interface|vlanif|vlan|loopback|lo|tunnel|nve|vbdif)\d", name))
 
 
 class NeighborResolver:
@@ -409,16 +415,24 @@ def add_lldp_neighbors(devices, limit):
             if "LLDP" not in neighbor.get("protocols", []) or not neighbor.get("remote_port"):
                 continue
             chassis = hardware_chassis(dict(chassis=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4)))
-            if not chassis or (context, chassis) in known_chassis:
+            ips = {ip for value in neighbor.get("management_ips", []) if (ip := address(value))}
+            if not chassis:
+                # Some agents advertise a locally assigned chassis ID. Require
+                # a unique management address as separate evidence in that case.
+                opaque = clean_identifier(neighbor.get("chassis_id"))
+                if neighbor.get("chassis_type") not in {1, 2, 3, 6, 7} or not opaque or len(ips) != 1:
+                    continue
+                chassis = "opaque:" + stable_key([neighbor.get("chassis_type"), opaque, sorted(ips)])
+            if (context, chassis) in known_chassis:
                 continue
             candidates = interface_matches(row["interfaces"], neighbor.get("local_port"), neighbor.get("local_port_description"),
                                            neighbor.get("local_port_subtype"), neighbor.get("local_interface_id"))
             if len(candidates) != 1 or candidates[0].get("if_type") == 161 or (candidates[0].get("lag") or {}).get("is_aggregate"):
                 continue
-            ips = {ip for value in neighbor.get("management_ips", []) if (ip := address(value))}
             if any((context, ip) in known_ips for ip in ips):
                 continue
-            item = observations.setdefault((context, chassis), dict(ips=set(), names=set(), descriptions=set()))
+            item = observations.setdefault((context, chassis), dict(ips=set(), names=set(), descriptions=set(),
+                chassis_id=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4)))
             item["ips"].update(ips)
             if neighbor.get("system_name"):
                 item["names"].add(neighbor["system_name"])
@@ -428,14 +442,16 @@ def add_lldp_neighbors(devices, limit):
                 claimed_ips.setdefault((context, ip), set()).add(chassis)
     remaining = max(0, limit - len(devices))
     for (context, chassis), item in sorted(observations.items())[:remaining]:
-        mac_label = ":".join(chassis[i:i + 2] for i in range(0, 12, 2))
+        mac_label = item["chassis_id"] if chassis.startswith("opaque:") else ":".join(chassis[i:i + 2] for i in range(0, 12, 2))
         safe_ips = sorted(ip for ip in item["ips"] if len(claimed_ips[context, ip]) == 1)
-        primary = safe_ips[0] if len(safe_ips) == 1 else ""
+        if chassis.startswith("opaque:") and not safe_ips:
+            continue
+        primary = safe_ips[0] if safe_ips else ""
         name = next(iter(item["names"])) if len(item["names"]) == 1 else primary or f"LLDP {mac_label}"
         description = next(iter(item["descriptions"])) if len(item["descriptions"]) == 1 else ""
         devices.append(dict(id=stable_key([context, "lldp", chassis]), context=context,
-            identity=dict(context=context, chassis=mac_label, chassis_type=4, lldp_only=True),
-            name=name[:255], primary_ip=primary, ips=[dict(address=primary, source="LLDP")] if primary else [],
+            identity=dict(context=context, chassis=mac_label, chassis_type=item["chassis_type"], lldp_only=True),
+            name=name[:255], primary_ip=primary, ips=[dict(address=ip, source="LLDP") for ip in safe_ips],
             members=[], snmp=False, snmp_state="not_checked", icmp=False, lldp_only=True, interfaces=[], neighbors=[],
             vendor="", model="", system=dict(sysDescr=description), confidence="observed", type_id=None, selected=True))
     return devices
@@ -457,6 +473,7 @@ def resolve_links(devices):
             link = links.setdefault(key, dict(id=key, source=source["id"], target=target["id"],
                 source_interface=local, target_interface=remote, confidence="incomplete",
                 reason=reason, protocols=[], evidence=[], selected=False))
+            link["kind"] = "logical" if logical_interface(local) or logical_interface(remote) or confidence == "logical-aggregate" else "physical"
             evidence = dict(source=source["id"], protocols=neighbor.get("protocols", []),
                 local_port=local, remote_port=remote, chassis_id=neighbor.get("chassis_id", ""),
                 management_ips=neighbor.get("management_ips", []))
@@ -471,5 +488,6 @@ def resolve_links(devices):
         link = links[key]
         if link["confidence"] != "logical-aggregate":
             link.update(confidence="bidirectional" if len(directions) == 2 else "unidirectional",
-                        selected=True, reason=None)
+                        selected=link["kind"] == "physical",
+                        reason="logical-interface-opt-in" if link["kind"] == "logical" else None)
     return sorted(links.values(), key=lambda link: link["id"]), unresolved

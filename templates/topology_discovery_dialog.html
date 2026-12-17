@@ -1,6 +1,10 @@
 <div class="modal fade map-workflow" id="snmpBatchModal" tabindex="-1" aria-labelledby="snmpBatchTitle">
     <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
-        <div class="modal-header"><h5 class="modal-title" id="snmpBatchTitle">{{ _('Обнаружение топологии') }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button></div>
+        <div class="modal-header">
+            <div class="discovery-brand"><img src="{{ url_for('static', filename='images/logo_small.png') }}" alt=""><span>LinkVision</span></div>
+            <div class="discovery-heading"><h5 class="modal-title" id="snmpBatchTitle">{{ _('Обнаружение топологии') }}</h5><p>{{ 'Discover devices, connections and network topology' if current_locale == 'en' else 'Обнаружение устройств, связей и построение топологии сети' }}</p></div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Закрыть') }}"></button>
+        </div>
         <div class="modal-body">
             <div class="d-flex gap-2 mb-3 map-workflow-tabs discovery-mode-switch">
                 {% if map is defined and map %}<button type="button" class="btn btn-outline-secondary btn-sm" data-network-mode="neighbors" aria-pressed="true">{{ 'Existing device neighbors' if current_locale == 'en' else 'Соседи существующих устройств' }}</button>{% endif %}

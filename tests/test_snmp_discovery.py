@@ -429,6 +429,19 @@ def test_lldp_reads_only_neighbor_port_and_management_tables(monkeypatch):
     ]
 
 
+def test_lldp_missing_chassis_subtype_does_not_discard_other_columns(monkeypatch):
+    async def reply(config, oids, **kwargs):
+        prefix = oids[0]
+        if prefix == discovery.LLDP + ".1.4.1.1.4":
+            return {}
+        return {oid: value for oid, value in lldp_values().items() if oid.startswith(prefix + ".")}
+    monkeypatch.setattr(discovery, "request", reply)
+    values = asyncio.run(discovery.read_lldp({}))
+    rows = discovery.parse_lldp(values, [])
+    assert len(rows) == 1
+    assert rows[0]["management_ips"] == ["192.0.2.2"]
+
+
 def test_missing_lldp_ip_matches_unique_name_and_existing_port_pair(app, map_ids):
     with app.app_context():
         source = Device.query.filter_by(map_id=map_ids["Own Map"]).first()

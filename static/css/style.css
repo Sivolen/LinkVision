@@ -5867,3 +5867,187 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 #snmpBatchModal .discovery-device-table,
 #snmpBatchModal .discovery-detail-panel,
 #snmpBatchModal [data-network-links] { max-height: none; overflow-y: visible; }
+
+/* Discovery uses its own modal surfaces so the rest of the map keeps its theme. */
+#snmpBatchModal {
+  --discovery-surface: #ffffff;
+  --discovery-page: #f7f9fc;
+  --discovery-field: #ffffff;
+  --discovery-line: #d7dfe9;
+  --discovery-muted: #64748b;
+  --discovery-ink: #172436;
+  --discovery-tint: #eaf3ff;
+}
+[data-theme="dark"] #snmpBatchModal {
+  --discovery-surface: #192332;
+  --discovery-page: #101927;
+  --discovery-field: #151f2e;
+  --discovery-line: #344255;
+  --discovery-muted: #a4b2c5;
+  --discovery-ink: #edf3fa;
+  --discovery-tint: #203a56;
+}
+#snmpBatchModal.discovery-workspace .modal-content {
+  color: var(--discovery-ink);
+  background: var(--discovery-page);
+  border: 1px solid var(--discovery-line);
+  border-radius: 16px;
+  box-shadow: 0 24px 70px #0005;
+}
+#snmpBatchModal .modal-header {
+  gap: 24px;
+  padding: 18px 26px;
+  border-bottom: 1px solid var(--discovery-line);
+}
+#snmpBatchModal .discovery-brand { display: flex; align-items: center; gap: 10px; padding-right: 24px; border-right: 1px solid var(--discovery-line); font-size: 24px; font-weight: 650; letter-spacing: -.5px; }
+#snmpBatchModal .discovery-brand img { width: 40px; height: 40px; object-fit: contain; }
+#snmpBatchModal .discovery-heading .modal-title { font-size: 23px; font-weight: 650; line-height: 1.3; }
+#snmpBatchModal .discovery-heading p { margin: 3px 0 0; font-size: 13px; color: var(--discovery-muted); }
+#snmpBatchModal .modal-header .btn-close { margin-left: auto; align-self: center; }
+#snmpBatchModal.discovery-workspace .modal-body { background: var(--discovery-page); }
+#snmpBatchModal.discovery-workspace .discovery-mode-switch { padding: 14px 26px 0; margin-bottom: 0 !important; }
+#snmpBatchModal.discovery-workspace .discovery-mode-switch .btn { min-height: 40px; padding: 8px 20px; border-radius: 8px; border-color: var(--discovery-line); color: var(--discovery-muted); background: var(--discovery-surface); }
+#snmpBatchModal.discovery-workspace .discovery-mode-switch .btn[aria-pressed="true"] { color: var(--accent-color); border-color: var(--accent-color); background: var(--discovery-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 20%, transparent); }
+#snmpBatchModal.discovery-workspace .discovery-workspace-bar { padding: 18px 26px; gap: 18px; background: transparent; border: 0; }
+#snmpBatchModal.discovery-workspace .discovery-workspace-tools { flex-shrink: 0; }
+#snmpBatchModal.discovery-workspace .discovery-steps { display: flex; gap: 0; margin: 0; }
+#snmpBatchModal.discovery-workspace .discovery-steps li {
+  position: relative; flex: 1; min-height: 64px; padding: 10px 24px 10px 62px;
+  border-radius: 0; background: var(--discovery-surface); color: var(--discovery-ink);
+  font-size: 15px; font-weight: 550; white-space: normal;
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%, 18px 50%);
+}
+#snmpBatchModal.discovery-workspace .discovery-steps li:first-child { clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%); border-radius: 8px 0 0 8px; padding-left: 52px; }
+#snmpBatchModal.discovery-workspace .discovery-steps li:last-child { border-radius: 0 8px 8px 0; }
+#snmpBatchModal.discovery-workspace .discovery-steps li::before {
+  position: absolute; top: 50%; left: 24px; transform: translateY(-50%);
+  width: 30px; height: 30px; margin: 0; border: 1px solid var(--discovery-line);
+  color: var(--discovery-muted); background: var(--discovery-page); font-size: 17px;
+}
+#snmpBatchModal.discovery-workspace .discovery-steps li:first-child::before { left: 12px; }
+#snmpBatchModal.discovery-workspace .discovery-steps small { display: block; font-size: 11px; font-weight: 400; color: var(--discovery-muted); margin-top: 3px; }
+#snmpBatchModal.discovery-workspace .discovery-steps li[aria-current="step"] { background: var(--discovery-tint); color: var(--discovery-ink); font-weight: 650; }
+#snmpBatchModal.discovery-workspace .discovery-steps li[aria-current="step"]::before { background: var(--accent-color); color: #fff; border-color: var(--accent-color); }
+#snmpBatchModal.discovery-workspace .discovery-steps li[data-state="complete"]::before { content: '✓'; color: #45ac85; border-color: #45ac85; background: color-mix(in srgb, #45ac85 12%, var(--discovery-surface)); }
+#snmpBatchModal.discovery-workspace .discovery-workspace-body { padding: 0 26px 20px; }
+#snmpBatchModal.discovery-workspace .discovery-setup { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 22px; }
+#snmpBatchModal.discovery-workspace .discovery-setup-fields { display: grid; gap: 14px; min-width: 0; }
+#snmpBatchModal.discovery-workspace .discovery-setup-aside { display: grid; gap: 22px; min-width: 0; }
+#snmpBatchModal.discovery-workspace .discovery-config-card,
+#snmpBatchModal.discovery-workspace .discovery-task-summary,
+#snmpBatchModal.discovery-workspace .discovery-outcome-card {
+  position: static; margin: 0; padding: 18px 20px; border: 1px solid var(--discovery-line);
+  border-radius: 10px; background: var(--discovery-surface);
+  box-shadow: 0 2px 3px #00000004;
+}
+#snmpBatchModal.discovery-workspace :is(.discovery-config-card, .discovery-task-summary, .discovery-outcome-card) h3 { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; font-size: 17px; font-weight: 650; }
+#snmpBatchModal.discovery-workspace :is(.discovery-config-card, .discovery-task-summary, .discovery-outcome-card) h3 i { color: var(--accent-color); font-size: 21px; width: 24px; text-align: center; }
+#snmpBatchModal.discovery-workspace .discovery-settings-fold > summary { font-size: 16px; }
+#snmpBatchModal.discovery-workspace .discovery-settings-fold > summary i { color: var(--accent-color); margin-right: 10px; }
+#snmpBatchModal.discovery-workspace .discovery-task-summary dl { grid-template-columns: minmax(8rem, .8fr) minmax(0, 1fr); gap: 0; margin: 0; font-size: 14px; }
+#snmpBatchModal.discovery-workspace .discovery-task-summary dt,
+#snmpBatchModal.discovery-workspace .discovery-task-summary dd { padding: 11px 0; border-bottom: 1px solid var(--discovery-line); font-weight: 400; }
+#snmpBatchModal.discovery-workspace .discovery-task-summary p { display: none; }
+#snmpBatchModal.discovery-workspace .discovery-outcome-card { background: color-mix(in srgb, var(--discovery-tint) 75%, var(--discovery-surface)); }
+#snmpBatchModal.discovery-workspace .discovery-outcome-card ul { list-style: none; padding: 0; margin: 0; }
+#snmpBatchModal.discovery-workspace .discovery-outcome-card li { position: relative; padding-left: 27px; margin: 15px 0; font-size: 14px; line-height: 1.5; }
+#snmpBatchModal.discovery-workspace .discovery-outcome-card li::before { position: absolute; left: 0; content: '✓'; font-size: 19px; font-weight: 700; color: #45ac85; }
+#snmpBatchModal.discovery-workspace .discovery-scope-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 16px; }
+#snmpBatchModal.discovery-workspace .discovery-scope-entry textarea { min-height: 94px; }
+#snmpBatchModal.discovery-workspace .discovery-scope-entry > div { max-width: 150px; }
+#snmpBatchModal.discovery-workspace .discovery-methods-card p { margin: 10px 0 0 !important; font-size: 12px; }
+#snmpBatchModal.discovery-workspace .discovery-probe-options { gap: 12px 26px; }
+#snmpBatchModal.discovery-workspace .form-control,
+#snmpBatchModal.discovery-workspace .form-select {
+  min-height: 36px; border: 1px solid var(--discovery-line); border-radius: 6px;
+  background-color: var(--discovery-field); color: var(--discovery-ink);
+  padding: 7px 11px; font-size: 13px; line-height: 1.5; box-shadow: inset 0 1px 2px #00000005;
+}
+#snmpBatchModal.discovery-workspace select[multiple] { min-height: 64px; }
+#snmpBatchModal.discovery-workspace .form-label { color: var(--discovery-ink); font-size: 13px; font-weight: 450; margin-bottom: 8px; }
+#snmpBatchModal.discovery-workspace .text-muted,
+#snmpBatchModal.discovery-workspace .discovery-pagination { color: var(--discovery-muted) !important; }
+#snmpBatchModal.discovery-workspace .btn { border-radius: 6px; font-weight: 500; font-size: 13px; }
+#snmpBatchModal.discovery-workspace .btn-outline-secondary { color: var(--discovery-ink); border-color: var(--discovery-line); background: var(--discovery-surface); }
+#snmpBatchModal.discovery-workspace .form-check-input { border-radius: 4px; width: 17px; height: 17px; margin-right: 5px; }
+#snmpBatchModal.discovery-workspace .form-check-input:checked { background-color: var(--accent-color); border-color: var(--accent-color); }
+#snmpBatchModal.discovery-workspace .discovery-completion { display: grid; grid-template-columns: 38px 1fr; gap: 3px 12px; padding: 14px 18px; margin-bottom: 18px; background: var(--discovery-surface); border: 1px solid var(--discovery-line); border-radius: 9px; }
+#snmpBatchModal.discovery-workspace .discovery-completion > i { grid-row: span 2; align-self: center; color: #45ac85; font-size: 32px; }
+#snmpBatchModal.discovery-workspace .discovery-completion > strong { font-size: 16px; }
+#snmpBatchModal.discovery-workspace .discovery-completion > span { color: var(--discovery-muted); font-size: 12px; }
+#snmpBatchModal.discovery-workspace .discovery-result-summary { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+#snmpBatchModal.discovery-workspace .discovery-result-summary > div { display: grid; grid-template-columns: 43px 1fr; column-gap: 12px; padding: 16px; border: 1px solid var(--discovery-line); background: var(--discovery-surface); border-radius: 9px; }
+#snmpBatchModal.discovery-workspace .discovery-result-summary i { grid-row: span 2; align-self: center; text-align: center; padding: 12px 0; border-radius: 8px; color: var(--accent-color); background: var(--discovery-tint); font-size: 22px; }
+#snmpBatchModal.discovery-workspace .discovery-result-summary strong { font-size: 25px; line-height: 1.1; }
+#snmpBatchModal.discovery-workspace .discovery-result-summary span { grid-column: 2; font-size: 12px; margin-top: 6px; color: var(--discovery-muted); }
+#snmpBatchModal.discovery-workspace .discovery-result-summary [data-stat="exclamation-triangle"] i { color: #c69b33; background: #c69b331a; }
+#snmpBatchModal.discovery-workspace .discovery-result-summary [data-stat="check-circle"] i { color: #45ac85; background: #45ac851a; }
+#snmpBatchModal.discovery-workspace .discovery-result-tabs { gap: 0; padding: 0 10px; margin: 0; border: 1px solid var(--discovery-line); border-radius: 9px 9px 0 0; background: var(--discovery-surface); }
+#snmpBatchModal.discovery-workspace .discovery-result-tabs .btn { display: inline-flex; gap: 9px; align-items: center; padding: 13px 15px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: var(--discovery-muted); box-shadow: none; }
+#snmpBatchModal.discovery-workspace .discovery-result-tabs .btn[aria-pressed="true"] { color: var(--accent-color); border-color: var(--accent-color); background: var(--discovery-tint); }
+#snmpBatchModal.discovery-workspace .discovery-result-tabs i { font-size: 16px; }
+#snmpBatchModal.discovery-workspace .discovery-review-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+#snmpBatchModal.discovery-workspace .discovery-review-main { padding: 16px; border: 1px solid var(--discovery-line); border-top: 0; border-radius: 0 0 9px 9px; background: var(--discovery-surface); min-width: 0; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies { background: var(--discovery-surface); border: 1px solid var(--discovery-line); border-radius: 9px; padding: 16px; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies > h3 { display: flex; gap: 10px; font-size: 16px; font-weight: 650; padding-bottom: 14px; border-bottom: 1px solid var(--discovery-line); margin-bottom: 16px; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies > h3 i { color: var(--accent-color); }
+#snmpBatchModal.discovery-workspace .discovery-review-policies .discovery-import-options { border: 0; background: transparent; margin: 0 0 16px !important; padding: 0; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies .form-check-label { font-size: 12px; line-height: 1.55; padding: 4px 0; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies .small.text-muted { font-size: 11px; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies .discovery-import-grid { grid-template-columns: 1fr; padding-top: 14px; border-top: 1px solid var(--discovery-line); }
+#snmpBatchModal.discovery-workspace .discovery-toolbar { gap: 8px; margin-bottom: 14px; }
+#snmpBatchModal.discovery-workspace .discovery-toolbar > .form-select { width: 130px; flex: 0 0 auto; }
+#snmpBatchModal.discovery-workspace .discovery-toolbar > .form-control { flex: 1; min-width: 100px; }
+#snmpBatchModal.discovery-workspace .table { --bs-table-color: var(--discovery-ink); --bs-table-bg: transparent; --bs-table-border-color: var(--discovery-line); font-size: 12px; margin: 0; }
+#snmpBatchModal.discovery-workspace .table th { background: var(--discovery-page); padding: 11px 9px; color: var(--discovery-muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
+#snmpBatchModal.discovery-workspace .table td { padding: 12px 9px; border-color: var(--discovery-line); vertical-align: middle; }
+#snmpBatchModal.discovery-workspace .discovery-device-name { font-size: 12px; font-weight: 600; color: var(--accent-color); }
+#snmpBatchModal.discovery-workspace .discovery-row-icon { float: left; width: 27px; padding-top: 5px; color: var(--discovery-muted); }
+#snmpBatchModal.discovery-workspace .discovery-device-table .form-select { min-width: 112px; padding: 5px 25px 5px 8px; min-height: 30px; font-size: 11px; }
+#snmpBatchModal.discovery-workspace .discovery-state { display: inline-block; padding: 3px 7px; border-radius: 4px; font-size: 11px; margin-bottom: 5px; }
+#snmpBatchModal.discovery-workspace .discovery-state[data-match="new"] { color: #248b64; background: #45ac851a; }
+[data-theme="dark"] #snmpBatchModal.discovery-workspace .discovery-state[data-match="new"] { color: #73d5ad; }
+#snmpBatchModal.discovery-workspace .discovery-state[data-match="existing"] { color: var(--accent-color); background: var(--discovery-tint); }
+#snmpBatchModal.discovery-workspace .discovery-state[data-match="conflict"] { color: #c69b33; background: #c69b331a; }
+#snmpBatchModal.discovery-workspace .discovery-workspace-footer { min-height: 76px; padding: 14px 26px; border-color: var(--discovery-line); background: var(--discovery-surface); }
+#snmpBatchModal.discovery-workspace .discovery-workspace-footer .btn { min-height: 42px; padding: 10px 22px; }
+#snmpBatchModal.discovery-workspace .discovery-workspace-footer .btn-primary { background: linear-gradient(110deg, var(--accent-color), color-mix(in srgb, var(--accent-color) 75%, #164ba1)); border-color: var(--accent-color); box-shadow: 0 3px 8px #00000012; }
+#snmpBatchModal.discovery-workspace .discovery-import-settings { background: var(--discovery-surface); border: 1px solid var(--discovery-line); border-radius: 9px; padding: 20px; }
+#snmpBatchModal.discovery-workspace .discovery-preview-frame { border-color: var(--discovery-line); background: var(--discovery-surface); border-radius: 9px; }
+@media (max-width: 1150px) {
+  #snmpBatchModal.discovery-workspace .discovery-steps small { display: none; }
+  #snmpBatchModal.discovery-workspace .discovery-steps li { min-height: 52px; display: flex; align-items: center; font-size: 13px; }
+  #snmpBatchModal.discovery-workspace .discovery-workspace-tools { max-width: 130px; }
+  #snmpBatchModal.discovery-workspace .discovery-review-layout { grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; }
+  #snmpBatchModal.discovery-workspace .discovery-result-summary { gap: 10px; }
+}
+@media (max-width: 850px) {
+  #snmpBatchModal .discovery-brand { display: none; }
+  #snmpBatchModal .discovery-heading .modal-title { font-size: 19px; }
+  #snmpBatchModal .discovery-heading p { display: none; }
+  #snmpBatchModal.discovery-workspace .discovery-setup,
+  #snmpBatchModal.discovery-workspace .discovery-review-layout { grid-template-columns: minmax(0, 1fr); }
+  #snmpBatchModal.discovery-workspace .discovery-workspace-bar { flex-wrap: wrap; }
+  #snmpBatchModal.discovery-workspace .discovery-steps { flex-basis: 100%; }
+  #snmpBatchModal.discovery-workspace .discovery-result-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #snmpBatchModal.discovery-workspace .discovery-result-summary > div { padding: 12px; }
+  #snmpBatchModal.discovery-workspace .discovery-steps li { padding: 6px 12px; min-height: 40px; justify-content: center; font-size: 11px; }
+  #snmpBatchModal.discovery-workspace .discovery-steps li:first-child { padding-left: 12px; }
+  #snmpBatchModal.discovery-workspace .discovery-steps li::before { display: none; }
+  #snmpBatchModal.discovery-workspace .discovery-scope-entry { grid-template-columns: minmax(0, 1fr); }
+  #snmpBatchModal.discovery-workspace .discovery-workspace-bar,
+  #snmpBatchModal.discovery-workspace .discovery-workspace-body,
+  #snmpBatchModal.discovery-workspace .discovery-workspace-footer { padding-left: 14px; padding-right: 14px; }
+}
+
+#snmpBatchModal.discovery-workspace .table td { background: var(--discovery-surface); box-shadow: none; }
+#snmpBatchModal.discovery-workspace .table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--discovery-page) 45%, var(--discovery-surface)); }
+#snmpBatchModal.discovery-workspace [data-network-saved-profiles] > [data-network-profiles-summary] { display: none; }
+#snmpBatchModal.discovery-workspace .discovery-logical-setting { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--discovery-line); }
+#snmpBatchModal.discovery-workspace .discovery-footer-actions { margin-left: auto; }
+#snmpBatchModal.discovery-workspace .discovery-workspace-footer > [data-network-footer-note] { flex: 1; }
+#snmpBatchModal.discovery-workspace .table { font-size: 13px; }
+#snmpBatchModal.discovery-workspace .table th { font-size: 12px; }
+#snmpBatchModal.discovery-workspace .discovery-device-name { font-size: 13px; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies .form-check-label { font-size: 13px; font-weight: 400; }
+#snmpBatchModal.discovery-workspace .discovery-review-policies [data-network-existing-options] > summary { font-size: 12px; }
