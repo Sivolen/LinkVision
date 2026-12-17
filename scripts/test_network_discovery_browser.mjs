@@ -35,6 +35,13 @@ try {
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const input = (selector, value) => evaluate(`{ const e=document.querySelector(${JSON.stringify(selector)}); e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('input',{bubbles:true})); }`);
     const image = async name => { await pause(250); const { data } = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); await writeFile(join(out, name + '.png'), Buffer.from(data, 'base64')); };
+    const bothThemes = async name => {
+        for (const theme of ['light', 'dark']) {
+            await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+            await image(name + '-' + theme);
+        }
+        await evaluate("document.documentElement.dataset.theme = 'light'");
+    };
     await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");
     await click('[data-network-mode="network"]');
     await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
@@ -139,8 +146,20 @@ try {
     await click('[data-network-count]');
     await until(() => evaluate("document.querySelector('[data-network-count-text]').textContent" ).then(value => value === probes + ' IP')); checks.push('overlapping scope counted once');
     await image('01-scope');
+    await bothThemes('stage-1-setup');
+    if (size === 8) {
+        for (const [width, height] of [[1366, 768], [1920, 1080]]) {
+            await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+            if (!await evaluate("document.querySelector('[data-network-body]').scrollWidth <= document.querySelector('[data-network-body]').clientWidth + 1")) {
+                throw Error('Horizontal workspace overflow at ' + width);
+            }
+            await image('setup-' + width);
+        }
+        await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+    }
     const started = Date.now();
     await evaluate("const start = document.querySelector('[data-network-start]'); start.click(); start.click()");
+    await bothThemes('stage-2-scanning');
     if (size === 100) {
         await until(() => evaluate(`(() => {
             const bar = document.querySelector('[data-network-progress]');
@@ -208,7 +227,12 @@ try {
         await click('[data-network-tab="devices"]');
         checks.push('device and link review render bounded pages');
     } measurements.discoveryMs = Date.now()-started; checks.push(probes+' responding addresses become '+size+' devices');
+    await click('[data-network-tab="devices"]');
+    await bothThemes('stage-3-results');
     if (size === 8) {
+        await click('[data-network-tab="conflicts"]');
+        await evaluate("document.querySelector('[data-network-partitions]').closest('details').open = true");
+        await until(() => evaluate("document.querySelector('[data-network-partitions]').value.length > 0"));
         await click('[data-network-tab="diagnostics"]');
         await until(() => evaluate("document.querySelector('[data-network-statistics]').children.length === 10"));
         await evaluate(`(() => {
@@ -234,6 +258,12 @@ try {
         checks.push('diagnostics show counts and export topology evidence without SNMP credentials');
     }
     const state = await evaluate("fetch('/_lab/state').then(r=>r.json())"); if (state.devices !== (dense ? 393 : 0)) throw Error('Map changed before import'); checks.push('working map untouched while scanning');
+    await click('[data-network-tab="topology"]');
+    await until(() => evaluate("!document.querySelector('[data-network-canvas]').hidden"));
+    if (await evaluate("document.querySelector('[data-network-status]').textContent.includes('undefined')")) {
+        throw Error('Topology surfaced a JavaScript error');
+    }
+    checks.push('topology preview opens automatically and partition toggle receives its event');
     if (dense) {
         await cdp('Emulation.setCPUThrottlingRate', { rate: 4 });
         measurements.interactions = await evaluate(`(async () => {
@@ -259,13 +289,14 @@ try {
         await cdp('Emulation.setCPUThrottlingRate', { rate: 1 });
     }
     await image('02-devices');
-    await click('[data-network-tab="import"]');
+    await click('[data-network-continue]');
     await click('[data-network-new-map]'); await input('[data-network-map-name]', 'Discovered lab topology');
     await evaluate("document.querySelector('[data-network-preview]').scrollIntoView({block:'center'})");
     const previewStarted = Date.now();
     await click('[data-network-preview]');
     await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"), 60000); measurements.previewMs = Date.now()-previewStarted; checks.push('existing Smart Layout Worker calculates zero-state preview');
     await image('03-preview');
+    await bothThemes('stage-4-import');
     if (size === 8) { await evaluate('toggleTheme()'); await image('03-preview-dark'); await evaluate('toggleTheme()'); }
     const imported = Date.now();
     await click('[data-network-import]');
@@ -307,7 +338,7 @@ try {
         await input('[data-network-scope]', '192.0.2.1-192.0.2.9'); await click('[data-network-start]');
         await until(() => evaluate(`document.querySelector('[data-network-history]').value !== ${JSON.stringify(reusedJob)}
             && document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')`));
-        await click('[data-network-tab="import"]');
+        await click('[data-network-continue]');
         await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
         await click('[data-network-import]');
@@ -320,7 +351,7 @@ try {
             history.dispatchEvent(new Event('change'));
         })()`);
         await until(() => evaluate("document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')"));
-        await click('[data-network-tab="import"]');
+        await click('[data-network-continue]');
         await evaluate(`(() => {
             const target = document.querySelector('[data-network-target-map]');
             target.value = ${JSON.stringify(String(ready.segment_id))};
@@ -330,7 +361,7 @@ try {
         await until(() => evaluate(`location.pathname === '/map/${ready.segment_id}' &&
             document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')`));
         await evaluate(`void cy.autounselectify(false); void cy.getElementById('${ready.segment_core}').select();`);
-        await click('[data-network-tab="links"]'); await click('[data-network-tab="import"]');
+        await click('[data-network-tab="links"]'); await click('[data-network-continue]');
         if (!await evaluate("!document.querySelector('[data-network-layout-scope]').closest('label').hidden")) {
             throw Error('Selected segment layout is unavailable');
         }
@@ -359,7 +390,7 @@ try {
             && document.querySelector('[data-network-history]').value !== ${JSON.stringify(previousLockedRun)}
             && fetch('/api/network-discovery/jobs').then(response => response.json()).then(data =>
                 data.jobs[0]?.status.startsWith('completed') && data.jobs[0]?.map_id === null)`));
-        await click('[data-network-tab="import"]');
+        await click('[data-network-continue]');
         if (!await evaluate(`(() => {
             const newMap = document.querySelector('[data-network-new-map]');
             return newMap.checked && newMap.disabled
@@ -383,7 +414,7 @@ try {
         await input('[data-network-scope]', '192.0.2.1-192.0.2.2'); await click('[data-network-start]');
         await until(() => evaluate(`document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')
             && document.querySelector('[data-network-history]').value !== ${JSON.stringify(previousStandaloneRun)}`));
-        await click('[data-network-tab="import"]');
+        await click('[data-network-continue]');
         await input('[data-network-map-name]', 'No editor discovery'); await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
         await image('06-without-editor'); await click('[data-network-import]');
@@ -397,7 +428,7 @@ try {
         await cdp('Page.navigate', { url: `http://127.0.0.1:${ready.port}/_lab/empty` });
         await until(() => evaluate("document.documentElement.lang === 'en' && !!document.querySelector('[data-network-options] input')"));
         await click('#networkDiscoveryCreate');
-        await until(() => evaluate("document.querySelector('[data-network-start]').textContent.trim() === 'Start scan'"));
+        await until(() => evaluate("document.querySelector('[data-network-start]').textContent.trim() === 'Start discovery'"));
         await image('07-English-setup');
         checks.push('English localization renders the Discovery workspace');
     }

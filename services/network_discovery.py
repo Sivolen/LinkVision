@@ -338,7 +338,7 @@ async def scan(settings, profiles, progress, cancelled):
         counters["icmp_only"] += bool(row["icmp"] and not row["snmp"])
         counters["snmp_only"] += bool(row["snmp"] and not row["icmp"])
         counters["address_results"].append({key: row.get(key) for key in (
-            "ip", "context", "icmp", "snmp", "attempts", "response_ms", "discovered_at")})
+            "ip", "context", "icmp", "snmp", "snmp_state", "attempts", "response_ms", "discovered_at")})
         counters["address_results"][-1]["ranges"] = settings.get("origins", {}).get(ip, [])
         if row["snmp"] or row["icmp"] and options["include_icmp"]:
             observations.append(row)

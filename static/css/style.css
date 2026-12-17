@@ -5474,12 +5474,12 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   background: var(--accent-color); border-color: var(--accent-color); color: #fff;
 }
 #snmpBatchModal.discovery-workspace .modal-dialog {
-  width: min(1280px, calc(100vw - 2rem));
+  width: 95vw;
   max-width: none;
   margin: 1rem auto;
 }
 #snmpBatchModal.discovery-workspace .modal-content {
-  height: min(calc(100dvh - 2rem), 900px);
+  height: 92dvh;
   min-height: 0;
 }
 #snmpBatchModal.discovery-workspace .modal-body {
@@ -5808,3 +5808,62 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 .snmp-page .snmp-target-field > small { display:block; margin-top:5px; }
 .snmp-page .snmp-target-field > label { margin:0; }
 .snmp-page .snmp-target-field option[hidden] { display:none; }
+
+/* Network discovery follows the existing application themes and form controls. */
+#snmpBatchModal .discovery-setup {
+  max-width: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(18rem, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+#snmpBatchModal .discovery-task-summary {
+  position: sticky;
+  top: 0;
+  background: var(--bg-secondary);
+  padding: 1.25rem;
+  border-radius: .75rem;
+}
+#snmpBatchModal .discovery-task-summary h3 { font-size: 1rem; margin-bottom: 1rem; }
+#snmpBatchModal .discovery-task-summary dl { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+#snmpBatchModal .discovery-task-summary dd { overflow-wrap: anywhere; margin: 0; }
+#snmpBatchModal .discovery-task-summary p { color: var(--text-secondary); font-size: .875rem; }
+#snmpBatchModal .discovery-steps { flex: 1; counter-reset: discovery-step; gap: .5rem; }
+#snmpBatchModal .discovery-steps li {
+  counter-increment: discovery-step;
+  flex: 1;
+  padding: .8rem;
+  background: var(--bg-primary);
+  border-radius: .6rem;
+  white-space: nowrap;
+}
+#snmpBatchModal .discovery-steps li::before {
+  content: counter(discovery-step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-right: .5rem;
+  border-radius: 50%;
+  background: var(--bg-secondary);
+}
+#snmpBatchModal .discovery-steps [aria-current="step"] {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-primary));
+  text-decoration: none;
+}
+#snmpBatchModal .discovery-result-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: .75rem; margin-bottom: 1rem; }
+#snmpBatchModal .discovery-result-summary > div { background: var(--bg-secondary); border-radius: .65rem; padding: .85rem 1rem; display: grid; }
+#snmpBatchModal .discovery-result-summary strong { font-size: 1.5rem; }
+#snmpBatchModal .discovery-result-summary span { color: var(--text-secondary); font-size: .85rem; }
+#snmpBatchModal .discovery-device-name { overflow-wrap: anywhere; text-align: left; }
+#snmpBatchModal .discovery-device-table { min-width: 0; }
+@media (max-width: 900px) {
+  #snmpBatchModal .discovery-setup { grid-template-columns: minmax(0, 1fr); }
+  #snmpBatchModal .discovery-task-summary { position: static; }
+  #snmpBatchModal .discovery-steps li { padding: .4rem; white-space: normal; }
+  #snmpBatchModal .discovery-result-summary { grid-template-columns: repeat(2, 1fr); }
+}
+#snmpBatchModal .discovery-device-table,
+#snmpBatchModal .discovery-detail-panel,
+#snmpBatchModal [data-network-links] { max-height: none; overflow-y: visible; }

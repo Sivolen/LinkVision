@@ -18,7 +18,7 @@
         </div>
     </div>
     <div class="discovery-workspace-body" data-network-body>
-    <section class="discovery-setup" data-network-settings>
+    <section class="discovery-setup" data-network-settings><div class="discovery-setup-fields">
         <label class="form-label d-block" for="discoveryScope">{{ 'Where to look for devices' if current_locale == 'en' else 'Где искать устройства' }}</label>
         <div class="small text-muted mb-2">{{ 'Enter IPv4 subnets, ranges or individual addresses, one per line.' if current_locale == 'en' else 'Введите IPv4-подсети, диапазоны или отдельные адреса, по одному в строке.' }}</div>
         <div class="discovery-scope-entry">
@@ -38,7 +38,7 @@
             <div data-network-saved-profiles>
             <div class="small text-muted mb-1" data-network-profiles-summary></div>
             <label class="form-label d-block small">{{ 'Choose one or more profiles' if current_locale == 'en' else 'Выберите один или несколько профилей' }}<select class="form-select form-select-sm" multiple size="3" data-network-profiles></select></label>
-            <div class="small"><div data-network-profile-ranges></div></div>
+            <details class="small mt-2"><summary>{{ 'Profile address ranges' if current_locale == 'en' else 'Область применения профилей' }}</summary><div data-network-profile-ranges></div></details>
             </div>
             <div data-network-profile-form hidden>
             <p class="small text-muted" data-network-temporary-note hidden>{{ 'Temporary credentials are removed when the scan ends. Configure a saved profile to use SNMP after import.' if current_locale == 'en' else 'Временные данные удаляются после сканирования. Для доступа по SNMP после импорта настройте сохранённый профиль.' }}</p>
@@ -67,6 +67,11 @@
             <div class="row g-2 mt-1" data-network-options></div>
             <label class="form-label d-block mt-2">{{ 'Preferred management ranges' if current_locale == 'en' else 'Приоритетные management-диапазоны' }}<textarea class="form-control form-control-sm" rows="2" data-network-preferred></textarea></label>
         </details>
+        </div><aside class="discovery-task-summary">
+        <h3>{{ 'Scan summary' if current_locale == 'en' else 'Сводка задачи' }}</h3>
+        <dl data-network-setup-summary></dl>
+        <p>{{ 'Review discovered devices and links before importing them into a map.' if current_locale == 'en' else 'После поиска проверьте устройства и связи и выберите карту для импорта.' }}</p>
+        </aside>
     </section>
     <div class="discovery-section discovery-progress" data-network-run hidden>
         <div class="discovery-stage">
@@ -80,24 +85,24 @@
         <span data-network-reuse-text></span>
         <button type="button" class="btn btn-primary btn-sm" data-network-reuse>{{ 'Use results on this map' if current_locale == 'en' else 'Использовать результаты здесь' }}</button>
     </div>
-    <section data-network-results hidden>
-        <div class="map-workflow-tabs discovery-result-tabs" role="group" aria-label="{{ 'Discovery results' if current_locale == 'en' else 'Результаты обнаружения' }}">
+    <section data-network-results hidden><div class="discovery-result-summary" data-network-result-summary></div>
+        <div data-network-review-tabs class="map-workflow-tabs discovery-result-tabs" role="group" aria-label="{{ 'Discovery results' if current_locale == 'en' else 'Результаты обнаружения' }}">
             <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="devices" aria-pressed="true">{{ 'Devices' if current_locale == 'en' else 'Устройства' }}</button>
             <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="links" aria-pressed="false">{{ 'Links' if current_locale == 'en' else 'Связи' }}</button>
             <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="conflicts" aria-pressed="false">{{ 'Conflicts' if current_locale == 'en' else 'Конфликты' }}</button>
             <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="topology" aria-pressed="false">{{ 'Topology' if current_locale == 'en' else 'Топология' }}</button>
             <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="diagnostics" aria-pressed="false">{{ 'Diagnostics' if current_locale == 'en' else 'Диагностика' }}</button>
-            <button type="button" class="btn btn-sm btn-outline-primary" data-network-tab="import" aria-pressed="false">{{ 'Import' if current_locale == 'en' else 'Импорт' }}</button>
+
         </div>
         <section data-network-section="devices">
         <div class="discovery-toolbar">
-            <input type="search" class="form-control form-control-sm" data-network-search placeholder="{{ 'Search by name, address or model' if current_locale == 'en' else 'Поиск по имени, адресу или модели' }}" aria-label="{{ 'Search devices' if current_locale == 'en' else 'Поиск устройств' }}">
+            <select class="form-select form-select-sm" data-network-device-filter aria-label="{{ 'Device status' if current_locale == 'en' else 'Статус устройства' }}"><option value="all">{{ 'All devices' if current_locale == 'en' else 'Все устройства' }}</option><option value="new">{{ 'New' if current_locale == 'en' else 'Новые' }}</option><option value="existing">{{ 'Existing' if current_locale == 'en' else 'Существующие' }}</option><option value="conflict">{{ 'Conflicts' if current_locale == 'en' else 'Конфликты' }}</option></select><input type="search" class="form-control form-control-sm" data-network-search placeholder="{{ 'Search by name, address or model' if current_locale == 'en' else 'Поиск по имени, адресу или модели' }}" aria-label="{{ 'Search devices' if current_locale == 'en' else 'Поиск устройств' }}">
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-select-all>{{ 'Select visible' if current_locale == 'en' else 'Выбрать видимые' }}</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-deselect>{{ 'Clear selection' if current_locale == 'en' else 'Снять выбор' }}</button>
             <select class="form-select form-select-sm" data-network-sort aria-label="Sort"><option value="name">{{ 'Name' if current_locale == 'en' else 'Имя' }}</option><option value="primary_ip">IP</option><option value="match">{{ 'Match status' if current_locale == 'en' else 'Сопоставление' }}</option></select>
         </div>
         <div class="discovery-device-workspace">
-            <div class="table-responsive discovery-device-table"><table class="table table-sm align-middle"><thead><tr><th scope="col"></th><th scope="col">{{ 'Device' if current_locale == 'en' else 'Устройство' }}</th><th scope="col">{{ 'Model / type' if current_locale == 'en' else 'Модель / тип' }}</th><th scope="col">{{ 'Status' if current_locale == 'en' else 'Статус' }}</th></tr></thead><tbody data-network-devices></tbody></table></div>
+            <div class="table-responsive discovery-device-table"><table class="table table-sm align-middle"><thead><tr><th scope="col"></th><th scope="col">{{ 'Device' if current_locale == 'en' else 'Устройство' }}</th><th scope="col">Primary IP</th><th scope="col">{{ 'Additional IPs' if current_locale == 'en' else 'Доп. IP' }}</th><th scope="col">{{ 'Model / type' if current_locale == 'en' else 'Модель / тип' }}</th><th scope="col">{{ 'Status' if current_locale == 'en' else 'Статус' }}</th></tr></thead><tbody data-network-devices></tbody></table></div>
             <div class="discovery-detail-panel" data-network-device-detail hidden></div>
         </div>
         <div class="discovery-pagination" data-network-pages="devices"></div>
@@ -113,6 +118,7 @@
         <section data-network-section="diagnostics" hidden>
             <div class="discovery-toolbar">
                 <button type="button" class="btn btn-outline-secondary btn-sm" data-network-export>{{ 'Download diagnostic report' if current_locale == 'en' else 'Скачать диагностический отчёт' }}</button>
+                <input type="search" class="form-control form-control-sm" data-network-diagnostic-search aria-label="{{ 'Filter diagnostic entries' if current_locale == 'en' else 'Фильтр диагностики' }}" placeholder="{{ 'Device IP or reason' if current_locale == 'en' else 'IP устройства или причина' }}">
             </div>
             <ul class="small" data-network-statistics></ul>
             <ul class="small" data-network-diagnostics></ul>
@@ -144,6 +150,8 @@
             </div>
             <fieldset class="discovery-import-options mb-3"><legend class="small fw-semibold">{{ 'Monitoring' if current_locale == 'en' else 'Мониторинг' }}</legend>
                 <div>
+                    <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-access checked> {{ 'Enable manual SNMP access' if current_locale == 'en' else 'Разрешить ручной SNMP-опрос' }}</label>
+                    <label class="small d-block my-2">{{ 'SNMP credentials after import' if current_locale == 'en' else 'Профиль SNMP после импорта' }}<select class="form-select form-select-sm" data-network-import-profile><option value="">{{ 'Keep discovered profile' if current_locale == 'en' else 'Сохранить профиль обнаружения' }}</option></select></label>
                     <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-icmp-monitoring checked> {{ 'Enable ICMP monitoring' if current_locale == 'en' else 'Включить ICMP-мониторинг' }}</label>
                     <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-monitoring checked> {{ 'Enable scheduled polling for devices that responded to SNMP' if current_locale == 'en' else 'Включить периодический опрос устройств, ответивших по SNMP' }}</label>
                     <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-monitor-links> {{ 'Monitor matched interfaces of selected new links' if current_locale == 'en' else 'Включить мониторинг сопоставленных интерфейсов выбранных новых связей' }}</label>
@@ -159,7 +167,7 @@
             </fieldset>
             <div class="discovery-import-grid">
                 <label class="small d-block">{{ 'Layout mode' if current_locale == 'en' else 'Режим расстановки' }}
-                    <select class="form-select form-select-sm" data-network-layout><option value="incremental">{{ 'Add to existing composition' if current_locale == 'en' else 'Дополнить текущую композицию' }}</option><option value="full">{{ 'Build a new composition' if current_locale == 'en' else 'Построить новую композицию' }}</option><option value="hybrid">{{ 'Hybrid' if current_locale == 'en' else 'Гибридная' }}</option></select>
+                    <select class="form-select form-select-sm" data-network-layout><option value="incremental">{{ 'Add to existing composition' if current_locale == 'en' else 'Дополнить текущую композицию' }}</option><option value="full">{{ 'Build a new composition' if current_locale == 'en' else 'Построить новую композицию' }}</option><option value="hybrid">{{ 'Hybrid' if current_locale == 'en' else 'Гибридная' }}</option><option value="none">{{ 'Import as unplaced devices' if current_locale == 'en' else 'Без расстановки — неразмещённые устройства' }}</option></select>
                 </label>
                 <label class="small d-block" hidden>{{ 'Layout scope' if current_locale == 'en' else 'Область расстановки' }}
                     <select class="form-select form-select-sm" data-network-layout-scope><option value="map">{{ 'Whole map' if current_locale == 'en' else 'Вся карта' }}</option><option value="selected">{{ 'Selected segment and new devices' if current_locale == 'en' else 'Выделенный сегмент и новые устройства' }}</option></select>
@@ -189,9 +197,9 @@
     </div>
     <div class="discovery-workspace-footer">
         <span class="small text-muted" data-network-footer-note></span>
-        <div class="discovery-footer-actions">
+        <div class="discovery-footer-actions"><button type="button" class="btn btn-outline-secondary btn-sm" data-network-back-review hidden>{{ 'Back to results' if current_locale == 'en' else 'Назад к результатам' }}</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-return-results hidden>{{ 'Back to results' if current_locale == 'en' else 'К результатам' }}</button>
-            <button type="button" class="btn btn-primary btn-sm" data-network-start>{{ 'Start scan' if current_locale == 'en' else 'Начать поиск' }}</button>
+            <button type="button" class="btn btn-primary btn-sm" data-network-start>{{ 'Start discovery' if current_locale == 'en' else 'Начать обнаружение' }}</button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-network-cancel hidden>{{ 'Cancel scan' if current_locale == 'en' else 'Отменить поиск' }}</button>
             <button type="button" class="btn btn-primary btn-sm" data-network-continue hidden>{{ 'Review import' if current_locale == 'en' else 'Перейти к импорту' }}</button>
             <button type="button" class="btn btn-outline-primary btn-sm" data-network-preview hidden>{{ 'Build preview' if current_locale == 'en' else 'Построить предпросмотр' }}</button>

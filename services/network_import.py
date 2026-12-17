@@ -80,6 +80,12 @@ def valid_primary_ip(row):
 
 
 def save_snmp_access(device, row, data, global_profile, existing=None, *, preserve_polling=False):
+    if data.get("snmp_access") is False:
+        profile = existing or SnmpConfiguration(scope=f"device:{device.id}", device_id=device.id)
+        profile.mode = "disabled"
+        profile.options = {**(profile.options or {}), "periodic_polling": False}
+        db.session.add(profile)
+        return True
     observed = row["snmp"]
     if preserve_polling:
         prior = existing.options if existing else {}
@@ -98,14 +104,16 @@ def save_snmp_access(device, row, data, global_profile, existing=None, *, preser
         target = (row.get("monitoring_ip") if observed else None) or row["primary_ip"]
     if target not in addresses:
         return False
-    scope = row.get("working_profiles", {}).get(target) or row.get("profile") or "global"
+    scope = data.get("snmp_profile") or row.get("working_profiles", {}).get(target) or row.get("profile") or "global"
+    if data.get("snmp_profile") and scope != "global" and not scope.startswith("discovery:"):
+        raise ValueError("Choose a saved SNMP profile")
     if scope.startswith("temporary:"):
         return False
     source = global_profile if scope == "global" else db.session.get(SnmpConfiguration, scope)
     if source is None or source.mode == "disabled":
         return False
     revision = row.get("working_revisions", {}).get(target)
-    if revision and revision != snmp_configuration.credential_revision(source, global_profile):
+    if not data.get("snmp_profile") and revision and revision != snmp_configuration.credential_revision(source, global_profile):
         return False
     mode, encrypted = "inherit", None
     options = dict(management_ip=target)
@@ -250,6 +258,12 @@ def import_results(job, data, owner_id):
     started = time.perf_counter()
     if not isinstance(data, dict):
         raise ValueError("Invalid import")
+    for field in ("snmp_access", "layout"):
+        if field in data and type(data[field]) is not bool:
+            raise ValueError("Invalid import settings")
+    if data.get("snmp_profile") is not None and (not isinstance(data["snmp_profile"], str)
+                                               or len(data["snmp_profile"]) > 64):
+        raise ValueError("Choose a saved SNMP profile")
     if job.imported:
         return job.imported
     if data.get("revision") != job.results.get("revision"):
@@ -348,14 +362,14 @@ def import_results(job, data, owner_id):
                 raise ValueError("Choose a type for every new device")
             if not valid_primary_ip(row):
                 raise ValueError("Choose a nonvirtual address of this device")
-            point = positions.get(row["id"])
+            point = dict(x=0, y=0) if data.get("layout") is False else positions.get(row["id"])
             if not isinstance(point, dict) or any(type(point.get(k)) not in (int, float)
                 or not math.isfinite(point[k]) or abs(point[k]) > 1e7 for k in ("x", "y")):
                 raise ValueError("Calculate a preview before importing new devices")
             device = Device(map_id=map_id, type_id=row["type_id"], name=row["name"],
                 primary_ip=row["primary_ip"] or None,
                 monitoring_ip=row.get("monitoring_ip") or None,
-                pos_x=point["x"], pos_y=point["y"], unplaced=False,
+                pos_x=point["x"], pos_y=point["y"], unplaced=data.get("layout") is False,
                 monitoring_enabled=data.get("icmp_monitoring", True) is True and bool(row["primary_ip"]) and not row.get("lldp_only"))
             db.session.add(device)
             db.session.flush()
@@ -373,6 +387,8 @@ def import_results(job, data, owner_id):
                 snmp_interfaces.reconcile_inventory(device.id, row["interfaces"], commit=False)
             if not save_snmp_access(device, row, data, global_profile) and row["snmp"]:
                 snmp_unavailable.append(device.id)
+                db.session.add(SnmpConfiguration(scope=f"device:{device.id}", device_id=device.id,
+                    mode="disabled", options={}))
             created.append(device.id)
         mapping[row["id"]] = device.id
     db.session.flush()

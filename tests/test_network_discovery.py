@@ -428,6 +428,38 @@ def test_failed_discovery_probe_does_not_disable_explicit_snmp_monitoring(app):
         assert profile.options["management_ip"] == "192.0.2.58"
 
 
+@pytest.mark.parametrize("access", [True, False])
+def test_import_without_layout_respects_manual_access_and_explicit_profile(app, access):
+    from cryptography.fernet import Fernet
+    from services import snmp_configuration
+    with app.app_context():
+        app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+        snmp_configuration.save_profile(dict(options=dict(enabled=True, allowed_networks=["192.0.2.0/24"]),
+            secrets=dict(community="fixture")))
+        named = snmp_configuration.save_profile(dict(mode="individual", options=dict(enabled=True),
+            secrets=dict(community="named-fixture")), discovery_name="Import")
+        owner = User.query.filter_by(username="admin").one()
+        settings = validate_settings({"scope": ["192.0.2.58"]})
+        results = build_results([observed("192.0.2.58", profile="global")], settings, None)
+        row = results["devices"][0]
+        row["type_id"] = DeviceType.query.first().id
+        job = NetworkDiscoveryJob(id="unplaced-access", owner_id=owner.id, settings=settings,
+                                  results=results, status="completed")
+        db.session.add(job)
+        imported = import_results(job, dict(revision=results["revision"], map_name="Unplaced",
+            layout=False, snmp_access=access, snmp_profile=named.scope, snmp_monitoring=False), owner.id)
+        db.session.commit()
+        device = db.session.get(Device, imported["devices"][0])
+        assert device.unplaced and device.monitoring_enabled
+        if access:
+            config = snmp_configuration.resolve(device)
+            assert config["community"] == "named-fixture"
+            assert config["periodic_polling"] is False
+        else:
+            with pytest.raises(snmp_configuration.SnmpDisabled):
+                snmp_configuration.resolve(device)
+
+
 @pytest.mark.parametrize("periodic", [True, False])
 def test_import_uses_saved_profile_and_separates_three_address_roles(app, periodic, monkeypatch):
     from blueprints.api.snmp import configuration

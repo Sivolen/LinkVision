@@ -37,7 +37,8 @@ def review_view(result):
     return dict(revision=result.get("revision"), devices=devices,
                 links=[{key: value for key, value in link.items() if key != "evidence"}
                        for link in result.get("links", [])],
-                unresolved_count=len(result.get("unresolved", [])))
+                unresolved_count=len(result.get("unresolved", [])),
+                conflict_count=len(result.get("conflicts", [])))
 
 
 @network_discovery_bp.get("/network-discovery/jobs/<job_id>/diagnostics")
@@ -87,7 +88,7 @@ def diagnostics(job_id):
             unresolved=len(unresolved), imported_devices=len(imported.get("devices", [])),
             imported_links=len(imported.get("links", []))),
         conflicts=result.get("conflicts", []), unresolved=unresolved, links=links,
-        probes=[{key: sample.get(key) for key in ("ip", "icmp", "snmp", "response_ms")}
+        probes=[{key: sample.get(key) for key in ("ip", "icmp", "snmp", "snmp_state", "response_ms")}
                 for sample in row.progress.get("address_results", [])],
         tables=[{key: sample.get(key) for key in ("ip", "snmp_state", "table_states", "errors")}
                 for sample in observations if sample.get("table_states") or sample.get("errors")],
