@@ -32,9 +32,7 @@ export function initNetworkDiscovery(cy, mapId) {
     let deviceIndex = new Map();
     let metadataLoaded = false;
     let current, timer, types = [], worker, workerDeadline, preview, layout, importing = false, generation = 0;
-    if (!cy) {
-        field('new-map').checked = true; field('new-map').disabled = true; field('layout').value = 'full';
-    }
+    let currentMapAvailable = Boolean(mapId && !window.initialMapLocked);
     const status = text => {
         field('status').textContent = root.dataset.message = text;
         field('import-status').textContent = text;
@@ -60,6 +58,7 @@ export function initNetworkDiscovery(cy, mapId) {
             'Results changed; reload the preview': 'Результаты изменились. Обновите предпросмотр.',
             'Map changed; calculate a fresh preview before importing': 'Карта изменилась. Рассчитайте новый предпросмотр перед импортом.',
             'Discovery has not finished': 'Обнаружение ещё не завершено.',
+            'Target map unavailable': 'Целевая карта недоступна для импорта. Выберите другую карту или создайте новую.',
         })[value] || value;
     };
     const request = async (path = '', method = 'GET', body) => {
@@ -518,11 +517,12 @@ export function initNetworkDiscovery(cy, mapId) {
         deviceIndex = new Map((current?.results?.devices || []).map(row => [row.id, row]));
         dirtyPages.add('devices'); dirtyPages.add('links');
         renderProgress();
-        field('reuse-text').textContent = current?.status === 'imported'
-            ? t('Этот запуск уже импортирован. Откройте его результаты для повторной сверки с текущей картой.',
-                'This run was imported. Reuse its results to compare them with the current map.')
-            : t('Результаты получены для другой карты. Сопоставьте их с текущей картой, чтобы продолжить.',
-                'This run belongs to another map. Reconcile it with the current map to continue.');
+        field('reuse-text').textContent = currentMapAvailable
+            ? t('Сопоставьте результаты с текущей картой, чтобы продолжить.', 'Reconcile the results with the current map to continue.')
+            : t('Проверьте результаты перед импортом на другую карту.', 'Review the results before importing them into another map.');
+        field('reuse').textContent = currentMapAvailable
+            ? t('Использовать результаты здесь', 'Use results on this map')
+            : t('Открыть результаты', 'Open results');
         field('preview').disabled = !canReview() || saving || Boolean(worker);
         field('repartition').disabled = !canReview() || saving;
         if (field('results').hidden) return;
@@ -598,10 +598,13 @@ export function initNetworkDiscovery(cy, mapId) {
         field('history').replaceChildren(new Option(t('Выберите запуск', 'Choose a discovery'), ''),
             ...data.jobs.map(row => new Option(historyLabel(row), row.id)));
         field('history').value = current?.id || '';
+        const maps = data.maps ?? [];
         const target = field('target-map');
         target.replaceChildren(new Option(t('Текущая карта', 'Current map'), ''),
-            ...data.maps.filter(map => map.id !== mapId).map(map => new Option(map.name, map.id)));
+            ...maps.filter(map => map.id !== mapId).map(map => new Option(map.name, map.id)));
         field('go-target').disabled = true;
+        if (data.maps) setCurrentMapAvailable(maps.some(map => map.id === mapId));
+        updateTargetChoices();
         if (!current && !transferred) {
             let saved; try { saved = localStorage.getItem(key); } catch { /* Optional storage. */ }
             const previous = data.jobs.find(job => job.id === saved) || data.jobs.find(job => job.map_id === mapId) || data.jobs[0];
@@ -802,7 +805,8 @@ export function initNetworkDiscovery(cy, mapId) {
         if (network) {
             if (!metadataLoaded) await history();
             if (transferred) {
-                const job = await request('jobs/' + transferred + '/reuse', 'POST', { map_id: mapId, carry_review: true });
+                const job = await request('jobs/' + transferred + '/reuse', 'POST', {
+                    map_id: currentMapAvailable ? mapId : null, carry_review: true });
                 sessionStorage.removeItem(transferKey(mapId));
                 transferred = null;
                 showJob(job);
@@ -904,10 +908,12 @@ export function initNetworkDiscovery(cy, mapId) {
         saving = field('reuse').disabled = true;
         renderProgress();
         try {
-            const job = await request('jobs/' + current.id + '/reuse', 'POST', { map_id: mapId });
+            const job = await request('jobs/' + current.id + '/reuse', 'POST', {
+                map_id: currentMapAvailable ? mapId : null });
             showJob(job);
             field('history').add(new Option(historyLabel(job), job.id, true, true));
-            status(t('Результаты сопоставлены с текущей картой.', 'Results reconciled with the current map.'));
+            status(job.map_id ? t('Результаты сопоставлены с текущей картой.', 'Results reconciled with the current map.')
+                : t('Результаты готовы к импорту на другую карту.', 'Results are ready to import into another map.'));
         } finally { saving = field('reuse').disabled = false; render(); }
     }), events);
     field('start').addEventListener('click', guarded(async () => {
@@ -919,14 +925,17 @@ export function initNetworkDiscovery(cy, mapId) {
         }
         const mode = controls.get('snmp').checked ? field('profile-mode').value : 'saved';
         if (mode === 'new') throw Error(t('Сохраните профиль перед началом поиска.', 'Save the profile before starting the scan.'));
-        const payload = { ...settings(), map_id: mapId };
+        const mapLocked = window.dragLocked ?? window.initialMapLocked;
+        const payload = { ...settings(), map_id: mapLocked ? null : mapId };
         if (mode === 'temporary') Object.assign(payload,
             { profiles: ['global'], profile_ranges: {}, temporary_profile: profileData() });
         starting = true;
+        status(t('Запуск поиска…', 'Starting scan…'));
         renderProgress();
         field('preview').disabled = field('import').disabled = true;
         try {
             const job = await request('jobs', 'POST', payload);
+            setCurrentMapAvailable(Boolean(mapId && job.map_id === mapId));
             showJob(job);
             field('history').add(new Option(historyLabel(job), job.id, true, true));
             status('');
@@ -1065,11 +1074,29 @@ export function initNetworkDiscovery(cy, mapId) {
         if (name === 'new-map') updateTarget();
         invalidate();
     }, events);
+    function setCurrentMapAvailable(available) {
+        if (available === currentMapAvailable) return;
+        currentMapAvailable = available;
+        updateTarget();
+        invalidate();
+    }
+    function updateTargetChoices() {
+        const select = field('target-map');
+        if (select.options.length) {
+            select.options[0].textContent = currentMapAvailable ? t('Текущая карта', 'Current map')
+                : t('Выберите другую карту', 'Choose another map');
+        }
+        field('map-choice').hidden = !mapId || select.options.length < 2
+            || (currentMapAvailable && field('new-map').checked);
+    }
     function updateTarget() {
+        if (!currentMapAvailable) field('new-map').checked = true;
+        field('new-map').disabled = !currentMapAvailable;
         const newMap = field('new-map').checked;
         field('layout').value = newMap ? 'full' : 'incremental';
         field('map-name').hidden = !newMap;
-        field('map-choice').hidden = newMap || !mapId;
+        field('target-unavailable').hidden = !mapId || currentMapAvailable;
+        updateTargetChoices();
         field('existing-options').hidden = newMap;
         field('layout-scope').closest('label').hidden = newMap || !selectedSegment().length;
     }

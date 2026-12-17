@@ -314,6 +314,64 @@ def test_job_api_admin_only_and_icmp_job_queues_without_touching_map(app, client
     assert client.delete("/api/network-discovery/jobs/" + jid).get_json()["status"] == "cancelled"
 
 
+def test_locked_map_can_start_discovery_but_cannot_receive_an_import(app, client):
+    login(client, "admin", "Admin123!")
+    api = "/api/network-discovery/jobs"
+    payload = {"scope": ["192.0.2.1"], "options": {"snmp": False}}
+    with app.app_context():
+        target = Map.query.filter_by(name="Own Map").one()
+        owner = User.query.filter_by(username="admin").one()
+        target_id = target.id
+        results = build_results([observed("192.0.2.1")], validate_settings(payload), target_id)
+        db.session.add(NetworkDiscoveryJob(id="before-lock", owner_id=owner.id, map_id=target_id,
+            settings=validate_settings(payload), status="completed", results=results))
+        target.is_locked = True
+        db.session.commit()
+        device_count = Device.query.filter_by(map_id=target_id).count()
+
+    scan_response = client.post(api, json={**payload, "map_id": target_id})
+    assert scan_response.status_code == 202
+    assert scan_response.get_json()["map_id"] is None
+    assert scan_response.get_json()["status"] == "queued"
+    assert client.post(api, json={**payload, "map_id": 1000000}).status_code == 403
+    assert client.post(f"{api}/before-lock/reuse", json={"map_id": target_id}).status_code == 403
+    response = client.post(f"{api}/before-lock/import", json={
+        "revision": results["revision"], "map_id": target_id})
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "Target map unavailable"
+    with app.app_context():
+        assert Device.query.filter_by(map_id=target_id).count() == device_count
+
+
+def test_locking_map_during_discovery_does_not_cancel_scan(app, monkeypatch):
+    from services import network_discovery
+
+    with app.app_context():
+        target = Map.query.filter_by(name="Own Map").one()
+        owner = User.query.filter_by(username="admin").one()
+        target_id = target.id
+        job = NetworkDiscoveryJob(id="lock-during-scan", owner_id=owner.id, map_id=target_id,
+            settings=validate_settings({"scope": ["192.0.2.1"], "options": {"snmp": False}}),
+            status="running")
+        db.session.add(job)
+        db.session.commit()
+
+    async def lock_during_scan(settings, profiles, progress, cancelled):
+        db.session.get(Map, target_id).is_locked = True
+        db.session.commit()
+        assert not cancelled()
+        return [observed("192.0.2.1")], {"errors": 0}
+
+    monkeypatch.setattr(network_discovery, "scan", lock_during_scan)
+    monkeypatch.setattr(network_discovery, "emit_background", lambda *args, **kwargs: None)
+    assert network_discovery.snmp_jobs._slots.acquire(blocking=False)
+    network_discovery.run(app, "lock-during-scan")
+    with app.app_context():
+        saved = db.session.get(NetworkDiscoveryJob, "lock-during-scan")
+        assert saved.status == "completed"
+        assert len(saved.results["devices"]) == 1
+
+
 def test_transactional_import_repeated_job_and_second_job_reconcile(app):
     with app.app_context():
         user = User.query.filter_by(username="testuser").one()

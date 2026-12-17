@@ -136,6 +136,7 @@
         <section class="discovery-import-workspace" data-network-section="import" hidden>
             <div class="discovery-import-settings" data-network-import-settings>
             <label class="form-check-label d-block mb-2"><input type="checkbox" class="form-check-input" data-network-new-map> {{ 'Create a new map' if current_locale == 'en' else 'Создать новую карту' }}</label>
+            <p class="small text-muted mb-2" data-network-target-unavailable hidden>{{ 'Import is unavailable on the current map. Choose another map or create a new one.' if current_locale == 'en' else 'На текущую карту импорт недоступен. Выберите другую карту или создайте новую.' }}</p>
             <input class="form-control form-control-sm mb-2" data-network-map-name placeholder="{{ 'New map name' if current_locale == 'en' else 'Название новой карты' }}">
             <div class="d-flex gap-2 mb-2" data-network-map-choice hidden>
                 <select class="form-select form-select-sm" data-network-target-map aria-label="{{ 'Existing target map' if current_locale == 'en' else 'Существующая целевая карта' }}"></select>

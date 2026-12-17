@@ -144,8 +144,13 @@ def jobs():
         return jsonify(error="Invalid job"), 400
     try:
         mid = data.get("map_id")
-        if mid is not None and (type(mid) is not int or not can_edit_map(mid) or db.session.get(Map, mid).is_locked):
-            return jsonify(error="Target map unavailable"), 403
+        if mid is not None:
+            target = db.session.get(Map, mid) if type(mid) is int else None
+            if not target or not can_edit_map(mid):
+                return jsonify(error="Target map unavailable"), 403
+            if target.is_locked:
+                # Scanning is read-only. Choose an import destination after review.
+                mid = None
         if NetworkDiscoveryJob.query.filter(NetworkDiscoveryJob.status.in_(engine.ACTIVE)).count() >= 4:
             return jsonify(error="Discovery queue is full"), 429
         settings = engine.validate_settings({key: value for key, value in data.items()

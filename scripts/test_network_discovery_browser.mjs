@@ -346,14 +346,43 @@ try {
             throw Error('Import changed coordinates, groups, monitoring or a manual connection in the target segment');
         }
         checks.push('confirmed results transfer to another existing map and a selected segment retains its existing positions, groups, route and disabled monitoring');
+        await cdp('Page.navigate', { url: `http://127.0.0.1:${ready.port}/map/${ready.locked_id}` });
+        await until(() => evaluate(`window.currentMapId === ${ready.locked_id} && !!document.querySelector('[data-network-options] input')`));
+        await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");
+        await click('[data-network-mode="network"]');
+        await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
+        await click('[data-network-scan-settings]');
+        const previousLockedRun = await evaluate("document.querySelector('[data-network-history]').value");
+        await input('[data-network-scope]', '192.0.2.1-192.0.2.2');
+        await click('[data-network-start]');
+        await until(() => evaluate(`document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')
+            && document.querySelector('[data-network-history]').value !== ${JSON.stringify(previousLockedRun)}
+            && fetch('/api/network-discovery/jobs').then(response => response.json()).then(data =>
+                data.jobs[0]?.status.startsWith('completed') && data.jobs[0]?.map_id === null)`));
+        await click('[data-network-tab="import"]');
+        if (!await evaluate(`(() => {
+            const newMap = document.querySelector('[data-network-new-map]');
+            return newMap.checked && newMap.disabled
+                && !document.querySelector('[data-network-target-unavailable]').hidden
+                && !document.querySelector('[data-network-map-choice]').hidden
+                && !document.querySelector('[data-network-panel]').textContent.includes('Target map unavailable');
+        })()`)) throw Error('Locked map did not offer another import destination');
+        await input('[data-network-map-name]', 'Discovery from locked map');
+        await click('[data-network-preview]');
+        await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
+        await image('07-locked-map-discovery');
+        checks.push('discovery from a locked map completes and offers a new or another existing map for import');
         await cdp('Page.navigate', { url: `http://127.0.0.1:${ready.port}/_lab/empty` });
         await until(() => evaluate("!!document.querySelector('[data-network-options] input')"));
         await click('#networkDiscoveryCreate');
         await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
         const standalone = await evaluate("!window.cy && document.querySelector('[data-network-new-map]').checked && document.querySelector('[data-network-new-map]').disabled");
         if (!standalone) throw Error('Standalone Discovery requires an editor');
+        const previousStandaloneRun = await evaluate("document.querySelector('[data-network-history]').value");
+        await evaluate("const button = document.querySelector('[data-network-scan-settings]'); if (!button.hidden) button.click()");
         await input('[data-network-scope]', '192.0.2.1-192.0.2.2'); await click('[data-network-start]');
-        await until(() => evaluate("document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')"));
+        await until(() => evaluate(`document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')
+            && document.querySelector('[data-network-history]').value !== ${JSON.stringify(previousStandaloneRun)}`));
         await click('[data-network-tab="import"]');
         await input('[data-network-map-name]', 'No editor discovery'); await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));

@@ -261,7 +261,8 @@ def import_results(job, data, owner_id):
         map_obj = db.session.get(Map, map_id)
         if not map_obj or map_obj.is_locked:
             raise ValueError("Target map unavailable")
-        Map.query.filter_by(id=map_id).update({Map.id: Map.id}, synchronize_session=False)
+        if not Map.query.filter_by(id=map_id, is_locked=False).update({Map.id: Map.id}, synchronize_session=False):
+            raise ValueError("Target map unavailable")
         db.session.expire_all()
         if map_id != job.map_id or job.results.get("inventory_revision") != inventory_revision(map_id):
             raise ValueError("Map changed; calculate a fresh preview before importing")

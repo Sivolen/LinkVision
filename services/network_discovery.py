@@ -509,8 +509,7 @@ def run(app, job_id):
                 db.session.expire_all()
                 row = db.session.get(NetworkDiscoveryJob, job_id)
                 user = db.session.get(User, row.owner_id) if row else None
-                map_obj = db.session.get(Map, row.map_id) if row and row.map_id else None
-                stop = not row or row.status != "running" or not user or not user.is_admin or bool(map_obj and map_obj.is_locked)
+                stop = not row or row.status != "running" or not user or not user.is_admin
                 interrupted[0] |= stop
                 cancel_check[:] = [now, stop]
                 return stop

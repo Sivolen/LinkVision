@@ -46,8 +46,11 @@ with app.app_context():
                            for i, node in enumerate(nodes) for delta in (1, 5))
     segment_map = Map(name="Lab segment", owner_id=owner.id)
     db.session.add(segment_map)
+    locked_map = Map(name="Lab locked", owner_id=owner.id, is_locked=True)
+    db.session.add(locked_map)
     db.session.flush()
     segment_id = segment_map.id
+    locked_id = locked_map.id
     root = Group(name="Building", map_id=segment_id)
     child = Group(name="Equipment room", map_id=segment_id, parent=root)
     core = Device(map_id=segment_id, type_id=dtype.id, name="Existing core", group=child,
@@ -122,7 +125,8 @@ def lab_segment():
 
 server = make_server('127.0.0.1', 0, app, threaded=True)
 (out / 'ready.json').write_text(json.dumps({'port': server.server_port, 'map_id': target_id,
-                                          'segment_id': segment_id, 'segment_core': segment_core}), encoding='utf-8')
+                                          'segment_id': segment_id, 'segment_core': segment_core,
+                                          'locked_id': locked_id}), encoding='utf-8')
 def dispatch():
     while True:
         engine.dispatch(app)
