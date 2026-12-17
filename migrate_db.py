@@ -309,6 +309,10 @@ def _ensure_supported_schema_objects(conn):
         conn.execute(text("ALTER TABLE device ADD COLUMN acknowledged BOOLEAN NOT NULL DEFAULT 0"))
     if "unplaced" not in _columns(conn, "device"):
         conn.execute(text("ALTER TABLE device ADD COLUMN unplaced BOOLEAN NOT NULL DEFAULT 0"))
+    if "primary_ip" not in _columns(conn, "device"):
+        conn.execute(text("ALTER TABLE device ADD COLUMN primary_ip VARCHAR(45)"))
+        if "device_ips" in _table_names(conn):
+            conn.execute(text("UPDATE device SET primary_ip = (SELECT ip_address FROM device_ips WHERE device_ips.device_id = device.id ORDER BY id LIMIT 1)"))
 
 
 def _require_base_tables(conn):

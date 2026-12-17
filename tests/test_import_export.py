@@ -474,6 +474,24 @@ class TestImportExportLifecycle:
             assert len(reexported_data["groups"]) == len(exported_data["groups"])
             assert len(reexported_data["shapes"]) == len(exported_data["shapes"])
 
+    def test_primary_ip_roundtrips_with_additional_addresses(self, app, sample_map_with_devices):
+        with app.app_context():
+            source = sample_map_with_devices["map"]
+            device = Device.query.filter_by(map_id=source.id).first()
+            device.ips.append(DeviceIP(ip_address="198.51.100.45"))
+            device.primary_ip = "198.51.100.45"
+            db.session.commit()
+            exported = export_map_data(source.id)
+            row = next(item for item in exported["devices"] if item["id"] == device.id)
+            assert row["primary_ip"] == "198.51.100.45"
+            exported["name"] = "Primary IP roundtrip"
+            exported.pop("id", None)
+            imported = import_map(exported, type("User", (), {"id": 1})())
+            result = export_map_data(imported.id)
+            restored = next(item for item in result["devices"] if item["name"] == device.name)
+            assert restored["primary_ip"] == "198.51.100.45"
+            assert "198.51.100.45" in restored["ips"]
+
     def test_import_rejects_group_cycle_before_commit(self, app):
         """Циклическая иерархия групп не должна частично записаться в БД."""
         with app.app_context():

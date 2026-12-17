@@ -261,7 +261,11 @@ export function initNetworkDiscovery(cy, mapId) {
                 textElement('span', type?.name || t('Тип по умолчанию', 'Default type'), 'small text-muted'));
             const state = row.match === 'conflict' || deviceEligible(row) ? labels[row.match] : t('Нужен основной IP', 'Primary IP required');
             cells[3].append(textElement('span', state, 'discovery-state'),
-                textElement('div', [row.lldp_only && t('Только LLDP', 'LLDP only'), row.snmp && 'SNMP', row.icmp && 'ICMP',
+                textElement('div', [row.lldp_only && t('Только LLDP', 'LLDP only'), ({
+                    working: t('SNMP работает', 'SNMP working'), disabled: t('SNMP отключён', 'SNMP disabled'),
+                    unavailable: t('SNMP недоступен', 'SNMP unreachable'), auth_error: t('Ошибка авторизации SNMP', 'SNMP authentication failed'),
+                    not_checked: t('SNMP не проверялся', 'SNMP not checked')
+                })[row.snmp_state] || (row.snmp && 'SNMP'), row.icmp && 'ICMP',
                     row.snmp && row.interface_count + ' IF', row.snmp && row.neighbor_count + ' LLDP/CDP']
                     .filter(Boolean).join(' · '), 'small text-muted'));
             fragment.append(tr);

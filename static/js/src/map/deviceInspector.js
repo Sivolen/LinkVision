@@ -147,9 +147,20 @@ export function initDeviceInspector(cy) {
         remove.addEventListener('click', () => {
             if (ipFields.children.length > 1) row.remove();
             else input.value = '';
+            syncPrimaryIp();
         });
+        input.addEventListener('input', syncPrimaryIp);
         row.append(input, remove);
         ipFields.append(row);
+        syncPrimaryIp();
+    };
+    const syncPrimaryIp = () => {
+        const select = field('inspectorEditPrimaryIp');
+        if (!select) return;
+        const current = select.value;
+        const ips = [...new Set([...ipFields.querySelectorAll('.inspector-edit-ip')].map(input => input.value.trim()).filter(Boolean))];
+        select.replaceChildren(...ips.map(ip => new Option(ip, ip)));
+        select.value = ips.includes(current) ? current : (ips[0] || '');
     };
     const renderRecentEvents = history => {
         const events = field('inspectorEvents');
@@ -219,6 +230,8 @@ export function initDeviceInspector(cy) {
         ipFields?.replaceChildren();
         const ips = Array.isArray(details.ips) && details.ips.length ? details.ips : [''];
         ips.forEach(addIpField);
+        const primary = field('inspectorEditPrimaryIp');
+        if (primary && ips.includes(details.primary_ip)) primary.value = details.primary_ip;
         field('inspectorEditMonitoring').checked = details.monitoring_enabled !== false;
         field('inspectorEditFontSize').value = currentNode?.data('fontSize') || '';
         try {
@@ -403,7 +416,7 @@ export function initDeviceInspector(cy) {
         }
         const fontSizeText = field('inspectorEditFontSize').value;
         const data = {
-            name, ips, type_id: Number(typeId),
+            name, ips, primary_ip: field('inspectorEditPrimaryIp').value, type_id: Number(typeId),
             group_id: field('inspectorEditGroup').value ? Number(field('inspectorEditGroup').value) : null,
             monitoring_enabled: field('inspectorEditMonitoring').checked,
             quality_profile_id: field('inspectorEditQualityProfile').value ? Number(field('inspectorEditQualityProfile').value) : null,

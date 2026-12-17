@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 from sqlalchemy.orm import selectinload
 
-from models import Device, Link, Group, MapShape, Map, NetworkDiscoveryJob, NetworkDeviceIdentity, SnmpConfiguration, DeviceType, User, db
+from models import Device, DeviceIP, Link, Group, MapShape, Map, NetworkDiscoveryJob, NetworkDeviceIdentity, SnmpConfiguration, DeviceType, User, db
 from services import snmp_configuration, snmp_jobs
 from services.network_identity import add_lldp_neighbors, consolidate, conflicting_identity, hardware_chassis, normalize_scope, resolve_links, strong_match, stable_key, port_key
 from services.network_scan import RequestLimiter, collect, enrich
@@ -71,7 +71,7 @@ def validate_settings(data):
                 profiles=list(dict.fromkeys(profiles)), profile_ranges=bindings, options=options, preferred=preferred)
 
 
-def profiles_for(settings):
+def profiles_for(settings, map_id=None):
     # resolve() applies global policy and existing encrypted credentials.
     configs = []
     for scope in settings["profiles"]:
@@ -92,6 +92,32 @@ def profiles_for(settings):
         config.pop("target", None)
         config["_addresses"] = set(permitted)
         configs.append((scope, config))
+    # Existing devices may have working per-device credentials that differ from
+    # the global profile. Try those only for their own known addresses.
+    if "global" in settings["profiles"]:
+        ownership = {}
+        ownership_query = db.session.query(DeviceIP.ip_address, DeviceIP.device_id).join(Device)
+        if map_id:
+            ownership_query = ownership_query.filter(Device.map_id == map_id)
+        for address, device_id in ownership_query.filter(DeviceIP.ip_address.in_(settings["addresses"])):
+            ownership.setdefault(address, set()).add(device_id)
+        candidate_ids = {next(iter(ids)) for ids in ownership.values() if len(ids) == 1}
+        overrides = {row.device_id: row for row in SnmpConfiguration.query.filter(
+            SnmpConfiguration.device_id.in_(candidate_ids), SnmpConfiguration.mode == "individual")}
+        for device in Device.query.options(selectinload(Device.ips)).filter(Device.id.in_(candidate_ids)):
+            row = overrides.get(device.id)
+            if not row:
+                continue
+            addresses = {ip.ip_address for ip in device.ips if ownership.get(ip.ip_address) == {device.id}}
+            if not addresses:
+                continue
+            try:
+                config = snmp_configuration.resolve(device)
+            except (ValueError, snmp_configuration.SnmpDisabled):
+                continue
+            config.pop("target", None)
+            config["_addresses"] = addresses
+            configs.insert(0, (row.scope, config))
     if not configs and not settings["options"]["icmp"]:
         raise ValueError("Profile has no targets in allowed SNMP networks")
     for i, (_, a) in enumerate(configs):
@@ -105,7 +131,7 @@ def inventory_revision(map_id):
     """Exclude monitoring samples; include geometry used by the layout preview."""
     if not map_id:
         return None
-    nodes = [(d.id, d.name, d.type_id, float(d.pos_x or 0), float(d.pos_y or 0), d.group_id,
+    nodes = [(d.id, d.name, d.primary_ip, d.type_id, float(d.pos_x or 0), float(d.pos_y or 0), d.group_id,
               sorted(ip.ip_address for ip in d.ips)) for d in Device.query.options(selectinload(Device.ips)).filter_by(map_id=map_id).order_by(Device.id)]
     edges = [(e.id, e.source_device_id, e.target_device_id, e.source_interface, e.target_interface, e.manual_route)
              for e in Link.query.filter_by(map_id=map_id).order_by(Link.id)]
@@ -184,7 +210,7 @@ def reconcile(devices, map_id):
             dev = matches[0]
             row["discovered_name"] = row["name"]
             row["name"] = dev.name or row["name"]
-            current = next((ip.ip_address for ip in dev.ips), "")
+            current = dev.primary_ip or next((ip.ip_address for ip in dev.ips), "")
             row["primary_ip"] = current or row["primary_ip"]
             for entry in dev.ips:
                 if entry.ip_address not in {ip["address"] for ip in row["ips"]}:
@@ -207,6 +233,7 @@ def build_results(observations, settings, map_id):
         choices.sort(key=lambda r: (r["ip"] not in preferred, ipaddress.ip_address(r["ip"])))
         if choices:
             device["primary_ip"] = choices[0]["ip"]
+        device["monitoring_ip"] = device["primary_ip"]
     reconcile(devices, map_id)
     # Unmanaged endpoints retain exactly what a uniquely matched neighbor says;
     # this is a hint, never a hardware identifier or an invented interface.
@@ -221,7 +248,7 @@ def build_results(observations, settings, map_id):
     for target in devices:
         names = {hint["name"] for hint in target.get("neighbor_hints", []) if hint["name"]}
         if len(names) == 1 and not target["existing_id"]:
-            target["name"] = names.pop()[:64]
+            target["name"] = names.pop()[:255]
     if settings["options"]["auto_type"]:
         types = DeviceType.query.all()
         for device in devices:
@@ -419,7 +446,7 @@ def run(app, job_id):
         with app.app_context():
             job = db.session.get(NetworkDiscoveryJob, job_id)
             settings = job.settings
-            profiles = profiles_for(settings) if settings["options"]["snmp"] else []
+            profiles = profiles_for(settings, job.map_id) if settings["options"]["snmp"] else []
             last = [0]
             last_snapshot = [0]
             interrupted = [False]

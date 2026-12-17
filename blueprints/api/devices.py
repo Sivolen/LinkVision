@@ -59,6 +59,7 @@ def get_device(device_id):
             "id": device.id,
             "name": device.name,
             "ips": [ip.ip_address for ip in device.ips],
+            "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
             "type_id": device.type_id,
             "pos_x": device.pos_x,
             "pos_y": device.pos_y,
@@ -172,7 +173,7 @@ def create_device():
             return jsonify(error="Map is locked"), 403
 
     # Валидация названия
-    is_valid, error = validate_name(data["name"])
+    is_valid, error = validate_name(data["name"], max_length=255)
     if not is_valid:
         return jsonify({"error": error}), 400
 
@@ -180,6 +181,8 @@ def create_device():
     ips, error = validate_ip_list(data.get("ips", []))
     if error:
         return jsonify({"error": error}), 400
+    if "primary_ip" in data and data["primary_ip"] not in ips:
+        return jsonify(error="Primary IP must be one of the device addresses"), 400
 
     try:
         # Валидация через сервисы
@@ -206,6 +209,7 @@ def create_device():
             type_id=data["type_id"],
             name=data["name"],
             ips=ips,
+            primary_ip=data.get("primary_ip"),
             font_size=data.get("font_size"),
             x=data["x"] if data.get("x") is not None else 100,
             y=data["y"] if data.get("y") is not None else 100,
@@ -241,6 +245,7 @@ def create_device():
             "id": dev.id,
             "name": dev.name,
             "ips": [ip.ip_address for ip in dev.ips],
+            "primary_ip": dev.primary_ip or next((ip.ip_address for ip in dev.ips), ""),
             "type_id": dev.type_id,
             "pos_x": dev.pos_x,
             "pos_y": dev.pos_y,
@@ -326,6 +331,10 @@ def update_device(device_id):
         "quality_profile_id",
     ]
     update_data = {k: v for k, v in data.items() if k in allowed_fields}
+    if "name" in update_data:
+        valid, error = validate_name(update_data["name"], max_length=255)
+        if not valid:
+            return jsonify(error=error), 400
 
     # Валидация IP
     if "ips" in data:
@@ -333,6 +342,8 @@ def update_device(device_id):
         if error:
             return jsonify({"error": error}), 400
         update_data["ips"] = ips
+    if "primary_ip" in data:
+        update_data["primary_ip"] = data["primary_ip"]
 
     if "font_size" in data:
         font_size = data["font_size"]
@@ -362,6 +373,7 @@ def update_device(device_id):
             "group_id": device.group_id,
             "monitoring_enabled": device.monitoring_enabled,
             "ips": [ip.ip_address for ip in device.ips],
+            "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
         }
 
         device_service.update_device(device_id, **update_data)
@@ -388,6 +400,7 @@ def update_device(device_id):
             "id": device.id,
             "name": device.name,
             "ips": [ip.ip_address for ip in device.ips],
+            "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
             "type_id": device.type_id,
             "pos_x": device.pos_x,
             "pos_y": device.pos_y,
@@ -410,6 +423,7 @@ def update_device(device_id):
             "group_id": device.group_id,
             "monitoring_enabled": device.monitoring_enabled,
             "ips": [ip.ip_address for ip in device.ips],
+            "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
         }
         log_device_action(
             action="update_device",
@@ -423,9 +437,11 @@ def update_device(device_id):
         return jsonify({"status": "ok", "id": device_id})
 
     except ValueError as e:
+        db.session.rollback()
         api_logger.warning(f"Validation error updating device {device_id}: {e}")
         return jsonify({"error": str(e)}), 400
     except Exception:
+        db.session.rollback()
         api_logger.exception(f"Error updating device {device_id}")
         return jsonify({"error": "Internal server error"}), 500
 

@@ -92,7 +92,8 @@ class Device(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     map_id = db.Column(db.Integer, db.ForeignKey("map.id"), index=True)
     type_id = db.Column(db.Integer, db.ForeignKey("device_type.id"), index=True)
-    name = db.Column(db.String(64))
+    name = db.Column(db.String(255))
+    primary_ip = db.Column(db.String(45), nullable=True)
     ips = db.relationship(
         "DeviceIP", back_populates="device", cascade="all, delete-orphan"
     )

@@ -31,6 +31,21 @@ def test_link_display_name_migration_preserves_existing_interface_and_link_names
         ).fetchone() == ("GigabitEthernet0/1", "Gi0/2", "Uplink", None, None)
 
 
+def test_primary_ip_migration_backfills_existing_device_once(tmp_path, monkeypatch):
+    path = tmp_path / "primary-ip.db"
+    _create_legacy_database(path)
+    monkeypatch.setattr(migrate_db.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{path}")
+    migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE device DROP COLUMN primary_ip")
+        conn.execute("INSERT INTO device_ips (device_id, ip_address) VALUES (1, '192.0.2.10')")
+        conn.execute("INSERT INTO device_ips (device_id, ip_address) VALUES (1, '192.0.2.11')")
+    migrate_db.run_full_migration()
+    migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT primary_ip FROM device WHERE id=1").fetchone()[0] == "192.0.2.10"
+
+
 def test_existing_snmp_queue_gets_priority_without_losing_results(
     tmp_path, monkeypatch
 ):

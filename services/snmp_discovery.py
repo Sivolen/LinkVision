@@ -479,15 +479,16 @@ def unconfirmed_links(source, neighbors):
     ]
 
 
-async def read_lldp(config):
+async def read_lldp(config, reader=None, repetitions=2):
     # Long sysDescr/port descriptions can exceed an agent's response budget.
     # Read individual columns with small packets; management addresses are
     # encoded in the index of column 3, so columns 4/5 are unnecessary.
-    config = {**config, "_walk_repetitions": 2}
+    config = {**config, "_walk_repetitions": repetitions}
+    reader = reader or request
     values = {}
     for column in (4, 5, 6, 7, 9):
         prefix = LLDP + f".1.4.1.1.{column}"
-        current = await request(config, [prefix], operation="walk", raw=True)
+        current = await reader(config, [prefix], operation="walk", raw=True)
         values.update(current)
         if column == 4 and not current:
             return values
@@ -498,7 +499,7 @@ async def read_lldp(config):
         LLDP + ".1.4.1.1.10",
     ):
         try:
-            values.update(await request(config, [prefix], operation="walk", raw=True))
+            values.update(await reader(config, [prefix], operation="walk", raw=True))
         except ValueError as error:
             partial = error.partial_values if isinstance(error, SnmpWalkError) else {}
             values.update(partial)

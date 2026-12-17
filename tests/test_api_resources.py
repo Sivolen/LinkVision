@@ -124,6 +124,40 @@ class TestDeviceAPI:
             assert "10.0.0.10" in ip_addresses
             assert "2001:db8::1" in ip_addresses
 
+    def test_primary_ip_is_display_only_and_survives_address_changes(self, app, client):
+        login(client, "testuser", "User123!")
+        map_id = get_map_id(app, "Own Map")
+        type_id = get_device_type_id(app)
+        created = create_device_via_api(client, map_id, type_id, "switch-long.example.net",
+            ips=["192.0.2.10", "192.0.2.11"])
+        assert created.status_code == 201
+        device_id = created.get_json()["id"]
+        assert client.put(f"/api/device/{device_id}", json={"primary_ip": "192.0.2.11"}).status_code == 200
+        details = client.get(f"/api/device/{device_id}").get_json()
+        assert details["primary_ip"] == "192.0.2.11"
+        assert details["ips"] == ["192.0.2.10", "192.0.2.11"]
+        with app.app_context():
+            from services.map_service import get_map_elements
+            node = next(row for row in get_map_elements(map_id)["nodes"] if row["data"]["id"] == str(device_id))
+            assert node["data"]["ip"] == "192.0.2.11"
+        assert client.put(f"/api/device/{device_id}", json={"ips": ["192.0.2.10"]}).status_code == 200
+        assert client.get(f"/api/device/{device_id}").get_json()["primary_ip"] == "192.0.2.10"
+        assert client.put(f"/api/device/{device_id}", json={"primary_ip": "192.0.2.99"}).status_code == 400
+
+    def test_long_hostname_is_kept_in_api_and_map_card(self, app, client):
+        login(client, "testuser", "User123!")
+        map_id = get_map_id(app, "Own Map")
+        type_id = get_device_type_id(app)
+        hostname = "distribution-" + "branch-" * 14 + "example.net"
+        created = create_device_via_api(client, map_id, type_id, hostname, ips=["192.0.2.20"])
+        assert created.status_code == 201
+        device_id = created.get_json()["id"]
+        assert client.get(f"/api/device/{device_id}").get_json()["name"] == hostname
+        with app.app_context():
+            from services.map_service import get_map_elements
+            node = next(row for row in get_map_elements(map_id)["nodes"] if row["data"]["id"] == str(device_id))
+            assert node["data"]["name"] == hostname
+
     def test_update_device_success(self, app, client):
         """Успешное обновление устройства."""
         login(client, "testuser", "User123!")

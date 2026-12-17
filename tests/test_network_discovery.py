@@ -83,6 +83,55 @@ def test_lldp_additional_ip_and_four_ports_keep_physical_parallel_links():
     assert all(link["confidence"] == "bidirectional" for link in links)
 
 
+def test_reciprocal_lldp_recovers_missing_management_address_and_interface_walk():
+    a = observed("192.0.2.1")
+    b = observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")
+    a["system"]["sysName"] = "core.example"
+    b["system"]["sysName"] = "access.example"
+    for row, name, local, remote in ((a, "access.example", "Gi0/1", "Gi0/2"),
+                                      (b, "core.example", "Gi0/2", "Gi0/1")):
+        row["neighbors"] = [dict(system_name=name, local_port=local, remote_port=remote,
+            management_ips=[], protocols=["LLDP"])]
+    links, unresolved = resolve_links(consolidate([a, b])[0])
+    assert not unresolved
+    assert len(links) == 1 and links[0]["selected"]
+    assert links[0]["confidence"] == "bidirectional"
+
+
+def test_hostname_without_reciprocal_ports_does_not_invent_link():
+    a = observed("192.0.2.1")
+    b = observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")
+    a["system"]["sysName"] = "core.example"
+    b["system"]["sysName"] = "access.example"
+    a["neighbors"] = [dict(system_name="access.example", local_port="Gi0/1",
+        remote_port="Gi0/2", management_ips=[], protocols=["LLDP"])]
+    links, unresolved = resolve_links(consolidate([a, b])[0])
+    assert not links and unresolved
+
+
+def test_existing_map_discovery_tries_its_enabled_individual_snmp_profile(app):
+    from services import snmp_configuration
+    from services.network_discovery import profiles_for
+    from cryptography.fernet import Fernet
+    with app.app_context():
+        app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+        target = Map.query.filter_by(name="Own Map").one()
+        device = Device.query.filter_by(map_id=target.id).first()
+        address = "192.0.2.45"
+        device.ips.append(DeviceIP(ip_address=address))
+        db.session.flush()
+        snmp_configuration.save_profile(dict(options=dict(enabled=True, allowed_networks=["0.0.0.0/0"]),
+            secrets=dict(community="global-fixture")))
+        snmp_configuration.save_profile(dict(mode="individual", options=dict(enabled=True),
+            secrets=dict(community="device-fixture")), device.id)
+        settings = validate_settings({"scope": [address]})
+        profiles = profiles_for(settings, target.id)
+        assert profiles[0][0] == f"device:{device.id}"
+        assert profiles[0][1]["community"] == "device-fixture"
+        assert profiles[0][1]["_addresses"] == {address}
+        assert profiles_for(settings, None)[0][0] == f"device:{device.id}"
+
+
 def test_discovery_uses_lldp_mac_description_and_network_chassis_to_resolve_ports():
     rows = [observed("192.0.2.1"), observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")]
     rows[0]["interfaces"] = [{"if_index": 1, "name": "100GE1/0/1", "description": "First uplink"}]
@@ -186,6 +235,47 @@ def test_transactional_import_repeated_job_and_second_job_reconcile(app):
         db.session.commit()
         assert value["devices"] == []
         assert DeviceIP.query.filter_by(ip_address="192.0.2.1").count() == 1
+
+
+def test_failed_discovery_probe_does_not_disable_explicit_snmp_monitoring(app):
+    from cryptography.fernet import Fernet
+    from models import SnmpConfiguration
+    from services import snmp_configuration
+    with app.app_context():
+        app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+        snmp_configuration.save_profile(dict(options=dict(enabled=True, allowed_networks=["192.0.2.0/24"]),
+            secrets=dict(community="fixture")))
+        user = User.query.filter_by(username="testuser").one()
+        kind = DeviceType.query.first()
+        settings = validate_settings({"scope": ["192.0.2.58"]})
+        row = observed("192.0.2.58")
+        row.update(snmp=False, icmp=True, identity={}, snmp_state="unavailable")
+        result = build_results([row], settings, None)
+        result["devices"][0]["type_id"] = kind.id
+        job = NetworkDiscoveryJob(id="icmp-with-snmp-opt-in", owner_id=user.id, settings=settings,
+            results=result, status="completed")
+        db.session.add(job)
+        imported = import_results(job, dict(revision=result["revision"], map_name="SNMP fallback",
+            positions={result["devices"][0]["id"]: {"x": 1, "y": 1}}, snmp_monitoring=True), user.id)
+        db.session.commit()
+        device_id = imported["devices"][0]
+        profile = db.session.get(SnmpConfiguration, f"device:{device_id}")
+        assert profile.options["enabled"] is True
+        assert profile.options["management_ip"] == "192.0.2.58"
+
+
+def test_snmp_probe_reports_authentication_failure_without_disabling_snmp(monkeypatch):
+    from services import network_scan
+    from services.snmp_client import SnmpRequestError
+    async def fail(*args, **kwargs):
+        raise SnmpRequestError("agent_status_16")
+    monkeypatch.setattr(network_scan, "request", fail)
+    options = validate_settings({"scope": ["192.0.2.60"], "options": {"icmp": False}})["options"]
+    row = asyncio.run(network_scan.collect("192.0.2.60", [("global", dict(
+        allowed_networks=["192.0.2.0/24"], context_name=""))], options,
+        network_scan.RequestLimiter(100), asyncio.Semaphore(1), asyncio.Semaphore(1)))
+    assert row["snmp_state"] == "auth_error"
+    assert row["snmp"] is False
 
 
 def test_manual_partition_rebuilds_every_link_and_can_split(app):

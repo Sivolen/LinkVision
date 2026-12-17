@@ -316,6 +316,7 @@
                 <h3 class="inspector-settings-title">{{ 'Device' if current_locale == 'en' else 'Устройство' }}</h3>
                 <label>{{ _('Имя') }} *<input type="text" id="inspectorEditName" required></label>
                 <div class="map-inspector-ip-fields"><span>{{ _('IP-адреса') }}</span><div id="inspectorEditIps"></div><button type="button" id="inspectorAddIp" class="map-inspector-add-ip"><i class="fas fa-plus" aria-hidden="true"></i> {{ _('Добавить IP') }}</button></div>
+                <label>{{ 'Primary IP' if current_locale == 'en' else 'Основной IP' }}<select id="inspectorEditPrimaryIp"></select></label>
                 <div class="inspector-field-grid">
                 <label>{{ _('Тип устройства') }} *<select id="inspectorEditType" required></select></label>
                 <label>{{ _('Группа') }}<select id="inspectorEditGroup"></select></label>

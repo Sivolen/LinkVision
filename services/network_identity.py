@@ -151,10 +151,11 @@ def consolidate(observations, merge=True):
             for neighbor in row.get("neighbors", []):
                 neighbors.setdefault(stable_key(neighbor), neighbor)
         did = stable_key([context, sorted(r["ip"] for r in rows)])
-        devices.append(dict(id=did, name=(representative.get("system", {}).get("sysName") or representative["ip"])[:64],
+        devices.append(dict(id=did, name=(representative.get("system", {}).get("sysName") or representative["ip"])[:255],
             primary_ip=representative["ip"], context=context, ips=sorted(ips.values(), key=lambda x: ipaddress.ip_address(x["address"])),
             identity=representative.get("identity", {}), members=[r["ip"] for r in rows],
             snmp=any(r.get("snmp") for r in rows), icmp=any(r.get("icmp") for r in rows), interfaces=list(interfaces.values()),
+            snmp_state="working" if any(r.get("snmp") for r in rows) else "auth_error" if any(r.get("snmp_state") == "auth_error" for r in rows) else representative.get("snmp_state", "not_checked"),
             neighbors=list(neighbors.values()), vendor=representative.get("vendor", ""),
             model=representative.get("model", ""), system=representative.get("system", {}),
             confidence="confirmed" if len(rows) > 1 else "observed", type_id=None,
@@ -257,8 +258,8 @@ def add_lldp_neighbors(devices, limit):
         description = next(iter(item["descriptions"])) if len(item["descriptions"]) == 1 else ""
         devices.append(dict(id=stable_key([context, "lldp", chassis]), context=context,
             identity=dict(context=context, chassis=mac_label, chassis_type=4, lldp_only=True),
-            name=name[:64], primary_ip=primary, ips=[dict(address=primary, source="LLDP")] if primary else [],
-            members=[], snmp=False, icmp=False, lldp_only=True, interfaces=[], neighbors=[],
+            name=name[:255], primary_ip=primary, ips=[dict(address=primary, source="LLDP")] if primary else [],
+            members=[], snmp=False, snmp_state="not_checked", icmp=False, lldp_only=True, interfaces=[], neighbors=[],
             vendor="", model="", system=dict(sysDescr=description), confidence="observed", type_id=None, selected=True))
     return devices
 
@@ -273,6 +274,21 @@ def resolve_links(devices):
         if chassis:
             chassis_index.setdefault((device["context"], chassis), set()).add(device["id"])
     by_id = {d["id"]: d for d in devices}
+    # Hostnames alone are weak identity. A reciprocal LLDP/CDP observation with
+    # the same physical port pair is independent corroboration when agents omit
+    # management addresses and usable chassis IDs.
+    names = {}
+    for device in devices:
+        if device["name"]:
+            names.setdefault((device["context"], device["name"].casefold()), set()).add(device["id"])
+    reciprocal_ports = {}
+    reciprocal_named = {}
+    for device in devices:
+        reciprocal_ports[device["id"]] = {(port_key(n.get("local_port")), port_key(n.get("remote_port")))
+            for n in device["neighbors"] if n.get("local_port") and n.get("remote_port")}
+        reciprocal_named[device["id"]] = {(port_key(n.get("local_port")), port_key(n.get("remote_port")),
+            n.get("system_name", "").casefold()) for n in device["neighbors"]
+            if n.get("local_port") and n.get("remote_port")}
     links, unresolved = {}, []
     for source in devices:
         for neighbor in source["neighbors"]:
@@ -285,6 +301,16 @@ def resolve_links(devices):
             chassis = hardware_chassis(dict(chassis=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4)))
             candidates |= chassis_index.get((source["context"], chassis), set())
             candidates.discard(source["id"])
+            if not candidates and neighbor.get("system_name"):
+                named = names.get((source["context"], neighbor["system_name"].casefold()), set()) - {source["id"]}
+                if len(named) == 1:
+                    possible = by_id[next(iter(named))]
+                    known_chassis = hardware_chassis(possible["identity"])
+                    reciprocal = (not chassis or not known_chassis or chassis == known_chassis) and (
+                        port_key(neighbor.get("remote_port")), port_key(neighbor.get("local_port")),
+                        source["name"].casefold()) in reciprocal_named[possible["id"]]
+                    if reciprocal:
+                        candidates = named
             if len(candidates) != 1:
                 unresolved.append(dict(source=source["id"], observation=neighbor, reason="ambiguous-or-unprobed-neighbor"))
                 continue
@@ -294,12 +320,14 @@ def resolve_links(devices):
                                             neighbor.get("local_port_subtype"), neighbor.get("local_interface_id"))
             remote_ports = interface_matches(target["interfaces"], remote, neighbor.get("port_description"),
                                              neighbor.get("port_type"))
+            reciprocal = (port_key(remote), port_key(local)) in reciprocal_ports[target["id"]]
             if len(local_ports) == 1:
                 local = local_ports[0]["name"]
             if len(remote_ports) == 1:
                 remote = remote_ports[0]["name"]
-            confirmed = bool(local and remote and max(len(local), len(remote)) <= 32 and len(local_ports) == 1 and
-                             (len(remote_ports) == 1 or not target["snmp"]))
+            confirmed = bool(local and remote and max(len(local), len(remote)) <= 32 and
+                             (len(local_ports) == 1 or reciprocal and not source["interfaces"]) and
+                             (len(remote_ports) == 1 or not target["snmp"] or reciprocal and not target["interfaces"]))
             endpoints = sorted([(source["id"], port_key(local)), (target["id"], port_key(remote))])
             key = stable_key(endpoints)
             link = links.setdefault(key, dict(id=key, source=source["id"], target=target["id"],

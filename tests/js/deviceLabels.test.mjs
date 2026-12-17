@@ -96,6 +96,17 @@ test('карточка: название и IP отдельными элемен
     dispose();
 });
 
+test('длинный hostname остаётся целым в HTML-карточке', () => {
+    const container = new El('div'); const cy = makeCy(container);
+    const dispose = initDeviceLabels(cy);
+    const hostname = 'distribution-' + 'regional-'.repeat(16) + 'example.net';
+    cy.add(makeNode('long', { name: hostname, ip: '192.0.2.1', iconUrl: '/i.png' }));
+    runFrames();
+    assert.equal(cards(container)[0].children[0].textContent, hostname);
+    assert.equal(cards(container)[0].children[1].textContent, '192.0.2.1');
+    dispose();
+});
+
 test('без IP строки IP нет, пустая строка не создаётся', () => {
     const container = new El('div'); const cy = makeCy(container);
     const dispose = initDeviceLabels(cy);

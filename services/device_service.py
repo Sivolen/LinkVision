@@ -192,6 +192,7 @@ def get_device_details(device_id: int) -> Dict[str, Any]:
         "id": device.id,
         "name": device.name,
         "ips": [ip.ip_address for ip in device.ips],
+        "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
         "type_id": device.type_id,
         "type_name": device.type.name if device.type else None,
         "pos_x": device.pos_x,
@@ -216,6 +217,7 @@ def create_device(
     type_id: int,
     name: str,
     ips: Optional[List[str]] = None,
+    primary_ip: Optional[str] = None,
     x: float = 100,
     y: float = 100,
     group_id: Optional[int] = None,
@@ -262,6 +264,7 @@ def create_device(
             map_id=map_id,
             type_id=type_id,
             name=name,
+            primary_ip=primary_ip or (ips[0] if ips else None),
             font_size=font_size,
             pos_x=x,
             pos_y=y,
@@ -397,10 +400,21 @@ def update_device(device_id: int, **kwargs: Any) -> Device:
             for ip_str in clean_new:
                 if ip_str not in existing_set:
                     db.session.add(DeviceIP(device_id=device.id, ip_address=ip_str))
+            requested_primary = kwargs.get("primary_ip", device.primary_ip)
+            if requested_primary and requested_primary not in clean_new:
+                if "primary_ip" in kwargs:
+                    raise ValueError("Primary IP must be one of the device addresses")
+                requested_primary = None
+            device.primary_ip = requested_primary or (clean_new[0] if clean_new else None)
         else:
             # Если new_ips = None или не список – удаляем все IP
             for ip_obj in device.ips[:]:
                 db.session.delete(ip_obj)
+            device.primary_ip = None
+    elif "primary_ip" in kwargs:
+        if kwargs["primary_ip"] not in {ip.ip_address for ip in device.ips}:
+            raise ValueError("Primary IP must be one of the device addresses")
+        device.primary_ip = kwargs["primary_ip"]
 
     db.session.commit()
     api_logger.info(f"Device updated: ID={device_id}")

@@ -617,13 +617,14 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
             width = dev.type.width
             height = dev.type.height
 
-        ip_label = ", ".join([ip.ip_address for ip in dev.ips]) if dev.ips else ""
+        ip_label = dev.primary_ip or next((ip.ip_address for ip in dev.ips), "")
 
         nodes.append(
             {
                 "group": "nodes",
                 "data": {
                     "id": str(dev.id),
+                    "primary_ip": ip_label,
                     "label": f"{dev.name}\n{ip_label}",
                     "status": dev.status,
                     "monitoring_enabled": "true" if dev.monitoring_enabled else "false",

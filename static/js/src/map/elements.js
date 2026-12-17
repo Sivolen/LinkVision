@@ -306,7 +306,7 @@ export async function addDeviceToGraph(device) {
         }
     }
 
-    const ipLabel = (device.ips && device.ips.length) ? device.ips.join(', ') : '';
+    const ipLabel = device.primary_ip || device.ips?.[0] || '';
 
     cy.batch(() => {
         cy.add({
@@ -315,6 +315,7 @@ export async function addDeviceToGraph(device) {
                 id: String(device.id),
                 name: device.name,
                 ip: ipLabel,
+                primary_ip: ipLabel,
                 ips: device.ips || [],
                 type_id: device.type_id,
                 group_id: device.group_id,
@@ -380,7 +381,9 @@ export function updateDevice(device) {
 
     const has = (k) => Object.prototype.hasOwnProperty.call(device, k);
     const monitoringOn = device.monitoring_enabled === true || device.monitoring_enabled === 'true';
-    const ipLabel = (device.ips && device.ips.length) ? device.ips.join(', ') : '';
+    const availableIps = device.ips || node.data('ips') || [];
+    const ipLabel = has('primary_ip') ? (device.primary_ip || availableIps[0] || '')
+        : (availableIps.includes(node.data('primary_ip')) ? node.data('primary_ip') : availableIps[0] || '');
 
     const wasMonitoringOn = node.data('monitoring_enabled') === true || node.data('monitoring_enabled') === 'true';
     const previousStatus = node.data('status');
@@ -395,7 +398,7 @@ export function updateDevice(device) {
         // Обновляем только пришедшие поля (из сокета приходят iconUrl/ips/размеры,
         // из модалки — нет; так смена типа/IP отражается у других клиентов без F5,
         // а частичный вызов не затирает прежние значения).
-        ...(has('ips') ? { ip: ipLabel, ips: device.ips || [] } : {}),
+        ...(has('ips') || has('primary_ip') ? { ip: ipLabel, primary_ip: ipLabel, ips: availableIps } : {}),
         ...(has('iconUrl') ? { iconUrl: device.iconUrl || '' } : {}),
         ...(has('width') ? { width: device.width ?? null } : {}),
         ...(has('height') ? { height: device.height ?? null } : {}),

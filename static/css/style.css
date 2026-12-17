@@ -1114,7 +1114,7 @@ body.resizing-sidebar .main-content { transition: none; }
   top: 0;
   box-sizing: border-box;
   width: max-content;
-  max-width: 16em; /* длинные названия переносятся, карточка не растягивает обзор */
+  max-width: 24em; /* длинные hostname переносятся целиком без вытягивания карты */
   translate: -50% 0; /* центр карточки по центру узла; перенос — через transform */
   transition: opacity 0.15s ease;
   padding: 0.4em 0.8em 0.42em;

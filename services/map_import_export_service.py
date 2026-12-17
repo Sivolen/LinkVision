@@ -40,6 +40,7 @@ def export_map_data(map_id: int) -> dict:
             "id": dev.id,
             "name": dev.name,
             "ips": [ip.ip_address for ip in dev.ips],
+            "primary_ip": dev.primary_ip or next((ip.ip_address for ip in dev.ips), ""),
             "type_id": dev.type_id,
             "type_name": dev.type.name if dev.type else None,
             "pos_x": dev.pos_x,
@@ -252,6 +253,10 @@ def import_map(data: dict, current_user) -> Map:
     for dev_data in data.get("devices", []):
         if "id" not in dev_data or "name" not in dev_data:
             raise ValueError("Некорректный формат устройства")
+        imported_ips = [ip.strip() for ip in dev_data.get("ips", []) if isinstance(ip, str) and ip.strip()]
+        primary_ip = dev_data.get("primary_ip") or (imported_ips[0] if imported_ips else None)
+        if primary_ip and primary_ip not in imported_ips:
+            raise ValueError("Primary IP must be one of the device addresses")
         old_device_key = _id_key(dev_data["id"])
         if old_device_key in device_id_map:
             raise ValueError("Дублирующийся ID устройства")
@@ -281,6 +286,7 @@ def import_map(data: dict, current_user) -> Map:
             map_id=map_obj.id,
             type_id=type_id,
             name=dev_data["name"],
+            primary_ip=primary_ip,
             pos_x=dev_data["pos_x"] if dev_data.get("pos_x") is not None else 100,
             pos_y=dev_data["pos_y"] if dev_data.get("pos_y") is not None else 100,
             unplaced=dev_data.get("unplaced") is True

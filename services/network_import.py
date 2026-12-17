@@ -67,8 +67,8 @@ def review(job, data):
         for field in ("name", "primary_ip", "type_id", "selected"):
             if field in patch:
                 row[field] = patch[field]
-        if not isinstance(row["name"], str) or not 1 <= len(row["name"].strip()) <= 64:
-            raise ValueError("Device name must be 1 to 64 characters")
+        if not isinstance(row["name"], str) or not 1 <= len(row["name"].strip()) <= 255:
+            raise ValueError("Device name must be 1 to 255 characters")
         row["name"] = row["name"].strip()
         if type(row["selected"]) is not bool:
             raise ValueError("Invalid device selection")
@@ -233,30 +233,31 @@ def import_results(job, data, owner_id):
             if not isinstance(point, dict) or any(type(point.get(k)) not in (int, float)
                 or not math.isfinite(point[k]) or abs(point[k]) > 1e7 for k in ("x", "y")):
                 raise ValueError("Calculate a preview before importing new devices")
-            device = Device(map_id=map_id, type_id=row["type_id"], name=row["name"][:64],
+            device = Device(map_id=map_id, type_id=row["type_id"], name=row["name"],
+                primary_ip=row["primary_ip"] or None,
                 pos_x=point["x"], pos_y=point["y"], unplaced=False,
                 monitoring_enabled=data.get("icmp_monitoring") is True and bool(row["primary_ip"]) and not row.get("lldp_only"))
             db.session.add(device)
             db.session.flush()
             own_ips = [ip for ip in row["ips"] if not ip.get("virtual") and not ip.get("ambiguous")]
-            own_ips.sort(key=lambda ip: ip["address"] != row["primary_ip"])
+            own_ips.sort(key=lambda ip: ip["address"] != row.get("monitoring_ip", row["primary_ip"]))
             for ip in own_ips:
                 device.ips.append(DeviceIP(ip_address=ip["address"]))
             evidence = NetworkDeviceIdentity(device_id=device.id, context=row["context"],
-                evidence=row["identity"], addresses=[{**ip, "primary": ip["address"] == row["primary_ip"]} for ip in row["ips"]])
+                evidence=row["identity"], addresses=[{**ip, "primary": ip["address"] == row.get("monitoring_ip", row["primary_ip"])} for ip in row["ips"]])
             db.session.add(evidence)
             if row["snmp"]:
                 snmp_interfaces.reconcile_inventory(device.id, row["interfaces"], commit=False)
-                # Retain exact chosen credentials through existing encrypted
-                # overrides, but leave polling disabled unless explicitly asked.
-                source = db.session.get(SnmpConfiguration, row["profile"])
+            if row["snmp"] or (data.get("snmp_monitoring") is True and row["primary_ip"] and not row.get("lldp_only")):
+                # Retain exact chosen credentials through existing encrypted overrides.
+                source = db.session.get(SnmpConfiguration, row.get("profile") or "global")
                 base = db.session.get(SnmpConfiguration, "global")
                 if source is None:
                     raise ValueError("The discovered credential profile no longer exists")
                 import json
                 options = {**(base.options if base else {}), **(source.options if source else {})}
                 options["enabled"] = data.get("snmp_monitoring") is True
-                options["management_ip"] = row["primary_ip"]
+                options["management_ip"] = row.get("monitoring_ip", row["primary_ip"])
                 secrets = {**snmp_configuration.decrypt(base), **snmp_configuration.decrypt(source)}
                 encrypted = snmp_configuration.cipher().encrypt(json.dumps(secrets).encode()).decode()
                 db.session.add(SnmpConfiguration(scope=f"device:{device.id}", device_id=device.id,

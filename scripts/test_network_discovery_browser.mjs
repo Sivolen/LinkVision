@@ -206,6 +206,14 @@ try {
     const topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
     if (size === 8) await evaluate('void cy.fit(undefined,70)');
     await image('04-imported-map');
+    if (size === 8) {
+        const longHostname = 'distribution-' + 'regional-'.repeat(16) + 'example.net';
+        await evaluate(`(() => { const node=cy.nodes('[!isGroup][!isShape]')[0]; node.data('name', ${JSON.stringify(longHostname)}); })()`);
+        await until(() => evaluate(`[...document.querySelectorAll('.lv-dev-label__name')].some(el => el.textContent === ${JSON.stringify(longHostname)})`));
+        const hostnameFits = await evaluate(`(() => { const el=[...document.querySelectorAll('.lv-dev-label__name')].find(el => el.textContent === ${JSON.stringify(longHostname)}); return el.scrollWidth <= el.clientWidth + 1; })()`);
+        if (!hostnameFits) throw Error('Long hostname overflows its device card');
+        checks.push('long hostname remains complete in the rendered device card');
+    }
     if (size === 1000) {
         const visible = await evaluate("cy.nodes().filter(n=>{const b=n.renderedBoundingBox();return b.x2>0&&b.y2>0&&b.x1<cy.width()&&b.y1<cy.height()}).length");
         if (!visible) throw Error('Imported viewport contains no devices'); checks.push('large map opens a visible key-node area');

@@ -6,7 +6,7 @@ from collections import Counter
 from types import SimpleNamespace
 
 from services import snmp_discovery, snmp_interfaces
-from services.snmp_client import SYSTEM_OIDS, PollSession, SnmpWalkError, request
+from services.snmp_client import SYSTEM_OIDS, PollSession, SnmpRequestError, SnmpWalkError, request
 from services.network_identity import address, clean_identifier
 from services.windows_icmp import WindowsIcmpError
 
@@ -104,7 +104,8 @@ def parse_discovery_interfaces(values):
 
 async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
     row = dict(ip=ip, icmp=False, snmp=False, interfaces=[], addresses=[], neighbors=[], errors=[],
-               context="", identity={}, discovered_at=time.time(), attempts=0)
+               context="", identity={}, discovered_at=time.time(), attempts=0,
+               snmp_state="not_checked" if options["snmp"] else "disabled")
     if options["icmp"]:
         from services.monitor import ping_host, _ping_host_subprocess
         async with icmp_semaphore:
@@ -129,6 +130,8 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
         for scope, config in profiles:
             if config.get("_addresses") and ip not in config["_addresses"]:
                 continue
+            if row["snmp_state"] != "auth_error":
+                row["snmp_state"] = "unavailable"
             config = {**config, "target": ip, "timeout": options["snmp_timeout"], "retries": options["snmp_retries"], "_request_gate": gate.wait}
             if not any(ipaddress.ip_address(ip) in ipaddress.ip_network(net) for net in config["allowed_networks"]):
                 continue
@@ -141,6 +144,7 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
                     if not any(system.get(oid) for oid in SYSTEM_OIDS.values()):
                         continue
                     row.update(snmp=True, profile=scope, context=config["context_name"],
+                        snmp_state="working",
                         system={key: snmp_discovery.text(system.get(oid)) for key, oid in SYSTEM_OIDS.items()})
                     identity = await read([ENGINE, CHASSIS_TYPE, CHASSIS], raw=True)
                     engine = identity.get(ENGINE)
@@ -164,7 +168,10 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
                     # Expensive IF-MIB/LLDP collection happens once per confirmed
                     # identity in the next phase, not on every responding address.
                     return row
-            except (ValueError, OSError):
+            except (ValueError, OSError) as error:
+                if isinstance(error, SnmpRequestError) and any(marker in error.reason.lower()
+                    for marker in ("unauthor", "wrongdigest", "unknownuser", "authentication", "agent_status_16")):
+                    row["snmp_state"] = "auth_error"
                 row["errors"].append("identification-incomplete")
                 if row["snmp"]:
                     return row
@@ -192,9 +199,14 @@ async def enrich(row, config, options, gate):
             # stage available even if a later walk reaches the agent deadline.
             lldp, cdp = {}, {}
             if options["lldp"]:
-                for prefix in ("1.0.8802.1.1.2.1.4.1.1", "1.0.8802.1.1.2.1.3.7.1", "1.0.8802.1.1.2.1.4.2.1"):
-                    lldp.update(await read(prefix, True))
-                    row["neighbors"] = snmp_discovery.parse_lldp(lldp, [])
+                try:
+                    lldp = await snmp_discovery.read_lldp(config, request, repetitions=8)
+                except SnmpWalkError as error:
+                    lldp = error.partial_values
+                    row["errors"].append("table-incomplete:LLDP")
+                except ValueError:
+                    row["errors"].append("table-unavailable:LLDP")
+                row["neighbors"] = snmp_discovery.parse_lldp(lldp, [])
             if options["cdp"]:
                 cdp = await read(snmp_discovery.CDP, True)
                 row["neighbors"] = snmp_discovery.deduplicate(row["neighbors"] + snmp_discovery.parse_cdp(cdp, []))
