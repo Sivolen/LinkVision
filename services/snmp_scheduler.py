@@ -157,7 +157,7 @@ class SnmpScheduler:
                             self.health["skipped"] += 1
                             return None
                         try:
-                            config = snmp_configuration.resolve(
+                            config = snmp_configuration.resolve_monitoring(
                                 device,
                                 global_row=global_profile,
                                 individual_row=profiles.get(device_id),

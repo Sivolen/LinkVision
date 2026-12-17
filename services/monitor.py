@@ -54,6 +54,12 @@ def monitoring_addresses(device):
     """Discovery aliases are inventory, while legacy multi-IP policy is retained."""
     addresses = [ip.ip_address for ip in device.ips]
     identity = getattr(device, "network_identity", None)
+    explicit = getattr(device, "monitoring_ip", None)
+    if explicit in addresses:
+        return [explicit]
+    if identity and (getattr(identity, "evidence", None) or {}).get("monitoring_uses_primary"):
+        primary = getattr(device, "primary_ip", None)
+        return [primary if primary in addresses else addresses[0]] if addresses else []
     primary = next((ip["address"] for ip in (identity.addresses if identity else []) if ip.get("primary")), None)
     return [primary if primary in addresses else addresses[0]] if primary and addresses else addresses
 _active_checks_lock = threading.Lock()

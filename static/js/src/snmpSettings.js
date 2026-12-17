@@ -53,6 +53,8 @@ export function initSnmpSettings(root = document) {
         };
         const labels = {enabled:['Включить SNMP','Enable SNMP'],version:['Версия SNMP','SNMP version'],username:['Имя пользователя','Username'],security_level:['Уровень безопасности','Security level'],auth_protocol:['Аутентификация','Authentication'],priv_protocol:['Шифрование','Privacy'],context_name:['Контекст','Context name'],port:['UDP-порт','UDP port'],timeout:['Тайм-аут, с','Timeout, seconds'],retries:['Повторы','Retries'],allowed_networks:['Разрешённые сети (через запятую)','Allowed networks (comma separated)'],poll_interval:['Интервал опроса, с','Poll interval, seconds'],max_workers:['Параллельные опросы','Concurrent polls'],retention_days:['Хранение истории, дни','History retention, days'],warning_percent:['Повышенная загрузка, %','Warning utilization, %'],critical_percent:['Критическая загрузка, %','Critical utilization, %'],stale_seconds:['Данные устаревают через, с','Stale data after, seconds'],management_ip:['Management IP','Management IP'],community:['Community','Community'],auth_password:['Пароль аутентификации','Authentication passphrase'],priv_password:['Пароль шифрования','Privacy passphrase']};
         labels.interface_refresh=['Интервал обновления интерфейсов, с','Interface refresh interval, seconds'];
+        labels.access_allowed = ['Разрешить SNMP-запросы во всех профилях', 'Allow SNMP requests for all profiles'];
+        labels.periodic_polling = ['Разрешить периодический SNMP-опрос', 'Allow scheduled SNMP polling'];
         const labelFor = key => labels[key] ? text(...labels[key]) : key;
         let inventoryRows=[], interfaceLimit=25;
         let inventoryCanEdit=false;
@@ -189,7 +191,7 @@ export function initSnmpSettings(root = document) {
                 if (form.elements.mode) form.elements.mode.value = body.mode;
                 for (const [key, fallback] of Object.entries(body.defaults)) {
                     if(global && (SCHEDULE_KEYS.has(key) || ALERT_KEYS.has(key) || key==='management_ip'))continue;
-                    if(!global && GLOBAL_ONLY_KEYS.has(key))continue;
+                    if(!global && (GLOBAL_ONLY_KEYS.has(key) || key === 'access_allowed'))continue;
                     if(key==='management_ip'){
                         const field=createManagementAddressField(body.options[key] || '',body.device_addresses,text);
                         field.input.dataset.inherited=!(key in body.options);
@@ -239,6 +241,12 @@ export function initSnmpSettings(root = document) {
                     label.append(caption,input,clearLabel);layout.append(key,label);
                 }
                 layout.order();
+                if (body.credential_profile) {
+                    const profile = document.createElement('p');
+                    profile.className = 'small text-muted mb-1';
+                    profile.textContent = text('Профиль Discovery · ', 'Discovery profile · ') + body.credential_profile;
+                    fields.prepend(profile);
+                }
                 updateAccessVisibility(fields,!mode || mode.value==='individual');
                 if(global){
                     const targets=await request('/api/snmp/schedule-targets');

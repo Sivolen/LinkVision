@@ -193,6 +193,9 @@ def get_device_details(device_id: int) -> Dict[str, Any]:
         "name": device.name,
         "ips": [ip.ip_address for ip in device.ips],
         "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
+        "monitoring_ip": device.monitoring_ip or "",
+        "discovery_snmp_ip": (device.network_identity.evidence.get("discovery_snmp_ip")
+                              if device.network_identity else None),
         "type_id": device.type_id,
         "type_name": device.type.name if device.type else None,
         "pos_x": device.pos_x,
@@ -380,6 +383,7 @@ def update_device(device_id: int, **kwargs: Any) -> Device:
         device, {key: value for key, value in kwargs.items() if key in allowed_fields}
     )
 
+    addresses = {ip.ip_address for ip in device.ips}
     if "ips" in kwargs:
         new_ips = kwargs["ips"]
         if new_ips is not None and isinstance(new_ips, list):
@@ -406,16 +410,25 @@ def update_device(device_id: int, **kwargs: Any) -> Device:
                     raise ValueError("Primary IP must be one of the device addresses")
                 requested_primary = None
             device.primary_ip = requested_primary or (clean_new[0] if clean_new else None)
+            addresses = set(clean_new)
         else:
             # Если new_ips = None или не список – удаляем все IP
             for ip_obj in device.ips[:]:
                 db.session.delete(ip_obj)
             device.primary_ip = None
+            addresses = set()
     elif "primary_ip" in kwargs:
         if kwargs["primary_ip"] not in {ip.ip_address for ip in device.ips}:
             raise ValueError("Primary IP must be one of the device addresses")
         device.primary_ip = kwargs["primary_ip"]
 
+    if "monitoring_ip" in kwargs:
+        target = kwargs["monitoring_ip"]
+        if target and target not in addresses:
+            raise ValueError("Monitoring IP must be one of the device addresses")
+        device.monitoring_ip = target or None
+    elif device.monitoring_ip not in addresses:
+        device.monitoring_ip = None
     db.session.commit()
     api_logger.info(f"Device updated: ID={device_id}")
 

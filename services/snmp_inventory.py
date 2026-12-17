@@ -112,6 +112,9 @@ def execute(app, device_id, token, map_id):
             scheduler = app.extensions.get("snmp_scheduler")
             profile = settings.profile()
             options = {**settings.DEFAULTS, **(profile.options if profile else {})}
+            device_profile = settings.profile(device_id) if automatic else None
+            explicit_polling = bool(device_profile and device_profile.mode != "disabled"
+                                    and device_profile.options.get("periodic_polling") is True)
             return (
                 not state
                 or state.inventory_token != token
@@ -124,7 +127,10 @@ def execute(app, device_id, token, map_id):
                 or (
                     automatic
                     and not (
-                        options["enabled"] and options["interface_refresh_enabled"]
+                        options["access_allowed"] and options["enabled"] and options["periodic_polling"]
+                        and (options["interface_refresh_enabled"] or explicit_polling)
+                        and (not device_profile or device_profile.mode != "disabled"
+                             and device_profile.options.get("periodic_polling") is not False)
                     )
                 )
             )
@@ -133,7 +139,8 @@ def execute(app, device_id, token, map_id):
             if cancelled():
                 raise asyncio.CancelledError()
             source = db.session.get(Device, device_id)
-            config = settings.resolve(source)
+            resolve = settings.resolve_monitoring if automatic else settings.resolve
+            config = resolve(source)
             found = asyncio.run(controlled(snmp_interfaces.discover(config), cancelled))
             if cancelled():
                 raise asyncio.CancelledError()
@@ -153,7 +160,7 @@ def execute(app, device_id, token, map_id):
                 or source.map_id != map_id
             ):
                 raise asyncio.CancelledError()
-            if settings.resolve(source)["target"] != config["target"]:
+            if resolve(source)["target"] != config["target"]:
                 raise asyncio.CancelledError()
             if not found:
                 raise UnsupportedInventory(

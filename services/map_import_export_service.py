@@ -41,6 +41,7 @@ def export_map_data(map_id: int) -> dict:
             "name": dev.name,
             "ips": [ip.ip_address for ip in dev.ips],
             "primary_ip": dev.primary_ip or next((ip.ip_address for ip in dev.ips), ""),
+            "monitoring_ip": dev.monitoring_ip,
             "type_id": dev.type_id,
             "type_name": dev.type.name if dev.type else None,
             "pos_x": dev.pos_x,
@@ -257,6 +258,9 @@ def import_map(data: dict, current_user) -> Map:
         primary_ip = dev_data.get("primary_ip") or (imported_ips[0] if imported_ips else None)
         if primary_ip and primary_ip not in imported_ips:
             raise ValueError("Primary IP must be one of the device addresses")
+        monitoring_ip = dev_data.get("monitoring_ip")
+        if monitoring_ip and monitoring_ip not in imported_ips:
+            raise ValueError("Monitoring IP must be one of the device addresses")
         old_device_key = _id_key(dev_data["id"])
         if old_device_key in device_id_map:
             raise ValueError("Дублирующийся ID устройства")
@@ -287,6 +291,7 @@ def import_map(data: dict, current_user) -> Map:
             type_id=type_id,
             name=dev_data["name"],
             primary_ip=primary_ip,
+            monitoring_ip=monitoring_ip,
             pos_x=dev_data["pos_x"] if dev_data.get("pos_x") is not None else 100,
             pos_y=dev_data["pos_y"] if dev_data.get("pos_y") is not None else 100,
             unplaced=dev_data.get("unplaced") is True

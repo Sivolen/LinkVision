@@ -15,7 +15,7 @@ from flask_login import login_user
 from werkzeug.serving import make_server
 from tests.conftest import app as app_fixture, TestConfig
 from tests.test_network_discovery import observed
-from models import Device, DeviceType, Link, Map, User, db
+from models import Device, DeviceIP, DeviceType, Group, Link, Map, User, db
 from services import network_discovery as engine, snmp_configuration
 
 size = int(sys.argv[2]) if len(sys.argv) > 2 else 8
@@ -44,6 +44,23 @@ with app.app_context():
         db.session.add_all(Link(map_id=target_id, source_device_id=node.id, target_device_id=nodes[(i + delta) % len(nodes)].id,
                                 source_interface=f"Gi0/{delta}", target_interface=f"Gi1/{delta}")
                            for i, node in enumerate(nodes) for delta in (1, 5))
+    segment_map = Map(name="Lab segment", owner_id=owner.id)
+    db.session.add(segment_map)
+    db.session.flush()
+    segment_id = segment_map.id
+    root = Group(name="Building", map_id=segment_id)
+    child = Group(name="Equipment room", map_id=segment_id, parent=root)
+    core = Device(map_id=segment_id, type_id=dtype.id, name="Existing core", group=child,
+                  pos_x=300, pos_y=250, ips=[DeviceIP(ip_address="192.0.2.1")], monitoring_enabled=False)
+    other = Device(map_id=segment_id, type_id=dtype.id, name="Existing router", group=root, pos_x=750, pos_y=250)
+    db.session.add_all([core, other])
+    db.session.flush()
+    old_edge = Link(map_id=segment_id, source_device_id=core.id, target_device_id=other.id,
+                    source_interface="Gi0/31", target_interface="Gi0/30",
+                    manual_route={"mode": "segments", "points": [{"weight": 0.5, "distance": -70}], "origin": "manual"})
+    db.session.add(old_edge)
+    db.session.flush()
+    segment_core, segment_router, segment_edge = core.id, other.id, old_edge.id
     snmp_configuration.save_profile({'options': {'enabled': True, 'allowed_networks': ['192.0.2.0/24', '10.99.0.0/20']}, 'secrets': {'community': 'synthetic-only'}})
     db.session.commit()
 
@@ -95,8 +112,17 @@ def lab_empty():
 def lab_state():
     return jsonify(devices=Device.query.filter_by(map_id=target_id).count(), maps=Map.query.count())
 
+@app.get('/_lab/segment')
+def lab_segment():
+    devices = [db.session.get(Device, did) for did in (segment_core, segment_router)]
+    return jsonify(devices=[dict(id=d.id, x=d.pos_x, y=d.pos_y, group=d.group_id, icmp=d.monitoring_enabled)
+                            for d in devices],
+                   groups=[dict(id=g.id, parent=g.parent_group_id) for g in Group.query.filter_by(map_id=segment_id).order_by(Group.id)],
+                   route=db.session.get(Link, segment_edge).manual_route)
+
 server = make_server('127.0.0.1', 0, app, threaded=True)
-(out / 'ready.json').write_text(json.dumps({'port': server.server_port, 'map_id': target_id}), encoding='utf-8')
+(out / 'ready.json').write_text(json.dumps({'port': server.server_port, 'map_id': target_id,
+                                          'segment_id': segment_id, 'segment_core': segment_core}), encoding='utf-8')
 def dispatch():
     while True:
         engine.dispatch(app)

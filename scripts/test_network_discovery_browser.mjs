@@ -38,6 +38,48 @@ try {
     await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");
     await click('[data-network-mode="network"]');
     await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
+    if (size === 8) {
+        const height = await evaluate("document.querySelector('#snmpBatchModal .modal-content').offsetHeight");
+        await evaluate(`(() => {
+            const select = document.querySelector('[data-network-profile-mode]');
+            select.value = 'temporary';
+            select.dispatchEvent(new Event('change'));
+        })()`);
+        if (!await evaluate(`(() => {
+            const v2 = document.querySelector('[data-network-secret="community"]');
+            const v3 = document.querySelector('[data-network-profile-username]');
+            return !v2.disabled && v3.disabled;
+        })()`)) throw Error('v2c shows fields from another SNMP version');
+        await evaluate(`(() => {
+            const select = document.querySelector('[data-network-profile-version]');
+            select.value = '3';
+            select.dispatchEvent(new Event('change'));
+            document.documentElement.dataset.theme = 'dark';
+        })()`);
+        if (!await evaluate(`(() => {
+            const v2 = document.querySelector('[data-network-secret="community"]');
+            const v3 = document.querySelector('[data-network-profile-username]');
+            return v2.disabled && !v3.disabled && document.querySelector('#snmpBatchModal .modal-content').offsetHeight === ${height};
+        })()`)) throw Error('SNMPv3 fields or fixed modal dimensions are incorrect');
+        await image('00-snmpv3-dark');
+        await cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 820, deviceScaleFactor: 1, mobile: false });
+        if (!await evaluate(`(() => {
+            const panel = document.querySelector('[data-network-body]');
+            const start = document.querySelector('[data-network-start]').getBoundingClientRect();
+            const toggle = document.querySelector('#mobileMenuToggle');
+            return panel.scrollWidth <= panel.clientWidth + 1 && start.bottom <= innerHeight
+                && getComputedStyle(toggle).visibility === 'hidden';
+        })()`)) throw Error('Discovery overflows the narrow viewport or hides footer actions');
+        await image('00-mobile-dark');
+        await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+        await evaluate(`(() => {
+            const select = document.querySelector('[data-network-profile-mode]');
+            select.value = 'saved';
+            select.dispatchEvent(new Event('change'));
+            document.documentElement.dataset.theme = 'light';
+        })()`);
+        checks.push('v2c and v3 fields are conditional, modal dimensions are stable and narrow layouts keep the footer');
+    }
     if (dense) {
         await until(() => evaluate("document.querySelector('#snmpBatchModal').getAttribute('aria-modal') === 'true'"));
         await pause(350);
@@ -166,6 +208,31 @@ try {
         await click('[data-network-tab="devices"]');
         checks.push('device and link review render bounded pages');
     } measurements.discoveryMs = Date.now()-started; checks.push(probes+' responding addresses become '+size+' devices');
+    if (size === 8) {
+        await click('[data-network-tab="diagnostics"]');
+        await until(() => evaluate("document.querySelector('[data-network-statistics]').children.length === 10"));
+        await evaluate(`(() => {
+            const createUrl = URL.createObjectURL;
+            const click = HTMLAnchorElement.prototype.click;
+            URL.createObjectURL = blob => {
+                window.labDiscoveryReport = blob.text();
+                URL.createObjectURL = createUrl;
+                return createUrl.call(URL, blob);
+            };
+            HTMLAnchorElement.prototype.click = function () {
+                HTMLAnchorElement.prototype.click = click;
+                if (!this.download) click.call(this);
+            };
+        })()`);
+        await click('[data-network-export]');
+        const reportText = await until(() => evaluate("window.labDiscoveryReport || null"));
+        const report = JSON.parse(reportText);
+        if (report.statistics.unique_devices !== 8 || reportText.includes('synthetic-only') || !report.links.length) {
+            throw Error('Diagnostic export is missing topology data or includes credentials');
+        }
+        await image('02-diagnostics');
+        checks.push('diagnostics show counts and export topology evidence without SNMP credentials');
+    }
     const state = await evaluate("fetch('/_lab/state').then(r=>r.json())"); if (state.devices !== (dense ? 393 : 0)) throw Error('Map changed before import'); checks.push('working map untouched while scanning');
     if (dense) {
         await cdp('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -202,6 +269,9 @@ try {
     if (size === 8) { await evaluate('toggleTheme()'); await image('03-preview-dark'); await evaluate('toggleTheme()'); }
     const imported = Date.now();
     await click('[data-network-import]');
+    await until(() => evaluate("!document.querySelector('[data-network-open-map]').hidden"));
+    await image('03-import-receipt');
+    await click('[data-network-open-map]');
     await until(() => evaluate("!!window.cy && cy.nodes().filter(n=>!n.data('isGroup')&&!n.data('isShape')).length").then(count=>count===size));
     const topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
     if (size === 8) await evaluate('void cy.fit(undefined,70)');
@@ -212,6 +282,9 @@ try {
         await until(() => evaluate(`[...document.querySelectorAll('.lv-dev-label__name')].some(el => el.textContent === ${JSON.stringify(longHostname)})`));
         const hostnameFits = await evaluate(`(() => { const el=[...document.querySelectorAll('.lv-dev-label__name')].find(el => el.textContent === ${JSON.stringify(longHostname)}); return el.scrollWidth <= el.clientWidth + 1; })()`);
         if (!hostnameFits) throw Error('Long hostname overflows its device card');
+        await evaluate("document.documentElement.dataset.theme = 'dark'; void cy.zoom(1); void cy.center(cy.nodes('[!isGroup][!isShape]')[0]);");
+        await image('04-dark-long-hostname');
+        await evaluate("document.documentElement.dataset.theme = 'light'; void cy.fit(undefined,70);");
         checks.push('long hostname remains complete in the rendered device card');
     }
     if (size === 1000) {
@@ -240,6 +313,39 @@ try {
         await click('[data-network-import]');
         await until(() => evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs[0]?.status==='imported' && !data.jobs[0].imported.devices.length && !data.jobs[0].imported.links.length)"));
         checks.push('repeat discovery imports zero duplicate devices or links without requiring new positions');
+        const segmentBefore = await evaluate("fetch('/_lab/segment').then(r => r.json())");
+        await evaluate(`(() => {
+            const history = document.querySelector('[data-network-history]');
+            history.value = ${JSON.stringify(reusedJob)};
+            history.dispatchEvent(new Event('change'));
+        })()`);
+        await until(() => evaluate("document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')"));
+        await click('[data-network-tab="import"]');
+        await evaluate(`(() => {
+            const target = document.querySelector('[data-network-target-map]');
+            target.value = ${JSON.stringify(String(ready.segment_id))};
+            target.dispatchEvent(new Event('change'));
+        })()`);
+        await click('[data-network-go-target]');
+        await until(() => evaluate(`location.pathname === '/map/${ready.segment_id}' &&
+            document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')`));
+        await evaluate(`void cy.autounselectify(false); void cy.getElementById('${ready.segment_core}').select();`);
+        await click('[data-network-tab="links"]'); await click('[data-network-tab="import"]');
+        if (!await evaluate("!document.querySelector('[data-network-layout-scope]').closest('label').hidden")) {
+            throw Error('Selected segment layout is unavailable');
+        }
+        await evaluate("document.querySelector('[data-network-layout-scope]').value = 'selected'");
+        await click('[data-network-preview]');
+        await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
+        await image('05-existing-segment');
+        await click('[data-network-import]');
+        await until(() => evaluate("!document.querySelector('[data-network-open-map]').hidden"));
+        await click('[data-network-open-map]');
+        await until(() => evaluate("!!window.cy && cy.nodes('[!isGroup][!isShape]').length === 9 && cy.edges().length === 8"));
+        if (JSON.stringify(segmentBefore) !== JSON.stringify(await evaluate("fetch('/_lab/segment').then(r => r.json())"))) {
+            throw Error('Import changed coordinates, groups, monitoring or a manual connection in the target segment');
+        }
+        checks.push('confirmed results transfer to another existing map and a selected segment retains its existing positions, groups, route and disabled monitoring');
         await cdp('Page.navigate', { url: `http://127.0.0.1:${ready.port}/_lab/empty` });
         await until(() => evaluate("!!document.querySelector('[data-network-options] input')"));
         await click('#networkDiscoveryCreate');
@@ -252,8 +358,19 @@ try {
         await input('[data-network-map-name]', 'No editor discovery'); await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
         await image('06-without-editor'); await click('[data-network-import]');
+        await until(() => evaluate("!document.querySelector('[data-network-open-map]').hidden"));
+        await click('[data-network-open-map]');
         await until(() => evaluate("!!window.cy && cy.nodes().length===2 && cy.edges().length===1"));
         checks.push('new map discovery, layout and import work without an existing Cytoscape editor');
+        await evaluate(`fetch('/set-language/en', { method: 'POST', headers: {
+            'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || ''
+        } }).then(response => response.ok)`);
+        await cdp('Page.navigate', { url: `http://127.0.0.1:${ready.port}/_lab/empty` });
+        await until(() => evaluate("document.documentElement.lang === 'en' && !!document.querySelector('[data-network-options] input')"));
+        await click('#networkDiscoveryCreate');
+        await until(() => evaluate("document.querySelector('[data-network-start]').textContent.trim() === 'Start scan'"));
+        await image('07-English-setup');
+        checks.push('English localization renders the Discovery workspace');
     }
     measurements.importServerMs = await evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs[0]?.imported?.elapsed_ms)");
     await writeFile(join(out, 'lab-server.txt'), serverErrors);

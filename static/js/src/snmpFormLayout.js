@@ -1,9 +1,9 @@
 /** Presentation only: all values still use the existing SNMP configuration API. */
-export const accessFields = ['enabled','version','community','username','security_level','auth_protocol','auth_password','priv_protocol','priv_password','context_name','management_ip','port','timeout','retries'];
-const pollingFields=['poll_interval','interface_refresh','max_workers','stale_seconds','retention_days','warning_percent','critical_percent'];
+export const accessFields = ['access_allowed','enabled','version','community','username','security_level','auth_protocol','auth_password','priv_protocol','priv_password','context_name','management_ip','port','timeout','retries'];
+const pollingFields=['periodic_polling','poll_interval','interface_refresh','max_workers','stale_seconds','retention_days','warning_percent','critical_percent'];
 
 export function visibleAccessFields(version,level){
-    const visible=new Set(['enabled','version','management_ip','port','timeout','retries']);
+    const visible=new Set(['access_allowed','enabled','version','management_ip','port','timeout','retries']);
     if(version==='2c')visible.add('community');
     else {
         for(const key of ['username','security_level','context_name'])visible.add(key);
@@ -62,6 +62,6 @@ export function updateAccessVisibility(container,individual=true){
     for(const field of container.querySelectorAll('[data-snmp-field]')){
         const key=field.dataset.snmpField;
         field.hidden=accessFields.includes(key) && !visible.has(key);
-        for(const input of field.querySelectorAll('input,select'))input.disabled=(!individual && key!=='management_ip') || field.hidden;
+        for(const input of field.querySelectorAll('input,select'))input.disabled=(!individual && !['management_ip','periodic_polling'].includes(key)) || field.hidden;
     }
 }

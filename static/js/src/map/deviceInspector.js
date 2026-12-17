@@ -161,6 +161,11 @@ export function initDeviceInspector(cy) {
         const ips = [...new Set([...ipFields.querySelectorAll('.inspector-edit-ip')].map(input => input.value.trim()).filter(Boolean))];
         select.replaceChildren(...ips.map(ip => new Option(ip, ip)));
         select.value = ips.includes(current) ? current : (ips[0] || '');
+        const monitoring = field('inspectorEditMonitoringIp');
+        const target = monitoring.value;
+        const automatic = getLocale() === 'en' ? 'Automatic' : 'Автоматически';
+        monitoring.replaceChildren(new Option(automatic, ''), ...ips.map(ip => new Option(ip, ip)));
+        monitoring.value = ips.includes(target) ? target : '';
     };
     const renderRecentEvents = history => {
         const events = field('inspectorEvents');
@@ -232,6 +237,7 @@ export function initDeviceInspector(cy) {
         ips.forEach(addIpField);
         const primary = field('inspectorEditPrimaryIp');
         if (primary && ips.includes(details.primary_ip)) primary.value = details.primary_ip;
+        field('inspectorEditMonitoringIp').value = details.monitoring_ip || '';
         field('inspectorEditMonitoring').checked = details.monitoring_enabled !== false;
         field('inspectorEditFontSize').value = currentNode?.data('fontSize') || '';
         try {
@@ -360,6 +366,9 @@ export function initDeviceInspector(cy) {
             field('inspectorLastCheck').textContent = checkedAt && !Number.isNaN(checkedAt.getTime())
                 ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(checkedAt) : '—';
             if (Array.isArray(details.ips)) field('inspectorIp').textContent = details.ips.join(', ');
+            const discoveryAddress = field('inspectorDiscoverySnmpIp');
+            discoveryAddress.hidden = !details.discovery_snmp_ip;
+            discoveryAddress.textContent = (getLocale() === 'en' ? 'SNMP during Discovery · ' : 'SNMP при обнаружении · ') + (details.discovery_snmp_ip || '');
             qualityThresholds = details.quality_history?.thresholds;
             renderQualityMetrics(key => details[key], details.quality_metric_status || {}, details.quality_status);
             renderQualityPreview(chart, details.quality_history, details);
@@ -417,6 +426,7 @@ export function initDeviceInspector(cy) {
         const fontSizeText = field('inspectorEditFontSize').value;
         const data = {
             name, ips, primary_ip: field('inspectorEditPrimaryIp').value, type_id: Number(typeId),
+            monitoring_ip: field('inspectorEditMonitoringIp').value || null,
             group_id: field('inspectorEditGroup').value ? Number(field('inspectorEditGroup').value) : null,
             monitoring_enabled: field('inspectorEditMonitoring').checked,
             quality_profile_id: field('inspectorEditQualityProfile').value ? Number(field('inspectorEditQualityProfile').value) : null,

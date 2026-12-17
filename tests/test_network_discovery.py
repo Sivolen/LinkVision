@@ -39,6 +39,97 @@ def test_five_management_addresses_consolidate_independent_of_completion_order()
     assert not conflicts
 
 
+def test_ip_mib_reciprocal_ownership_can_corroborate_a_chassis_but_never_a_virtual_address():
+    a = observed("192.0.2.1")
+    b = observed("198.51.100.1")
+    for row in (a, b):
+        row["identity"].update(serials=[], engine=[])
+        row["addresses"] = [dict(address=item["ip"], if_index=1, source="IP-MIB") for item in (a, b)]
+    assert len(consolidate([a, b])[0]) == 1
+    a["addresses"][1]["virtual"] = True
+    devices, _ = consolidate([a, b])
+    assert len(devices) == 2
+    assert all(ip.get("virtual") for row in devices for ip in row["ips"] if ip["address"] == b["ip"])
+
+
+def test_partial_lldp_retries_only_missing_tables_on_a_confirmed_alias(monkeypatch, app):
+    from services import network_discovery, network_scan, snmp_discovery
+    from services.snmp_client import SnmpRequestError
+    from tests.test_snmp_discovery import lldp_values
+
+    addresses = ["192.0.2.1", "198.51.100.1", "203.0.113.1", "192.0.2.2"]
+    calls = []
+
+    async def collect(ip, *_):
+        if ip == addresses[-1]:
+            return observed(ip, serial="leaf", engine="leaf", chassis="00:11:22:33:44:55", profile="global")
+        return observed(ip, chassis="00:11:22:33:44:66", profile="global")
+
+    async def request(config, oids, **kwargs):
+        ip, oid = config["target"], oids[0]
+        calls.append((ip, oid))
+        if oid in {network_scan.IF_TABLE, network_scan.IFX_TABLE}:
+            port = "Ethernet49" if ip == addresses[-1] else "Eth1"
+            return {oid + ".1.300": "300", oid + ".2.300": port} if oid == network_scan.IF_TABLE else {oid + ".1.300": port}
+        if oid.startswith(snmp_discovery.LLDP) and ip == addresses[0]:
+            raise SnmpRequestError("agent_status_16")
+        if ip == addresses[1]:
+            return {key: value for key, value in lldp_values().items() if key.startswith(oid + ".")}
+        return {}
+
+    monkeypatch.setattr(network_discovery, "collect", collect)
+    monkeypatch.setattr(network_scan, "request", request)
+    settings = validate_settings({"scope": addresses, "options": {
+        "icmp": False, "cdp": False, "additional_ips": False, "rate": 100}})
+    rows, _ = asyncio.run(scan(settings, [("global", {})], lambda *args, **kwargs: None, lambda: False))
+    with app.app_context():
+        result = build_results(rows, settings, None)
+    assert len(result["devices"]) == 2
+    core = next(row for row in result["devices"] if len(row["members"]) == 3)
+    assert core["primary_ip"] == addresses[0]
+    assert core["discovery_snmp_ip"] == addresses[1]
+    assert set(core["members"]) == set(addresses[:3])
+    assert result["links"][0]["confidence"] == "unidirectional"
+    assert {oid for ip, oid in calls if ip == addresses[1]} and all(
+        oid.startswith(snmp_discovery.LLDP) for ip, oid in calls if ip == addresses[1])
+    assert not any(ip == addresses[2] for ip, _ in calls)
+    assert next(row for row in rows if row["ip"] == addresses[0])["table_states"]["LLDP"] == "access-denied"
+
+
+def test_two_maps_use_the_same_physical_evidence_and_manual_port_resolution(app):
+    from models import SnmpInterface
+    from services.snmp_discovery import match_topology
+
+    with app.app_context():
+        map_a = Map.query.filter_by(name="Own Map").one()
+        map_b = Map.query.filter_by(name="Foreign Map").one()
+        a = observed("192.0.2.81")
+        b = observed("192.0.2.82", serial="edge", engine="edge", chassis="00:11:22:33:44:77")
+        a["system"]["sysName"], b["system"]["sysName"] = "core", "edge"
+        a["interfaces"] = [dict(if_index=41, name="GE1/0/1")]
+        b["interfaces"] = [dict(if_index=52, name="10GE1/0/2")]
+        a["neighbors"] = [dict(local_port="GigabitEthernet1/0/1", remote_port="TenGigabitEthernet1/0/2",
+                               management_ips=[b["ip"]], protocols=["LLDP"])]
+        source = Device(map_id=map_a.id, name="Inventory core", ips=[DeviceIP(ip_address=a["ip"])])
+        target = Device(map_id=map_a.id, name="Inventory edge", ips=[DeviceIP(ip_address=b["ip"])])
+        db.session.add_all([source, target])
+        db.session.flush()
+        db.session.add_all([SnmpInterface(device_id=source.id, if_index=41, name="GE1/0/1"),
+                            SnmpInterface(device_id=target.id, if_index=52, name="10GE1/0/2"),
+                            Link(map_id=map_a.id, source_device_id=source.id, target_device_id=target.id,
+                                 source_interface="GE1/0/1", target_interface="10GE1/0/2")])
+        db.session.flush()
+        settings = validate_settings({"scope": [a["ip"], b["ip"]]})
+        first = build_results([a, b], settings, map_a.id)["links"][0]
+        second = build_results([b, a], settings, map_b.id)["links"][0]
+        manual = match_topology(source, a["neighbors"])[0]
+        assert first["id"] == second["id"]
+        assert first["existing_id"] and not second["existing_id"]
+        assert manual["target_device_id"] == target.id and manual["link_ids"] == [first["existing_id"]]
+        assert manual["confidence"] == second["confidence"] == "unidirectional"
+        assert manual["resolved_remote_port"] == second["target_interface"] == "10GE1/0/2"
+
+
 @pytest.mark.parametrize("changes", [
     {"serials": ["other"]}, {"engine": ["independent"]}, {"context": "VRF-B"},
     {"serials": [], "engine": [], "chassis": "virtual"},
@@ -107,6 +198,21 @@ def test_hostname_without_reciprocal_ports_does_not_invent_link():
         remote_port="Gi0/2", management_ips=[], protocols=["LLDP"])]
     links, unresolved = resolve_links(consolidate([a, b])[0])
     assert not links and unresolved
+
+
+def test_aggregate_observation_is_kept_for_review_and_does_not_hide_physical_members():
+    a = observed("192.0.2.1")
+    b = observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")
+    a["interfaces"] = [dict(if_index=1, name="Eth-Trunk1", if_type=161), dict(if_index=2, name="GE1/0/1")]
+    b["interfaces"] = [dict(if_index=1, name="Po1", if_type=161), dict(if_index=2, name="Gi1/0/1")]
+    a["neighbors"] = [dict(local_port=local, remote_port=remote, management_ips=[b["ip"]], protocols=["LLDP"])
+                      for local, remote in (("Eth-Trunk1", "Port-channel1"), ("GE1/0/1", "GigabitEthernet1/0/1"))]
+    links, unresolved = resolve_links(consolidate([a, b])[0])
+    assert not unresolved
+    by_confidence = {link["confidence"]: link for link in links}
+    assert by_confidence["unidirectional"]["selected"]
+    assert by_confidence["logical-aggregate"]["reason"] == "aggregate-members-unconfirmed"
+    assert not by_confidence["logical-aggregate"]["selected"]
 
 
 def test_existing_map_discovery_tries_its_enabled_individual_snmp_profile(app):
@@ -262,6 +368,140 @@ def test_failed_discovery_probe_does_not_disable_explicit_snmp_monitoring(app):
         profile = db.session.get(SnmpConfiguration, f"device:{device_id}")
         assert profile.options["enabled"] is True
         assert profile.options["management_ip"] == "192.0.2.58"
+
+
+@pytest.mark.parametrize("periodic", [True, False])
+def test_import_uses_saved_profile_and_separates_three_address_roles(app, periodic, monkeypatch):
+    from blueprints.api.snmp import configuration
+    from cryptography.fernet import Fernet
+    from models import SnmpDeviceSchedule
+    from services import snmp_configuration, snmp_interfaces, snmp_inventory, snmp_jobs, snmp_periodic
+    from services.monitor import monitoring_addresses
+
+    with app.app_context():
+        app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+        snmp_configuration.save_profile(dict(options=dict(enabled=True, allowed_networks=["192.0.2.0/24"]),
+            secrets=dict(community="global-fixture")))
+        named = snmp_configuration.save_profile(dict(mode="individual", options=dict(enabled=True, version="3",
+            username="fixture-user", security_level="authNoPriv"),
+            secrets=dict(auth_password="fixture-passphrase")), discovery_name="Fixture v3")
+        user = User.query.filter_by(username="admin").one()
+        a = observed("192.0.2.91", profile=named.scope)
+        b = observed("192.0.2.92", profile=named.scope)
+        a["addresses"] = [{"address": ip, "source": "IP-MIB"} for ip in ("192.0.2.93", "192.0.2.94")]
+        a["interfaces"] = [dict(if_index=1, name="GE1/0/1")]
+        settings = validate_settings({"scope": [a["ip"], b["ip"]]})
+        snapshot = build_results([a, b], settings, None)
+        row, = snapshot["devices"]
+        row["type_id"] = DeviceType.query.first().id
+        job = NetworkDiscoveryJob(id="addresses", owner_id=user.id, settings=settings,
+                                  results=snapshot, status="completed")
+        db.session.add(job)
+        reviewed = review(job, dict(revision=snapshot["revision"], devices=[dict(
+            id=row["id"], primary_ip=a["ip"], snmp_ip=b["ip"], monitoring_ip="192.0.2.93",
+            ips=[a["ip"], b["ip"], "192.0.2.93"])]))
+        value = import_results(job, dict(revision=reviewed["revision"], map_name="Addresses",
+            positions={row["id"]: dict(x=0, y=0)}, snmp_monitoring=periodic), user.id)
+        db.session.commit()
+        device = db.session.get(Device, value["devices"][0])
+        assert device.primary_ip == a["ip"] and device.monitoring_enabled
+        assert {ip.ip_address for ip in device.ips} == {a["ip"], b["ip"], "192.0.2.93"}
+        assert monitoring_addresses(device) == ["192.0.2.93"]
+        assert snmp_configuration.resolve(device)["target"] == b["ip"]
+        assert snmp_configuration.resolve(device)["version"] == "3"
+        assert snmp_configuration.profile(device.id).encrypted_secrets is None
+        assert snmp_configuration.profile(device.id).options["credential_profile"] == named.scope
+        with app.test_request_context():
+            public = configuration(device.id).get_json()
+            assert public["credential_profile"] == "Fixture v3"
+            assert public["inherited_options"]["version"] == "3"
+            assert "fixture-passphrase" not in json.dumps(public)
+        if periodic:
+            schedule = db.session.get(SnmpDeviceSchedule, device.id)
+            did = device.id
+            snmp_periodic.plan(app, now=schedule.next_inventory + 1, force=True)
+            db.session.expire_all()
+            schedule = db.session.get(SnmpDeviceSchedule, did)
+            assert schedule.inventory_status == "queued"
+
+            async def discover(config):
+                assert config["target"] == b["ip"]
+                return [dict(if_index=1, name="GE1/0/1")]
+
+            monkeypatch.setattr(snmp_interfaces, "discover", discover)
+            schedule.inventory_status = "running"
+            db.session.commit()
+            assert snmp_inventory.execute(app, did, schedule.inventory_token, device.map_id)
+        else:
+            with pytest.raises(snmp_configuration.SnmpDisabled):
+                snmp_configuration.resolve_monitoring(device)
+            assert snmp_jobs.start(app, device)
+            assert snmp_inventory.acquire_manual(device)
+        snmp_configuration.save_profile(dict(options=dict(access_allowed=False)))
+        with pytest.raises(snmp_configuration.SnmpDisabled):
+            snmp_configuration.resolve(device)
+
+
+def test_temporary_credentials_are_encrypted_and_absent_from_history_and_diagnostics(app, client):
+    from cryptography.fernet import Fernet
+    from models import SnmpConfiguration
+    from services import snmp_configuration
+
+    with app.app_context():
+        app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+        snmp_configuration.save_profile(dict(options=dict(allowed_networks=["192.0.2.0/24"])))
+    login(client, "admin", "Admin123!")
+    api = "/api/network-discovery/jobs"
+    secret = "temporary-fixture-community"
+    response = client.post(api, json=dict(scope=["192.0.2.1"], temporary_profile={
+        "options": {"enabled": True, "version": "2c"}, "secrets": {"community": secret}}))
+    assert response.status_code == 202
+    job = response.get_json()["id"]
+    profile_id = "temporary:" + job
+    with app.app_context():
+        profile = db.session.get(SnmpConfiguration, profile_id)
+        assert secret not in profile.encrypted_secrets
+        assert snmp_configuration.decrypt(profile)["community"] == secret
+    assert all(profile["id"] != profile_id for profile in client.get(api).get_json()["profiles"])
+    assert secret not in response.get_data(as_text=True)
+    assert secret not in client.get(f"{api}/{job}/diagnostics").get_data(as_text=True)
+    assert client.delete(f"{api}/{job}").get_json()["status"] == "cancelled"
+    with app.app_context():
+        assert db.session.get(SnmpConfiguration, profile_id) is None
+
+
+def test_existing_device_snmp_access_changes_only_with_explicit_import_option(app):
+    from cryptography.fernet import Fernet
+    from services import snmp_configuration
+
+    with app.app_context():
+        app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
+        snmp_configuration.save_profile(dict(options=dict(enabled=True, allowed_networks=["192.0.2.0/24"]),
+            secrets=dict(community="global-fixture")))
+        user = User.query.filter_by(username="admin").one()
+        target = Map.query.filter_by(name="Own Map").one()
+        device = Device(name="Existing device", map_id=target.id, monitoring_enabled=False,
+                        ips=[DeviceIP(ip_address="192.0.2.36")])
+        db.session.add(device)
+        db.session.flush()
+        snmp_configuration.save_profile(dict(mode="individual", options=dict(enabled=False, poll_interval=180)), device.id)
+        settings = validate_settings({"scope": ["192.0.2.36"]})
+        for update in (False, True):
+            results = build_results([observed("192.0.2.36", profile="global")], settings, target.id)
+            job = NetworkDiscoveryJob(id=f"repair-{update}", owner_id=user.id, map_id=target.id,
+                                      settings=settings, results=results, status="completed")
+            db.session.add(job)
+            imported = import_results(job, dict(revision=results["revision"], update_snmp_access=update), user.id)
+            db.session.commit()
+            assert imported["devices"] == [] and not device.monitoring_enabled
+            if not update:
+                with pytest.raises(snmp_configuration.SnmpDisabled):
+                    snmp_configuration.resolve(device)
+            else:
+                target_config = snmp_configuration.resolve(device)
+                assert target_config["target"] == "192.0.2.36"
+                assert target_config["poll_interval"] == 180
+                assert not target_config["periodic_polling"]
 
 
 def test_snmp_probe_reports_authentication_failure_without_disabling_snmp(monkeypatch):

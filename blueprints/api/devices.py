@@ -60,6 +60,7 @@ def get_device(device_id):
             "name": device.name,
             "ips": [ip.ip_address for ip in device.ips],
             "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
+            "monitoring_ip": device.monitoring_ip or "",
             "type_id": device.type_id,
             "pos_x": device.pos_x,
             "pos_y": device.pos_y,
@@ -344,6 +345,10 @@ def update_device(device_id):
         update_data["ips"] = ips
     if "primary_ip" in data:
         update_data["primary_ip"] = data["primary_ip"]
+    if "monitoring_ip" in data:
+        if data["monitoring_ip"] is not None and not isinstance(data["monitoring_ip"], str):
+            return jsonify(error="Invalid monitoring IP"), 400
+        update_data["monitoring_ip"] = data["monitoring_ip"]
 
     if "font_size" in data:
         font_size = data["font_size"]
@@ -374,6 +379,7 @@ def update_device(device_id):
             "monitoring_enabled": device.monitoring_enabled,
             "ips": [ip.ip_address for ip in device.ips],
             "primary_ip": device.primary_ip or next((ip.ip_address for ip in device.ips), ""),
+            "monitoring_ip": device.monitoring_ip or "",
         }
 
         device_service.update_device(device_id, **update_data)

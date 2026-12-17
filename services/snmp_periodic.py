@@ -20,7 +20,9 @@ PLAN_LIMIT = 100
 
 def selected(options, device):
     return bool(
-        options["enabled"]
+        options.get("access_allowed", True)
+        and options["enabled"]
+        and options.get("periodic_polling", True)
         and options["reconciliation_enabled"]
         and (
             device.map_id in options["reconciliation_map_ids"]
@@ -46,9 +48,7 @@ def plan(app, *, now=None, force=False):
     with app.app_context():
         profile = settings.profile()
         options = {**settings.DEFAULTS, **(profile.options if profile else {})}
-        if not options["enabled"] or not (
-            options["interface_refresh_enabled"] or options["reconciliation_enabled"]
-        ):
+        if not options["access_allowed"] or not options["enabled"] or not options["periodic_polling"]:
             app.extensions["snmp_periodic_planned"] = now
             return
         discovery_scope = db.or_(
@@ -58,11 +58,15 @@ def plan(app, *, now=None, force=False):
         known_inventory = SnmpInterface.query.filter(
             SnmpInterface.device_id == Device.id
         ).exists()
-        candidates = []
+        explicit_polling = SnmpConfiguration.query.filter(
+            SnmpConfiguration.device_id == Device.id,
+            SnmpConfiguration.options["periodic_polling"].as_boolean().is_(True),
+            SnmpConfiguration.mode != "disabled",
+        ).exists()
+        inventory_scope = db.or_(explicit_polling, known_inventory) if options["interface_refresh_enabled"] else explicit_polling
+        candidates = [inventory_scope]
         if options["reconciliation_enabled"]:
             candidates.append(discovery_scope)
-        if options["interface_refresh_enabled"]:
-            candidates.append(known_inventory)
         # Seed at most 1000 new rows per tick, without loading every device's inventory.
         ids = [
             did
@@ -88,7 +92,7 @@ def plan(app, *, now=None, force=False):
         db.session.commit()
         for kind, predicate, enabled in [
             ("discovery", discovery_scope, options["reconciliation_enabled"]),
-            ("inventory", known_inventory, options["interface_refresh_enabled"]),
+            ("inventory", inventory_scope, True),
         ]:
             if not enabled:
                 continue
@@ -139,7 +143,7 @@ def plan(app, *, now=None, force=False):
                 for device in devices:
                     row = schedules[device.id]
                     try:
-                        config = settings.resolve(
+                        config = settings.resolve_monitoring(
                             device,
                             global_row=global_profile,
                             individual_row=profiles.get(device.id),

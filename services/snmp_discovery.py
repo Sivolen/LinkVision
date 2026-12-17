@@ -6,19 +6,19 @@ import ipaddress
 import json
 from uuid import uuid4
 
-from sqlalchemy.orm import load_only
-
 from models import (
     Device,
     DeviceIP,
     Link,
     Map,
     MapLayer,
+    NetworkDeviceIdentity,
     SnmpDiscovery,
     SnmpInterface,
     db,
 )
 from services import link_service
+from services.network_identity import NeighborResolver, interface_matches, port_key
 from services.permissions import can_edit_map
 from services.snmp_client import SnmpRequestError, SnmpWalkError, request
 from utils.logger import snmp_logger
@@ -65,17 +65,11 @@ def table(values, prefix, index_length):
     return result
 
 
-def match_local(port_id, description, interfaces):
-    candidates = [i for i in interfaces if port_id and port_id == i.name]
-    if not candidates:
-        candidates = [
-            i for i in interfaces if description and description == i.description
-        ]
-    if not candidates:
-        candidates = [
-            i for i in interfaces if port_id and port_id.lower() == i.mac.lower()
-        ]
-    return candidates[0] if len(candidates) == 1 else None
+def match_local(port_id, description, interfaces, subtype=None):
+    rows = [dict(if_index=i.if_index, name=i.name, description=i.description, mac=i.mac,
+                 record=i) for i in interfaces]
+    matches = interface_matches(rows, port_id, description, subtype)
+    return matches[0]["record"] if len(matches) == 1 else None
 
 
 def parse_lldp(values, interfaces):
@@ -101,12 +95,13 @@ def parse_lldp(values, interfaces):
     for index, columns in remote.items():
         port = local.get((index[1],), {})
         port_id = identifier(port.get(3), number(port.get(2)), 3)
-        interface = match_local(port_id, text(port.get(4)), interfaces)
+        interface = match_local(port_id, text(port.get(4)), interfaces, number(port.get(2)))
         chassis_type, port_type = number(columns.get(4)), number(columns.get(6))
         row = dict(
             protocols=["LLDP"],
             local_port=interface.name if interface else port_id,
             local_interface_id=interface.id if interface else None,
+            local_if_index=interface.if_index if interface else None,
             local_port_subtype=number(port.get(2)),
             local_port_description=text(port.get(4)),
             chassis_id=identifier(columns.get(5), chassis_type, 4),
@@ -142,6 +137,7 @@ def parse_cdp(values, interfaces):
             protocols=["CDP"],
             local_port=interface.name if interface else "",
             local_interface_id=interface.id if interface else None,
+            local_if_index=local_index,
             chassis_id="",
             chassis_type=None,
             remote_port=text(columns.get(7)),
@@ -203,129 +199,68 @@ def result_key(row):
 def match_topology(source, rows, ignored_keys=(), created_devices=None):
     if not rows:
         return []
-    devices = Device.query.filter_by(map_id=source.map_id).options(
-        load_only(Device.id, Device.name)
-    ).all()
-    ids = {device.id: device for device in devices if device.id != source.id}
-    ips = {}
-    addresses_by_device = {}
-    for entry in DeviceIP.query.filter(DeviceIP.device_id.in_(ids)).all():
+    devices = {d.id: dict(id=d.id, name=d.name, context="", ips=[], identity={}, interfaces=[], neighbors=[])
+               for d in Device.query.with_entities(Device.id, Device.name).filter_by(map_id=source.map_id)}
+    for entry in NetworkDeviceIdentity.query.filter(NetworkDeviceIdentity.device_id.in_(devices)):
+        devices[entry.device_id].update(context=entry.context, identity=entry.evidence,
+                                        system={"sysName": entry.evidence.get("sys_name")})
+    for entry in DeviceIP.query.filter(DeviceIP.device_id.in_(devices)):
         try:
-            address = str(ipaddress.ip_address(entry.ip_address))
+            ip = str(ipaddress.ip_address(entry.ip_address))
         except ValueError:
             continue
-        ips.setdefault(address, set()).add(entry.device_id)
-        addresses_by_device.setdefault(entry.device_id, []).append(address)
-    macs = {}
-    # Confirmed chassis MACs also identify newly created devices without an IP.
-    receipts = (
-        db.session.query(SnmpDiscovery.results["created_identities"])
-        .join(Device, Device.id == SnmpDiscovery.device_id)
-        .filter(Device.map_id == source.map_id)
-        .all()
-    )
-    for (identities,) in receipts:
-        for device_id, identity in (identities or {}).items():
-            did = int(device_id)
-            if did not in ids or identity.get("chassis_type") != 4:
-                continue
-            mac = (
-                identity.get("chassis_id", "").lower().replace(":", "").replace("-", "")
-            )
-            if len(mac) == 12 and mac != "0" * 12:
-                macs.setdefault(mac, set()).add(did)
+        devices[entry.device_id]["ips"].append(dict(address=ip))
     for interface in SnmpInterface.query.filter(
-        SnmpInterface.device_id.in_(ids), SnmpInterface.active.is_(True)
-    ).all():
-        normalized = (
-            interface.mac.lower().replace(":", "").replace("-", "").removeprefix("0x")
-        )
-        if normalized:
-            macs.setdefault(normalized, set()).add(interface.device_id)
-    links = Link.query.filter(
+        SnmpInterface.device_id.in_(devices), SnmpInterface.active.is_(True)
+    ):
+        devices[interface.device_id]["interfaces"].append(dict(interface.details or {},
+            name=interface.name, if_index=interface.if_index, mac=interface.mac, description=interface.description))
+    for did, neighbors, receipts in db.session.query(
+        SnmpDiscovery.device_id, SnmpDiscovery.results["neighbors"], SnmpDiscovery.results["created_identities"]
+    ).filter(SnmpDiscovery.device_id.in_(devices)):
+        devices[did]["neighbors"] = [{**row, "local_if_index": row.get("local_if_index")} for row in (neighbors or [])]
+        for device_id, identity in (receipts or {}).items():
+            device = devices.get(int(device_id))
+            if device and not device["identity"] and identity.get("chassis_type") == 4:
+                device["identity"] = dict(chassis=identity["chassis_id"], chassis_type=4)
+    node = devices[source.id]
+    node["neighbors"] = [{**row, "local_if_index": row.get("local_if_index")} for row in rows]
+    resolver = NeighborResolver(list(devices.values()))
+    by_target, existing = {}, []
+    for link in Link.query.filter(
         Link.map_id == source.map_id,
         db.or_(Link.source_device_id == source.id, Link.target_device_id == source.id),
-    ).all()
+    ):
+        if link.source_device_id == source.id:
+            did, local, remote = link.target_device_id, link.source_interface, link.target_interface
+        else:
+            did, local, remote = link.source_device_id, link.target_interface, link.source_interface
+        by_target.setdefault(did, []).append(dict(id=link.id, local_port=local, remote_port=remote))
+        existing.append((did, port_key(local), port_key(remote)))
     result = []
-    for row in rows:
-        candidates = set()
-        explicit = (created_devices or {}).get(result_key(row))
-        if explicit in ids:
-            candidates.add(explicit)
-        for address in row["management_ips"]:
-            candidates.update(ips.get(address, set()))
-        if row.get("chassis_type") == 4 and row["chassis_id"]:
-            normalized = row["chassis_id"].lower().replace(":", "").replace("-", "")
-            candidates.update(macs.get(normalized, set()))
-        # Names are suggestions only, never automatic identity evidence.
-        suggestions = candidates or {
-            d.id
-            for d in ids.values()
-            if row["system_name"] and d.name == row["system_name"]
-        }
-        # A unique name plus an existing link with both matching ports can
-        # corroborate identity when LLDP omitted its management address.
-        if not candidates and not row["management_ips"] and len(suggestions) == 1:
-            suggested = next(iter(suggestions))
-            for link in links:
-                endpoints = (link.source_device_id, link.target_device_id)
-                if set(endpoints) != {source.id, suggested}:
-                    continue
-                ports = (
-                    (link.source_interface, link.target_interface)
-                    if endpoints[0] == source.id
-                    else (link.target_interface, link.source_interface)
-                )
-                if row["local_port"] and row["remote_port"] and ports in {(row["local_port"], row["remote_port"]), (row["remote_port"], row["local_port"])}:
-                    candidates.add(suggested)
-                    break
-        target = next(iter(candidates)) if len(candidates) == 1 else None
-        exact = []
-        related = []
-        related_ports = []
-        reversed_ports = []
-        for link in links:
-            endpoints = (link.source_device_id, link.target_device_id)
-            if target is None or set(endpoints) != {source.id, target}:
-                continue
-            local, remote = (
-                (link.source_interface, link.target_interface)
-                if endpoints[0] == source.id
-                else (link.target_interface, link.source_interface)
-            )
-            related.append(link.id)
-            related_ports.append(dict(id=link.id, local_port=local, remote_port=remote))
-            if (
-                row["local_port"]
-                and row["remote_port"]
-                and (local, remote) == (row["local_port"], row["remote_port"])
-            ):
-                exact.append(link.id)
-            elif row["local_port"] and row["remote_port"] and (remote, local) == (row["local_port"], row["remote_port"]):
-                reversed_ports.append(link.id)
-        status = (
-            "confirmed"
-            if exact
-            else (
-                "new_link"
-                if target
-                else "needs_matching" if suggestions else "new_device"
-            )
-        )
-        result.append(
-            dict(
-                row,
-                key=result_key(row),
-                ignored=result_key(row) in ignored_keys,
-                target_device_id=target,
-                candidates=[dict(id=i, name=ids[i].name, ips=addresses_by_device.get(i, [])) for i in sorted(suggestions)],
-                status=status,
-                link_ids=exact,
-                related_link_ids=related,
-                related_links=related_ports,
-                reversed_port_link_ids=reversed_ports,
-            )
-        )
+    ignored = set(ignored_keys)
+    for row in node["neighbors"]:
+        key = result_key(row)
+        target, local, remote, confidence, reason, suggestions = resolver.resolve(
+            node, row, explicit=(created_devices or {}).get(key), existing=existing)
+        did = target["id"] if target else None
+        related = by_target.get(did, [])
+        ports = (port_key(local), port_key(remote))
+        exact, reversed_ports = [], []
+        for link in related:
+            pair = (port_key(link["local_port"]), port_key(link["remote_port"]))
+            if all(ports) and ports == pair:
+                exact.append(link["id"])
+            elif all(ports) and ports == pair[::-1]:
+                reversed_ports.append(link["id"])
+        status = "confirmed" if exact else "new_link" if target else "needs_matching" if suggestions else "new_device"
+        result.append(dict(row, key=key, ignored=key in ignored, target_device_id=did,
+            candidates=[dict(id=i, name=devices[i]["name"], ips=[ip["address"] for ip in devices[i]["ips"]])
+                        for i in sorted(suggestions)],
+            status=status, confidence=confidence, reason=reason,
+            resolved_local_port=local, resolved_remote_port=remote,
+            link_ids=exact, related_link_ids=[link["id"] for link in related],
+            related_links=related, reversed_port_link_ids=reversed_ports))
     return result
 
 
@@ -479,7 +414,7 @@ def unconfirmed_links(source, neighbors):
     ]
 
 
-async def read_lldp(config, reader=None, repetitions=2):
+async def read_lldp(config, reader=None, repetitions=2, on_error=None):
     # Long sysDescr/port descriptions can exceed an agent's response budget.
     # Read individual columns with small packets; management addresses are
     # encoded in the index of column 3, so columns 4/5 are unnecessary.
@@ -488,10 +423,16 @@ async def read_lldp(config, reader=None, repetitions=2):
     values = {}
     for column in (4, 5, 6, 7, 9):
         prefix = LLDP + f".1.4.1.1.{column}"
-        current = await reader(config, [prefix], operation="walk", raw=True)
+        try:
+            current = await reader(config, [prefix], operation="walk", raw=True)
+            if column == 4 and not current:
+                return values
+        except ValueError as error:
+            if on_error is None:
+                raise
+            on_error(error)
+            current = error.partial_values if isinstance(error, SnmpWalkError) else {}
         values.update(current)
-        if column == 4 and not current:
-            return values
     for prefix in (
         LLDP + ".1.3.7.1",
         LLDP + ".1.4.2.1.3",
@@ -501,6 +442,8 @@ async def read_lldp(config, reader=None, repetitions=2):
         try:
             values.update(await reader(config, [prefix], operation="walk", raw=True))
         except ValueError as error:
+            if on_error is not None:
+                on_error(error)
             partial = error.partial_values if isinstance(error, SnmpWalkError) else {}
             values.update(partial)
             snmp_logger.warning(

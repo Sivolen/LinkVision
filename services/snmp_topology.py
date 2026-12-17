@@ -308,6 +308,8 @@ def prepare(source, data):
     checked = set()
 
     def link_key(a, b, local, remote):
+        from services.network_identity import port_key
+        local, remote = port_key(local), port_key(remote)
         return min((str(a), str(b), local, remote), (str(b), str(a), remote, local))
 
     link_keys = {
@@ -381,7 +383,10 @@ def prepare(source, data):
                 checked,
             )
         if create_link:
-            local, remote = row.get("local_port"), row.get("remote_port")
+            if row["confidence"] == "logical-aggregate" and not row["link_ids"]:
+                raise ValueError("Confirm physical member interfaces before creating this connection")
+            local = row.get("resolved_local_port") or row.get("local_port")
+            remote = row.get("resolved_remote_port") or row.get("remote_port")
             if not local or not remote or max(len(local), len(remote)) > 32:
                 raise ValueError(
                     "Ports are missing or exceed the current link port length"
@@ -517,8 +522,8 @@ def apply(plan):
             continue
         target_key = (
             target_id,
-            row["observation"]["local_port"],
-            row["observation"]["remote_port"],
+            row["observation"].get("resolved_local_port") or row["observation"]["local_port"],
+            row["observation"].get("resolved_remote_port") or row["observation"]["remote_port"],
         )
         if row["existing_link"] is not None or target_key in staged:
             continue

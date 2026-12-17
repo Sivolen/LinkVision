@@ -5478,15 +5478,10 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   max-width: none;
   margin: 1rem auto;
 }
-#snmpBatchModal.discovery-workspace:not([data-network-screen="review"]) .modal-dialog {
-  width: min(760px, calc(100vw - 2rem));
-}
 #snmpBatchModal.discovery-workspace .modal-content {
   height: min(calc(100dvh - 2rem), 900px);
   min-height: 0;
 }
-#snmpBatchModal.discovery-workspace[data-network-screen="setup"] .modal-content { height: min(650px, calc(100dvh - 2rem)); }
-#snmpBatchModal.discovery-workspace[data-network-screen="progress"] .modal-content { height: min(375px, calc(100dvh - 2rem)); }
 #snmpBatchModal.discovery-workspace .modal-body {
   display: flex;
   flex-direction: column;
@@ -5515,6 +5510,23 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   background-color: var(--bg-secondary);
 }
 #snmpBatchModal .discovery-workspace-bar { border-bottom: 1px solid var(--border-color); z-index: 3; }
+#snmpBatchModal .discovery-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem 1rem;
+  font-size: .875rem;
+  color: var(--text-secondary);
+}
+#snmpBatchModal .discovery-steps [aria-current="step"] {
+  color: var(--bs-primary);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .3em;
+}
+#snmpBatchModal [data-result-tab="topology"] .discovery-import-workspace:not([hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#snmpBatchModal [data-network-addresses] { max-height: 18rem; overflow: auto; }
 #snmpBatchModal .discovery-workspace-footer { border-top: 1px solid var(--border-color); }
 #snmpBatchModal .discovery-workspace-body {
   overflow: auto;
@@ -5662,11 +5674,11 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
   padding: .15rem;
 }
 @media (max-width: 800px) {
-  #snmpBatchModal.discovery-workspace .modal-dialog,
-  #snmpBatchModal.discovery-workspace:not([data-network-screen="review"]) .modal-dialog {
+  body:has(#snmpBatchModal.show) .mobile-menu-toggle { visibility: hidden; }
+  #snmpBatchModal.discovery-workspace .modal-dialog {
     width: calc(100vw - .75rem); margin: .375rem auto;
   }
-  #snmpBatchModal.discovery-workspace[data-network-screen="review"] .modal-content { height: calc(100dvh - .75rem); }
+  #snmpBatchModal.discovery-workspace .modal-content { height: calc(100dvh - .75rem); }
   #snmpBatchModal.discovery-workspace .discovery-mode-switch,
   #snmpBatchModal .discovery-workspace-bar,
   #snmpBatchModal .discovery-workspace-footer,

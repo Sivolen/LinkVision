@@ -1,4 +1,5 @@
 import { createTopologyFlow } from './discoveryTopology.js';
+import { discoveryReason } from './discoveryReasons.js';
 import { getCy } from './core.js';
 import { addLinkToGraph } from './elements.js';
 import { refreshLayers } from './layers.js';
@@ -124,11 +125,20 @@ export function initNeighborDiscovery(mapId) {
             const heading = document.createElement('strong');
             heading.textContent = row.system_name || row.chassis_id || row.management_ips.join(', ');
             const ports = document.createElement('span');
-            ports.textContent = `${row.local_port || '?'} ↔ ${row.remote_port || '?'} · ${row.protocols.join(' + ')}`;
+            const local = row.resolved_local_port || row.local_port;
+            const remote = row.resolved_remote_port || row.remote_port;
+            const aggregate = row.confidence === 'logical-aggregate';
+            ports.textContent = `${local || '?'} ↔ ${remote || '?'} · ${row.protocols.join(' + ')}`;
             const info = document.createElement('span');
             const matchLabel=row.reversed_port_link_ids?.length?t('Нужно исправить привязку портов','Port assignments need correction'):labels[row.status];
             info.textContent = `${matchLabel} · ${row.management_ips.join(', ') || t('LLDP не передал адрес управления','LLDP did not advertise a management address')}`;
             item.append(heading,ports,info);
+            if (row.reason && !row.link_ids.length) {
+                const detail = document.createElement('span');
+                detail.className = 'small text-muted';
+                detail.textContent = discoveryReason(row.reason, t);
+                item.append(detail);
+            }
             if (row.related_link_ids.length && !row.link_ids.length) {
                 const warning = document.createElement('span');
                 warning.className = 'text-warning';
@@ -153,7 +163,7 @@ export function initNeighborDiscovery(mapId) {
                 checkbox.type = 'checkbox'; checkbox.value = String(index); checkbox.dataset.discoveryResultChoice='';
                 checkbox.className = 'form-check-input';
                 checkbox.setAttribute('aria-label',t('Выбрать результат','Select discovery result'));
-                const selectable=()=>nodeIds.has(select.value)?Boolean(row.local_port && row.remote_port):!select.value && !row.target_device_id && (row.candidates || []).length<2;
+                const selectable=()=>!aggregate && (nodeIds.has(select.value)?Boolean(local && remote):!select.value && !row.target_device_id && (row.candidates || []).length<2);
                 checkbox.disabled=!selectable();
                 select.addEventListener('input', () => {
                     checkbox.checked = false;
@@ -192,8 +202,13 @@ export function initNeighborDiscovery(mapId) {
                 const reversed=row.reversed_port_link_ids || [];
                 if(reversed.length===1){update.value=String(reversed[0]);rebindLabel.hidden=false;}
                 apply.textContent=update.value?t('Исправить привязку портов','Correct port assignments'):t('Создать связь','Create link');
-                update.addEventListener('change',()=>{apply.textContent=update.value?t('Обновить связь','Update link'):t('Создать связь','Create link');});
-                select.addEventListener('input',()=>{apply.textContent=update.value?t('Обновить связь','Update link'):t('Создать связь','Create link');});
+                apply.disabled=aggregate && !update.value;
+                const updateApply=()=>{
+                    apply.textContent=update.value?t('Обновить связь','Update link'):t('Создать связь','Create link');
+                    apply.disabled=aggregate && !update.value;
+                };
+                update.addEventListener('change',updateApply);
+                select.addEventListener('input',updateApply);
                 apply.addEventListener('click',async()=>{
                     const target=Number(select.value);
                     if(!nodeIds.has(String(target))){status.textContent=t('Выберите существующее устройство или нажмите «Создать устройство».','Choose an existing device or select Create device.');return;}
@@ -202,7 +217,7 @@ export function initNeighborDiscovery(mapId) {
                         await topology.start(Number(deviceId),body,[{index,target_device_id:target,
                             ...(update.value?{update_link_id:Number(update.value),rebind_snmp:rebind.checked===true}:{})}]);
                     }catch(error){status.textContent=error.message;}
-                    finally{apply.disabled=false;}
+                    finally{updateApply();}
                 });
                 actions.append(apply);
 

@@ -16,6 +16,8 @@ LEGACY_IP = "1.3.6.1.2.1.4.20.1"
 CHASSIS_TYPE = "1.0.8802.1.1.2.1.3.1.0"
 CHASSIS = "1.0.8802.1.1.2.1.3.2.0"
 ENGINE = "1.3.6.1.6.3.10.2.1.1.0"
+IF_TABLE = "1.3.6.1.2.1.2.2.1"
+IFX_TABLE = "1.3.6.1.2.1.31.1.1.1"
 VENDORS = {"2011": "Huawei", "9": "Cisco", "11": "HPE", "14823": "Aruba",
            "14988": "MikroTik", "2636": "Juniper", "25506": "H3C",
            "1916": "Extreme Networks", "35265": "Eltex", "171": "D-Link",
@@ -91,7 +93,7 @@ class RequestLimiter:
 
 
 def parse_discovery_interfaces(values):
-    rows = snmp_interfaces.parse_inventory(values)
+    rows = snmp_interfaces.parse_inventory(values, require_if_index=False)
     labels = Counter(row.get("name") or row.get("description") for row in rows)
     for row in rows:
         description = row.get("description")
@@ -99,7 +101,16 @@ def parse_discovery_interfaces(values):
         # and can be verified against LLDP/CDP without inventing a port name.
         if not row.get("name") and description and labels[description] == 1:
             row["name"] = description
+            row["name_from_description"] = True
     return rows
+
+
+def probe_config(config, target, options, gate):
+    overrides = options.get("_snmp_overrides")
+    return {**config, "target": target, "_request_gate": gate.wait, **{
+        key: options["snmp_" + key] if overrides is None or "snmp_" + key in overrides
+        else config.get(key, options["snmp_" + key]) for key in ("timeout", "retries")
+    }}
 
 
 async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
@@ -132,7 +143,7 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
                 continue
             if row["snmp_state"] != "auth_error":
                 row["snmp_state"] = "unavailable"
-            config = {**config, "target": ip, "timeout": options["snmp_timeout"], "retries": options["snmp_retries"], "_request_gate": gate.wait}
+            config = probe_config(config, ip, options, gate)
             if not any(ipaddress.ip_address(ip) in ipaddress.ip_network(net) for net in config["allowed_networks"]):
                 continue
             session = PollSession()
@@ -145,8 +156,13 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
                         continue
                     row.update(snmp=True, profile=scope, context=config["context_name"],
                         snmp_state="working",
+                        profile_revision=config.get("_profile_revision"),
                         system={key: snmp_discovery.text(system.get(oid)) for key, oid in SYSTEM_OIDS.items()})
-                    identity = await read([ENGINE, CHASSIS_TYPE, CHASSIS], raw=True)
+                    try:
+                        identity = await read([ENGINE, CHASSIS_TYPE, CHASSIS], raw=True)
+                    except (ValueError, OSError):
+                        row["errors"].append("chassis-identity-unavailable")
+                        identity = {}
                     engine = identity.get(ENGINE)
                     engine = engine.hex() if isinstance(engine, bytes) else clean_identifier(engine)
                     local_id = snmp_discovery.identifier(identity.get(CHASSIS), snmp_discovery.number(identity.get(CHASSIS_TYPE)), 4)
@@ -180,50 +196,91 @@ async def collect(ip, profiles, options, gate, icmp_semaphore, snmp_semaphore):
     return row
 
 
+def inventory_tables(options):
+    return {"IF-MIB", "IF-X"} | {table for table, option in (
+        ("LLDP", "lldp"), ("CDP", "cdp"), ("addresses", "additional_ips")) if options[option]}
+
+
+def table_error(error):
+    reason = error.reason.lower() if isinstance(error, SnmpRequestError) else ""
+    if "timeout" in reason or "timedout" in reason:
+        return "timeout"
+    if reason in {"agent_status_6", "agent_status_16", "notintimewindow"} or any(
+        word in reason for word in ("access", "author", "wrongdigest", "unknownuser", "authentication")
+    ):
+        return "access-denied"
+    return "unavailable"
+
+
 async def enrich(row, config, options, gate):
-    config = {**config, "target": row["ip"], "timeout": options["snmp_timeout"], "retries": options["snmp_retries"],
-              "_request_gate": gate.wait, "_walk_repetitions": 30}
+    wanted = options.get("_inventory_tables", inventory_tables(options))
+    states = row["table_states"] = dict.fromkeys(sorted(wanted), "interrupted")
+    config = {**probe_config(config, row["ip"], options, gate), "_walk_repetitions": 30}
     session = PollSession()
-    async def read(prefix, raw=False):
+    async def read(prefix, raw=False, failures=None):
         try:
             return await request(config, [prefix], operation="walk", raw=raw)
         except SnmpWalkError as error:
-            row["errors"].append("table-incomplete:" + prefix)
+            if failures is not None:
+                failures.append(table_error(error))
             return error.partial_values
-        except ValueError:
-            row["errors"].append("table-unavailable:" + prefix)
+        except (ValueError, OSError) as error:
+            if failures is not None:
+                failures.append(table_error(error))
             return {}
+    def finish(table, data, failures):
+        state = ("partial" if data else failures[0]) if failures else "read" if data else "empty-or-hidden"
+        states[table] = state
+        if failures:
+            row["errors"].append(f"table-{state}:{table}")
     with session.activate():
         try:
             # Collect evidence before optional inventory. Keep each successful
             # stage available even if a later walk reaches the agent deadline.
             lldp, cdp = {}, {}
-            if options["lldp"]:
+            if "LLDP" in wanted:
+                failures = []
                 try:
-                    lldp = await snmp_discovery.read_lldp(config, request, repetitions=8)
+                    lldp = await snmp_discovery.read_lldp(config, request, repetitions=8,
+                        on_error=lambda error: failures.append(table_error(error)))
                 except SnmpWalkError as error:
                     lldp = error.partial_values
-                    row["errors"].append("table-incomplete:LLDP")
-                except ValueError:
-                    row["errors"].append("table-unavailable:LLDP")
+                    failures.append(table_error(error))
+                except (ValueError, OSError) as error:
+                    failures.append(table_error(error))
                 row["neighbors"] = snmp_discovery.parse_lldp(lldp, [])
-            if options["cdp"]:
-                cdp = await read(snmp_discovery.CDP, True)
+                finish("LLDP", row["neighbors"], failures)
+            if "CDP" in wanted:
+                failures = []
+                cdp = await read(snmp_discovery.CDP, True, failures)
                 row["neighbors"] = snmp_discovery.deduplicate(row["neighbors"] + snmp_discovery.parse_cdp(cdp, []))
+                finish("CDP", cdp, failures)
             values = {}
-            values.update(await read("1.3.6.1.2.1.2.2.1"))
-            row["interfaces"] = parse_discovery_interfaces(values)
-            values.update(await read("1.3.6.1.2.1.31.1.1.1"))
-            row["interfaces"] = parse_discovery_interfaces(values)
+            for table, oid in (("IF-MIB", IF_TABLE), ("IF-X", IFX_TABLE)):
+                if table not in wanted:
+                    continue
+                failures = []
+                part = await read(oid, failures=failures)
+                values.update(part)
+                row["interfaces"] = parse_discovery_interfaces(values)
+                finish(table, part, failures)
+            known_interfaces = {item["if_index"]: item for item in options.get("_known_interfaces", [])}
+            for item in row["interfaces"]:
+                if item.get("name"):
+                    known_interfaces[item["if_index"]] = item
             adapters = [SimpleNamespace(id=i["if_index"], if_index=i["if_index"], name=i.get("name", ""),
-                description=i.get("description", ""), mac=i.get("mac", "")) for i in row["interfaces"]]
+                description=i.get("description", ""), mac=i.get("mac", "")) for i in known_interfaces.values()]
             row["neighbors"] = snmp_discovery.deduplicate(
                 snmp_discovery.parse_lldp(lldp, adapters) + snmp_discovery.parse_cdp(cdp, adapters))
-            if options["additional_ips"]:
-                ips = await read(IP_ADDRESS)
+            if "addresses" in wanted:
+                failures = []
+                ips = await read(IP_ADDRESS, failures=failures)
                 if not ips:
-                    ips = await read(LEGACY_IP)
+                    ips = await read(LEGACY_IP, failures=failures)
                 row["addresses"] = parse_addresses(ips, row["interfaces"])
+                finish("addresses", row["addresses"], failures)
+            if "_inventory_tables" in options:
+                return row
             from services import snmp_lag
             lag = {}
             for prefix in (snmp_lag.AGGREGATE, snmp_lag.ATTACHED, snmp_lag.STACK):

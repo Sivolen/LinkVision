@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from models import Device, DeviceIP, Link, Group, MapShape, Map, NetworkDiscoveryJob, NetworkDeviceIdentity, SnmpConfiguration, DeviceType, User, db
 from services import snmp_configuration, snmp_jobs
 from services.network_identity import add_lldp_neighbors, consolidate, conflicting_identity, hardware_chassis, normalize_scope, resolve_links, strong_match, stable_key, port_key
-from services.network_scan import RequestLimiter, collect, enrich
+from services.network_scan import RequestLimiter, collect, enrich, inventory_tables
 from services.notifications import emit_background
 
 ACTIVE = {"queued", "running", "cancelling"}
@@ -24,6 +24,12 @@ DEFAULTS = dict(icmp=True, snmp=True, snmp_without_icmp=True, additional_ips=Tru
     workers=8, depth=2, max_devices=1000, duration=600, rate=20)
 BOUNDS = dict(icmp_timeout=(0.1, 5), icmp_attempts=(1, 3), snmp_timeout=(0.1, 10), snmp_retries=(0, 2),
     workers=(1, 16), depth=(0, 5), max_devices=(1, 1000), duration=(5, 1800), rate=(1, 100))
+
+
+def discard_temporary_profile(job_id):
+    profile = db.session.get(SnmpConfiguration, "temporary:" + job_id)
+    if profile:
+        db.session.delete(profile)
 
 
 def validate_settings(data):
@@ -68,18 +74,19 @@ def validate_settings(data):
         for ip in set(normalize_scope([entry])) & origins.keys():
             origins[ip].append(entry.strip())
     return dict(addresses=targets, origins=origins, scope=data.get("scope"), exclusions=data.get("exclusions", []),
-                profiles=list(dict.fromkeys(profiles)), profile_ranges=bindings, options=options, preferred=preferred)
+                profiles=list(dict.fromkeys(profiles)), profile_ranges=bindings, options=options, preferred=preferred,
+                snmp_overrides=[key for key in ("snmp_timeout", "snmp_retries") if key in incoming])
 
 
 def profiles_for(settings, map_id=None):
     # resolve() applies global policy and existing encrypted credentials.
     configs = []
+    global_row = db.session.get(SnmpConfiguration, "global")
     for scope in settings["profiles"]:
-        row = db.session.get(SnmpConfiguration, scope)
+        row = global_row if scope == "global" else db.session.get(SnmpConfiguration, scope)
         if scope != "global" and not row:
             raise ValueError("SNMP profile no longer exists")
         did = row.device_id if row else None
-        global_row = db.session.get(SnmpConfiguration, "global")
         allowed = (global_row.options if global_row else {}).get("allowed_networks", [])
         targets = settings.get("profile_ranges", {}).get(scope, settings["addresses"])
         permitted = [ip for ip in targets if any(ipaddress.ip_address(ip) in ipaddress.ip_network(net, strict=False) for net in allowed)]
@@ -88,8 +95,14 @@ def profiles_for(settings, map_id=None):
         device = SimpleNamespace(id=did, ips=[SimpleNamespace(ip_address=permitted[0])])
         override = SimpleNamespace(mode=row.mode, options={**row.options, "management_ip": ""},
                                    encrypted_secrets=row.encrypted_secrets) if row and scope != "global" else None
-        config = snmp_configuration.resolve(device, individual_row=override)
+        try:
+            config = snmp_configuration.resolve(device, global_row=global_row, individual_row=override)
+        except snmp_configuration.SnmpDisabled:
+            if scope == "global" and settings["options"]["icmp"]:
+                continue
+            raise
         config.pop("target", None)
+        config["_profile_revision"] = snmp_configuration.credential_revision(row, global_row)
         config["_addresses"] = set(permitted)
         configs.append((scope, config))
     # Existing devices may have working per-device credentials that differ from
@@ -97,27 +110,34 @@ def profiles_for(settings, map_id=None):
     if "global" in settings["profiles"]:
         ownership = {}
         ownership_query = db.session.query(DeviceIP.ip_address, DeviceIP.device_id).join(Device)
-        if map_id:
-            ownership_query = ownership_query.filter(Device.map_id == map_id)
         for address, device_id in ownership_query.filter(DeviceIP.ip_address.in_(settings["addresses"])):
             ownership.setdefault(address, set()).add(device_id)
-        candidate_ids = {next(iter(ids)) for ids in ownership.values() if len(ids) == 1}
+        candidate_ids = set().union(*ownership.values())
         overrides = {row.device_id: row for row in SnmpConfiguration.query.filter(
             SnmpConfiguration.device_id.in_(candidate_ids), SnmpConfiguration.mode == "individual")}
-        for device in Device.query.options(selectinload(Device.ips)).filter(Device.id.in_(candidate_ids)):
-            row = overrides.get(device.id)
-            if not row:
-                continue
-            addresses = {ip.ip_address for ip in device.ips if ownership.get(ip.ip_address) == {device.id}}
-            if not addresses:
-                continue
+        overrides_by_device = {}
+        for device in Device.query.options(selectinload(Device.ips)).filter(Device.id.in_(overrides)).order_by(Device.id):
             try:
-                config = snmp_configuration.resolve(device)
+                config = snmp_configuration.resolve(device, global_row=global_row, individual_row=overrides[device.id])
             except (ValueError, snmp_configuration.SnmpDisabled):
                 continue
             config.pop("target", None)
-            config["_addresses"] = addresses
-            configs.insert(0, (row.scope, config))
+            config["_profile_revision"] = snmp_configuration.credential_revision(overrides[device.id], global_row)
+            overrides_by_device[device.id] = config
+        scopes = {}
+        credential_fields = ("version", "username", "security_level", "auth_protocol", "priv_protocol",
+                             "context_name", "port", "community", "auth_password", "priv_password")
+        for address, owners in ownership.items():
+            if not owners <= overrides_by_device.keys():
+                continue
+            selected = min(owners)
+            config = overrides_by_device[selected]
+            if any(any(config.get(key) != overrides_by_device[did].get(key) for key in credential_fields)
+                   for did in owners):
+                continue
+            scopes.setdefault(selected, set()).add(address)
+        configs[:0] = [(overrides[did].scope, {**overrides_by_device[did], "_addresses": addresses})
+                       for did, addresses in sorted(scopes.items())]
     if not configs and not settings["options"]["icmp"]:
         raise ValueError("Profile has no targets in allowed SNMP networks")
     for i, (_, a) in enumerate(configs):
@@ -212,6 +232,7 @@ def reconcile(devices, map_id):
             row["name"] = dev.name or row["name"]
             current = dev.primary_ip or next((ip.ip_address for ip in dev.ips), "")
             row["primary_ip"] = current or row["primary_ip"]
+            row.setdefault("monitoring_ip", dev.monitoring_ip)
             for entry in dev.ips:
                 if entry.ip_address not in {ip["address"] for ip in row["ips"]}:
                     row["ips"].append(dict(address=entry.ip_address, source="inventory"))
@@ -226,23 +247,42 @@ def build_results(observations, settings, map_id):
     if settings["options"]["lldp"] and settings["options"]["build_links"]:
         add_lldp_neighbors(devices, settings["options"]["max_devices"])
     preferred = set(settings.get("preferred", []))
+    observed_by_ip = {row["ip"]: row for row in observations if row.get("snmp")}
     for device in devices:
-        choices = [r for r in observations if r["ip"] in device["members"] and r.get("snmp")]
         usable = {ip["address"] for ip in device["ips"] if not ip.get("virtual") and not ip.get("ambiguous")}
-        choices = [r for r in choices if r["ip"] in usable]
+        choices = [observed_by_ip[ip] for ip in device["members"] if ip in usable and ip in observed_by_ip]
         choices.sort(key=lambda r: (r["ip"] not in preferred, ipaddress.ip_address(r["ip"])))
         if choices:
             device["primary_ip"] = choices[0]["ip"]
-        device["monitoring_ip"] = device["primary_ip"]
+            working = min(choices, key=lambda row: (
+                not bool(row.get("neighbors")), not bool(row.get("interfaces")),
+                -sum(state == "read" for state in row.get("table_states", {}).values())))
+            device["snmp_ip"] = device["discovery_snmp_ip"] = working["ip"]
+            device["profile"] = working.get("profile")
+            device["working_profiles"] = {row["ip"]: row.get("profile") or "global" for row in choices}
+            device["working_revisions"] = {row["ip"]: row["profile_revision"] for row in choices if row.get("profile_revision")}
+        else:
+            device["snmp_ip"] = ""
+            if usable and device["primary_ip"] not in usable:
+                device["primary_ip"] = min(usable, key=ipaddress.ip_address)
+        device["selected"] = device.get("lldp_only") or device["primary_ip"] in usable
+    links, unresolved = resolve_links(devices) if settings["options"]["build_links"] else ([], [])
     reconcile(devices, map_id)
     # Unmanaged endpoints retain exactly what a uniquely matched neighbor says;
     # this is a hint, never a hardware identifier or an invented interface.
+    unmanaged_by_ip = {}
+    for target in devices:
+        if not target["snmp"]:
+            for ip in target["ips"]:
+                if not ip.get("virtual") and not ip.get("ambiguous"):
+                    unmanaged_by_ip.setdefault((target["context"], ip["address"]), set()).add(target["id"])
+    by_id = {target["id"]: target for target in devices}
     for source in devices:
         for neighbor in source["neighbors"]:
-            candidates = [target for target in devices if not target["snmp"] and target["context"] == source["context"]
-                and set(neighbor.get("management_ips", [])) & {ip["address"] for ip in target["ips"] if not ip.get("virtual")}]
+            candidates = set().union(*(unmanaged_by_ip.get((source["context"], ip), ())
+                                       for ip in neighbor.get("management_ips", []))) - {source["id"]}
             if len(candidates) == 1:
-                target = candidates[0]
+                target = by_id[next(iter(candidates))]
                 target.setdefault("neighbor_hints", []).append(dict(source=source["id"],
                     name=neighbor.get("system_name", ""), description=neighbor.get("system_description", "")))
     for target in devices:
@@ -266,7 +306,6 @@ def build_results(observations, settings, map_id):
                 candidates = [kind for kind in types if re.search(r"switch|коммут|комут|cloudengine", kind.name, re.I)]
             if len(candidates) == 1:
                 device["type_id"] = candidates[0].id
-    links, unresolved = resolve_links(devices) if settings["options"]["build_links"] else ([], [])
     reconcile_links(links, devices, map_id)
     matched = {d["existing_id"] for d in devices if d.get("existing_id")}
     scope = set(settings["addresses"])
@@ -278,7 +317,7 @@ def build_results(observations, settings, map_id):
 
 
 async def scan(settings, profiles, progress, cancelled):
-    options = settings["options"]
+    options = {**settings["options"], "_snmp_overrides": settings.get("snmp_overrides")}
     gate = RequestLimiter(options["rate"])
     icmp_limit, snmp_limit = asyncio.Semaphore(min(4, options["workers"])), asyncio.Semaphore(options["workers"])
     observations, checked, queued = [], set(), set(settings["addresses"])
@@ -328,19 +367,23 @@ async def scan(settings, profiles, progress, cancelled):
                     counters["errors"] += 1
         yield_results = []
         tasks = [asyncio.create_task(worker()) for _ in range(options["workers"])]
-        while tasks:
-            done, tasks = await asyncio.wait(tasks, timeout=.5, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                await task
-            progress(counters, observations=observations)
-            if cancelled() or time.monotonic() >= deadline:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                break
+        try:
+            while tasks:
+                done, tasks = await asyncio.wait(tasks, timeout=.5, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    await task
+                progress(counters, observations=observations)
+                if cancelled() or time.monotonic() >= deadline:
+                    break
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         return yield_results
     configs = dict(profiles)
-    enriched = []
+    attempted = set()
+    wanted = inventory_tables(options)
+    preferred = set(settings.get("preferred", []))
     for depth in range(options["depth"] + 1):
         targets = sorted(queued - checked, key=ipaddress.ip_address)
         if not targets:
@@ -360,44 +403,48 @@ async def scan(settings, profiles, progress, cancelled):
             allowed_members = {ip for group in groups[:options["max_devices"]] for ip in group["members"]}
             observations[:] = [r for r in observations if r["ip"] in allowed_members]
             groups = groups[:options["max_devices"]]
-        leaders = []
+        samples_by_ip = {row["ip"]: row for row in observations if row["snmp"]}
+        inventory_groups = []
         for group in groups:
-            samples = [r for r in observations if r["ip"] in group["members"] and r["snmp"]]
-            samples.sort(key=lambda r: (r["ip"] not in settings["preferred"], ipaddress.ip_address(r["ip"])))
-            if samples and not any(r["ip"] in enriched for r in samples):
-                leaders.append(samples[0])
+            samples = [samples_by_ip[ip] for ip in group["members"] if ip in samples_by_ip]
+            samples.sort(key=lambda r: (r["ip"] not in preferred, ipaddress.ip_address(r["ip"])))
+            if samples:
+                inventory_groups.append(samples)
         counters["stage"] = "interfaces-neighbors"
-        counters["inventory_total"] = len(leaders)
+        counters["inventory_total"] = len(inventory_groups)
         counters["inventory_checked"] = 0
         progress(counters, force=True, observations=observations)
-        async def extend(row):
+        async def extend(row, tables, previous):
+            attempted.add(row["ip"])
+            read_options = options if not previous else {**options, "_inventory_tables": tables,
+                "_known_interfaces": [port for sample in previous for port in sample["interfaces"]]}
             try:
                 # Include time spent waiting for the shared request gate.
                 per_device = min(90, max(30, 20 * options["workers"] / options["rate"],
                                          options["snmp_timeout"] * (options["snmp_retries"] + 1) * 6))
-                result = await asyncio.wait_for(enrich(row, configs[row["profile"]], options, gate), timeout=per_device)
-                enriched.append(row["ip"])
-                return result
+                await asyncio.wait_for(enrich(row, configs[row["profile"]], read_options, gate), timeout=per_device)
             except asyncio.TimeoutError:
                 row["errors"].append("inventory-timeout")
             except (ValueError, OSError):
                 row["errors"].append("inventory-incomplete")
+        async def extend_group(samples):
+            try:
+                previous = [row for row in samples if row["ip"] in attempted]
+                complete = {table for row in previous for table, state in row.get("table_states", {}).items()
+                            if state == "read"}
+                remaining = wanted - complete
+                for row in [row for row in samples if row["ip"] not in attempted][:max(0, 3 - len(previous))]:
+                    if not remaining or cancelled() or time.monotonic() >= deadline:
+                        break
+                    await extend(row, remaining, previous)
+                    previous.append(row)
+                    remaining -= {table for table, state in row.get("table_states", {}).items() if state == "read"}
             finally:
                 counters["inventory_checked"] += 1
-                counters["interfaces"] += len(row["interfaces"])
-                counters["neighbors"] = counters.get("neighbors", 0) + len(row["neighbors"])
-        await bounded(leaders, extend)
-        # Reuse the enriched agent data for positively matched aliases.
-        for group in groups:
-            samples = [r for r in observations if r["ip"] in group["members"]]
-            source = next((r for r in samples if r["ip"] in enriched), None)
-            if source:
-                for row in samples:
-                    if row is not source and row["snmp"]:
-                        for key in ("interfaces", "neighbors", "addresses"):
-                            row[key] = copy.deepcopy(source[key])
-                        for key in ("vendor", "model"):
-                            row[key] = source.get(key, row.get(key, ""))
+        await bounded(inventory_groups, extend_group)
+        inventory, _ = consolidate(observations, options["merge"])
+        counters["interfaces"] = sum(len(row["interfaces"]) for row in inventory)
+        counters["neighbors"] = sum(len(row["neighbors"]) for row in inventory)
         progress(counters, force=True, observations=observations)
         if not options["recursive"] or depth >= options["depth"]:
             break
@@ -423,6 +470,9 @@ def dispatch(app):
         NetworkDiscoveryJob.query.filter(NetworkDiscoveryJob.status.in_(["running", "cancelling"]),
             NetworkDiscoveryJob.updated_at < cutoff).update(
                 dict(status="failed", error="Worker interrupted; partial results retained"), synchronize_session=False)
+        active_ids = db.session.query(NetworkDiscoveryJob.id).filter(NetworkDiscoveryJob.status.in_(ACTIVE))
+        SnmpConfiguration.query.filter(SnmpConfiguration.scope.startswith("temporary:"),
+            db.func.substr(SnmpConfiguration.scope, 11).notin_(active_ids)).delete(synchronize_session=False)
         NetworkDiscoveryJob.query.filter(NetworkDiscoveryJob.updated_at < datetime.now() - timedelta(days=30),
             NetworkDiscoveryJob.status.notin_(ACTIVE)).delete(synchronize_session=False)
         db.session.commit()
@@ -492,6 +542,7 @@ def run(app, job_id):
                             "links": len(job.results["links"]), "elapsed": round(time.monotonic() - started, 1)}
             job.status = "cancelled" if stopped else "completed_with_warnings" if counters["errors"] else "completed"
             job.updated_at = datetime.now()
+            discard_temporary_profile(job.id)
             db.session.commit()
             emit_background("network_discovery_progress", dict(id=job.id, status=job.status),
                 room="network-discovery:" + job.id)
@@ -501,6 +552,7 @@ def run(app, job_id):
             job = db.session.get(NetworkDiscoveryJob, job_id)
             if job:
                 job.status, job.error, job.updated_at = "failed", "Discovery failed; verify configured access and profiles", datetime.now()
+                discard_temporary_profile(job.id)
                 db.session.commit()
     finally:
         snmp_jobs._slots.release()

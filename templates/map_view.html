@@ -259,6 +259,7 @@
             <button type="button" id="inspectorClose" aria-label="{{ _('Закрыть') }}"><i class="fas fa-times" aria-hidden="true"></i></button>
         </div>
         <div class="map-inspector-ip"><span id="inspectorIp"></span><button type="button" id="inspectorCopyIp" title="{{ _('Копировать IP') }}" aria-label="{{ _('Копировать IP') }}"><i class="fas fa-copy" aria-hidden="true"></i></button></div>
+        <p id="inspectorDiscoverySnmpIp" class="small text-muted mb-1" hidden></p>
         <button type="button" id="inspectorAcknowledge" class="map-inspector-ack btn btn-outline-secondary btn-sm" hidden></button>
         <div class="map-inspector-tabs" role="tablist" aria-label="{{ _('Устройство') }}">
             <button type="button" class="active" data-inspector-tab="overview" role="tab" aria-selected="true">{{ _('Обзор') }}</button>
@@ -317,6 +318,7 @@
                 <label>{{ _('Имя') }} *<input type="text" id="inspectorEditName" required></label>
                 <div class="map-inspector-ip-fields"><span>{{ _('IP-адреса') }}</span><div id="inspectorEditIps"></div><button type="button" id="inspectorAddIp" class="map-inspector-add-ip"><i class="fas fa-plus" aria-hidden="true"></i> {{ _('Добавить IP') }}</button></div>
                 <label>{{ 'Primary IP' if current_locale == 'en' else 'Основной IP' }}<select id="inspectorEditPrimaryIp"></select></label>
+                <label>{{ 'ICMP polling address' if current_locale == 'en' else 'Адрес ICMP-мониторинга' }}<select id="inspectorEditMonitoringIp"></select></label>
                 <div class="inspector-field-grid">
                 <label>{{ _('Тип устройства') }} *<select id="inspectorEditType" required></select></label>
                 <label>{{ _('Группа') }}<select id="inspectorEditGroup"></select></label>

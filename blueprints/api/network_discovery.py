@@ -28,7 +28,8 @@ def review_view(result):
     """Keep walks, raw observations and evidence out of the results screen."""
     devices = [dict(
         (key, device.get(key)) for key in ("id", "name", "primary_ip", "type_id", "selected",
-                                           "vendor", "model", "snmp", "snmp_state", "lldp_only", "match", "existing_id")
+                                           "vendor", "model", "snmp", "snmp_state", "lldp_only", "match", "existing_id",
+                                           "monitoring_ip", "snmp_ip", "discovery_snmp_ip")
     ) | dict(ips=[{key: ip[key] for key in ("address", "virtual", "ambiguous", "selected") if key in ip}
                    for ip in device["ips"]], interface_count=len(device["interfaces"]),
              icmp=device.get("icmp", any(ip.get("icmp") for ip in device["ips"])),
@@ -37,6 +38,60 @@ def review_view(result):
                 links=[{key: value for key, value in link.items() if key != "evidence"}
                        for link in result.get("links", [])],
                 unresolved_count=len(result.get("unresolved", [])))
+
+
+@network_discovery_bp.get("/network-discovery/jobs/<job_id>/diagnostics")
+@login_required
+def diagnostics(job_id):
+    row = db.session.get(NetworkDiscoveryJob, job_id)
+    if not row or not authorized(row):
+        return jsonify(error="Discovery not found"), 404
+    result = row.results
+    devices = {d["id"]: d for d in result.get("devices", [])}
+    scope = set(row.settings.get("addresses", []))
+    unresolved = []
+    for entry in result.get("unresolved", []):
+        neighbor = entry["observation"]
+        ips = neighbor.get("management_ips", [])
+        reason = entry["reason"]
+        if reason == "neighbor-not-found" and ips and not scope.intersection(ips):
+            reason = "outside-scan-scope"
+        unresolved.append(dict(source=entry["source"], reason=reason,
+            protocols=neighbor.get("protocols", []), addresses=ips,
+            local_port=neighbor.get("local_port"), remote_port=neighbor.get("remote_port")))
+    links = []
+    for link in result.get("links", []):
+        reason = link.get("reason")
+        if link.get("existing_id"):
+            reason = "already-exists"
+        elif not all(devices.get(link[key], {}).get("selected") for key in ("source", "target")):
+            reason = "outside-import"
+        elif not reason and not link.get("selected"):
+            reason = "excluded"
+        links.append({key: link.get(key) for key in (
+            "id", "source", "target", "source_interface", "target_interface", "confidence", "protocols"
+        )} | {"reason": reason})
+    imported = row.imported or {}
+    observations = result.get("observations", [])
+    return jsonify(
+        devices={did: {"name": d["name"], "primary_ip": d["primary_ip"]} for did, d in devices.items()},
+        statistics=dict(addresses_observed=len({item["ip"] for item in observations}),
+            unique_devices=len(devices),
+            additional_addresses=sum(max(0, sum(not ip.get("virtual") and not ip.get("ambiguous")
+                                                for ip in d["ips"] if ip.get("source") != "inventory") - 1)
+                                     for d in devices.values()),
+            snmp_devices=sum(bool(d["snmp"]) for d in devices.values()),
+            neighbor_records=sum(len(d["neighbors"]) for d in devices.values()),
+            confirmed_links=sum(link["confidence"] in {"unidirectional", "bidirectional", "manual"} for link in links),
+            review_links=sum(link["confidence"] in {"incomplete", "logical-aggregate"} for link in links),
+            unresolved=len(unresolved), imported_devices=len(imported.get("devices", [])),
+            imported_links=len(imported.get("links", []))),
+        conflicts=result.get("conflicts", []), unresolved=unresolved, links=links,
+        probes=[{key: sample.get(key) for key in ("ip", "icmp", "snmp", "response_ms")}
+                for sample in row.progress.get("address_results", [])],
+        tables=[{key: sample.get(key) for key in ("ip", "snmp_state", "table_states", "errors")}
+                for sample in observations if sample.get("table_states") or sample.get("errors")],
+    )
 
 
 @network_discovery_bp.post("/network-discovery/profiles")
@@ -78,9 +133,12 @@ def jobs():
             NetworkDiscoveryJob.created_at.desc()).limit(30).all()
         return jsonify(jobs=[engine.public_job(row, False) for row in rows],
             profiles=[dict(id=row.scope, name="Global" if row.scope == "global" else row.scope.removeprefix("discovery:"))
-                      for row in SnmpConfiguration.query.order_by(SnmpConfiguration.scope)],
+                      for row in SnmpConfiguration.query.filter(
+                          ~SnmpConfiguration.scope.startswith("temporary:")).order_by(SnmpConfiguration.scope)],
             types=[dict(id=row.id, name=row.name, icon=row.icon_filename, width=row.width, height=row.height)
-                   for row in DeviceType.query.order_by(DeviceType.name)])
+                   for row in DeviceType.query.order_by(DeviceType.name)],
+            maps=[dict(id=row.id, name=row.name) for row in Map.query.with_entities(Map.id, Map.name)
+                  .filter(Map.is_locked.is_(False)).order_by(Map.name, Map.id)])
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify(error="Invalid job"), 400
@@ -90,10 +148,29 @@ def jobs():
             return jsonify(error="Target map unavailable"), 403
         if NetworkDiscoveryJob.query.filter(NetworkDiscoveryJob.status.in_(engine.ACTIVE)).count() >= 4:
             return jsonify(error="Discovery queue is full"), 429
-        settings = engine.validate_settings({key: value for key, value in data.items() if key != "map_id"})
+        settings = engine.validate_settings({key: value for key, value in data.items()
+                                             if key not in {"map_id", "temporary_profile"}})
+        job_id = str(uuid4())
+        temporary = data.get("temporary_profile")
+        if temporary is not None:
+            if not settings["options"]["snmp"] or not isinstance(temporary, dict) or set(temporary) - {"options", "secrets"}:
+                raise ValueError("Invalid temporary SNMP profile")
+            options, secrets = temporary.get("options"), temporary.get("secrets")
+            if not isinstance(options, dict) or not isinstance(secrets, dict):
+                raise ValueError("Invalid temporary SNMP profile")
+            required = {"community"} if options.get("version", "2c") == "2c" else {
+                "authPriv": {"auth_password", "priv_password"}, "authNoPriv": {"auth_password"}
+            }.get(options.get("security_level", "authPriv"), set())
+            if any(not secrets.get(key) for key in required):
+                raise ValueError("Enter all required temporary SNMP credentials")
+            profile_scope = "temporary:" + job_id
+            snmp_configuration.save_profile({**temporary, "mode": "individual"},
+                                            temporary_scope=profile_scope, commit=False)
+            settings["profiles"] = [profile_scope]
+            settings["profile_ranges"] = {}
         if settings["options"]["snmp"]:
             engine.profiles_for(settings, mid)
-        row = NetworkDiscoveryJob(id=str(uuid4()), owner_id=current_user.id, map_id=mid, settings=settings,
+        row = NetworkDiscoveryJob(id=job_id, owner_id=current_user.id, map_id=mid, settings=settings,
                                   status="queued", results={}, progress={"total": len(settings["addresses"]), "checked": 0})
         db.session.add(row)
         db.session.commit()
@@ -136,9 +213,14 @@ def job(job_id):
     if request.method == "DELETE":
         if row.status in engine.ACTIVE:
             row.status = "cancelled" if row.status == "queued" else "cancelling"
+            if row.status == "cancelled":
+                engine.discard_temporary_profile(row.id)
             row.updated_at = datetime.now()
             db.session.commit()
         return jsonify(engine.public_job(row))
+    NetworkDiscoveryJob.query.filter_by(id=job_id).update({NetworkDiscoveryJob.id: NetworkDiscoveryJob.id},
+                                                         synchronize_session=False)
+    db.session.expire_all()
     if row.status not in {"completed", "completed_with_warnings", "cancelled", "failed"}:
         return jsonify(error="Results are not editable yet"), 409
     try:
@@ -171,7 +253,7 @@ def reuse_job(job_id):
     if source.status in engine.ACTIVE or not source.results.get("devices"):
         return jsonify(error="Results are not available"), 409
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {"map_id"}:
+    if not isinstance(data, dict) or "map_id" not in data or set(data) - {"map_id", "carry_review"}:
         return jsonify(error="Invalid target map"), 400
     map_id = data["map_id"]
     if map_id is not None:
@@ -183,6 +265,8 @@ def reuse_job(job_id):
         return jsonify(error="Discovery observations are unavailable"), 409
     results = engine.build_results(observations, source.settings, map_id)
     network_import.keep_confirmed_ports(source.results.get("links", []), results)
+    if data.get("carry_review") is True:
+        network_import.carry_selection(source.results, results)
     engine.reconcile_links(results["links"], results["devices"], map_id)
     row = NetworkDiscoveryJob(id=str(uuid4()), owner_id=current_user.id, map_id=map_id, settings=source.settings,
                               status="completed_with_warnings" if source.progress.get("errors") else "completed",
@@ -211,7 +295,7 @@ def import_job(job_id):
         db.session.rollback()
         return jsonify(error="Invalid import"), 400
     mid = data.get("map_id", row.map_id)
-    if mid and (type(mid) is not int or not can_edit_map(mid)):
+    if mid is not None and (type(mid) is not int or not can_edit_map(mid)):
         return jsonify(error="Access denied"), 403
     try:
         result = network_import.import_results(row, data, current_user.id)

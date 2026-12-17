@@ -332,9 +332,12 @@ def run(app, device_id, token, map_id=None):
                 map_obj = db.session.get(Map, source.map_id) if source else None
                 # snmp_periodic queues work through this module.
                 from services.snmp_periodic import discovery_allowed
+                device_profile = snmp_configuration.profile(device_id) if periodic else None
 
                 return (
                     (periodic and (not source or not discovery_allowed(source)))
+                    or (periodic and device_profile and (device_profile.mode == "disabled"
+                        or device_profile.options.get("periodic_polling") is False))
                     or (scheduler and scheduler.stop_event.is_set())
                     or not map_obj
                     or map_obj.is_locked
@@ -348,7 +351,8 @@ def run(app, device_id, token, map_id=None):
                 if cancelled():
                     raise asyncio.CancelledError()
                 device = db.session.get(Device, device_id)
-                config = snmp_configuration.resolve(device)
+                resolve = snmp_configuration.resolve_monitoring if periodic else snmp_configuration.resolve
+                config = resolve(device)
                 interfaces = SnmpInterface.query.filter_by(
                     device_id=device_id, active=True
                 ).all()

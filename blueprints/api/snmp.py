@@ -177,11 +177,14 @@ def configuration(device_id=None):
             else settings.profile(device_id)
         )
         inherited = {}
+        named = settings.referenced_profile(row) if device_id else None
         if device_id:
             global_profile = settings.profile()
+            effective = {**(global_profile.options if global_profile else {}), **(named.options if named else {})}
             # Only ordinary device-level defaults, never global secrets/scope.
             keys = (
                 "enabled",
+                "periodic_polling",
                 "version",
                 "username",
                 "security_level",
@@ -197,16 +200,12 @@ def configuration(device_id=None):
                 "critical_percent",
                 "stale_seconds",
             )
-            inherited = {
-                key: (global_profile.options if global_profile else {}).get(
-                    key, settings.DEFAULTS[key]
-                )
-                for key in keys
-            }
+            inherited = {key: effective.get(key, settings.DEFAULTS[key]) for key in keys}
         return jsonify(
             **settings.public_profile(row),
             defaults=settings.DEFAULTS,
             inherited_options=inherited,
+            credential_profile=named.scope.removeprefix("discovery:") if named else None,
             device_addresses=(
                 [ip.ip_address for ip in db.session.get(Device, device_id).ips]
                 if device_id

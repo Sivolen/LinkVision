@@ -1,5 +1,6 @@
 """Read-only SNMP configuration. Secrets never enter device serializers."""
 
+import hashlib
 import ipaddress
 import json
 import math
@@ -26,7 +27,9 @@ class SnmpKeyError(ValueError):
 
 SECRETS = {"community", "auth_password", "priv_password"}
 DEFAULTS = dict(
+    access_allowed=True,
     enabled=False,
+    periodic_polling=True,
     version="2c",
     username="",
     security_level="authPriv",
@@ -57,6 +60,7 @@ DEFAULTS = dict(
     management_ip="",
 )
 GLOBAL_POLICY_KEYS = {
+    "access_allowed",
     "notifications_enabled",
     "alert_samples",
     "alert_min_seconds",
@@ -71,6 +75,7 @@ GLOBAL_POLICY_KEYS = {
     "reconciliation_device_ids",
     "interface_refresh_enabled",
 }
+DEVICE_POLLING_OPTIONS = {"poll_interval", "interface_refresh", "warning_percent", "critical_percent", "stale_seconds"}
 
 RANGES = dict(
     port=(1, 65535),
@@ -131,7 +136,19 @@ def public_profile(row):
     )
 
 
-def save_profile(data, device_id=None, *, discovery_name=None):
+def referenced_profile(row):
+    reference = row.options.get("credential_profile", "") if row and row.mode == "individual" else ""
+    return db.session.get(SnmpConfiguration, reference) if reference.startswith("discovery:") else None
+
+
+def credential_revision(row, global_row):
+    """Track changes to encrypted stored credentials without hashing plaintext."""
+    records = (global_row, row, referenced_profile(row))
+    state = [(item.scope, item.mode, item.options, item.encrypted_secrets) for item in records if item]
+    return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+
+
+def save_profile(data, device_id=None, *, discovery_name=None, temporary_scope=None, commit=True):
     if not isinstance(data, dict) or set(data) - {"mode", "options", "secrets"}:
         raise ValueError("Invalid configuration")
     discovery_scope = None
@@ -141,6 +158,8 @@ def save_profile(data, device_id=None, *, discovery_name=None):
         ):
             raise ValueError("Invalid discovery profile name")
         discovery_scope = "discovery:" + discovery_name
+    elif temporary_scope is not None:
+        discovery_scope = temporary_scope
     row = db.session.get(SnmpConfiguration, discovery_scope) if discovery_scope else profile(device_id)
     mode = data.get("mode", row.mode if row else "inherit")
     if mode not in {"inherit", "individual", "disabled"}:
@@ -169,7 +188,9 @@ def save_profile(data, device_id=None, *, discovery_name=None):
             if key != "timeout" and type(value) is not int:
                 raise ValueError(f"{key} must be an integer")
         elif key in (
+            "access_allowed",
             "enabled",
+            "periodic_polling",
             "reconciliation_enabled",
             "interface_refresh_enabled",
             "notifications_enabled",
@@ -267,7 +288,10 @@ def save_profile(data, device_id=None, *, discovery_name=None):
             },
             synchronize_session=False,
         )
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
 
     snmp_logger.info(
         "SNMP configuration saved scope=%s mode=%s option_keys=%s secret_keys_changed=%s allowed_network_count=%s",
@@ -288,12 +312,22 @@ def resolve(device, *, global_row=_UNLOADED, individual_row=_UNLOADED):
         global_row = profile()
     row = profile(device.id) if individual_row is _UNLOADED else individual_row
     config = {**DEFAULTS, **(global_row.options if global_row else {})}
+    if not config["access_allowed"]:
+        raise SnmpDisabled("SNMP is disabled by global policy")
     config["management_ip"] = ""
     config.update(decrypt(global_row))
     config["source"] = "global"
     if row and row.mode == "disabled":
         config["enabled"] = False
     elif row and row.mode == "individual":
+        scope = row.options.get("credential_profile", "")
+        if scope:
+            reference = referenced_profile(row)
+            if not reference:
+                raise ValueError("The SNMP credential profile is unavailable")
+            config.update({key: value for key, value in reference.options.items()
+                           if key not in GLOBAL_POLICY_KEYS})
+            config.update(decrypt(reference))
         config.update(
             {
                 key: value
@@ -303,6 +337,12 @@ def resolve(device, *, global_row=_UNLOADED, individual_row=_UNLOADED):
         )
         config.update(decrypt(row))
         config["source"] = "individual"
+    elif row:
+        config.update({key: value for key, value in row.options.items() if key in DEVICE_POLLING_OPTIONS})
+    if row and row.options.get("periodic_polling") is False:
+        config["periodic_polling"] = False
+    if global_row and global_row.options.get("periodic_polling") is False:
+        config["periodic_polling"] = False
     if not config["enabled"]:
         raise SnmpDisabled("SNMP is disabled")
     if row:
@@ -340,4 +380,11 @@ def resolve(device, *, global_row=_UNLOADED, individual_row=_UNLOADED):
                 raise ValueError(
                     "SNMPv3 passphrases must contain at least 8 characters"
                 )
+    return config
+
+
+def resolve_monitoring(device, **options):
+    config = resolve(device, **options)
+    if not config.get("periodic_polling", True):
+        raise SnmpDisabled("Periodic SNMP polling is disabled")
     return config

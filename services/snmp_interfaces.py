@@ -32,7 +32,7 @@ NUMERIC = {
 }
 
 
-def parse_inventory(values):
+def parse_inventory(values, *, require_if_index=True):
     rows = {}
     for key, prefix in COLUMNS.items():
         for oid, value in values.items():
@@ -49,8 +49,9 @@ def parse_inventory(values):
             rows.setdefault(int(suffix), {})[key] = value
     result = []
     for index, row in rows.items():
-        if row.get("if_index") != index:
+        if row.get("if_index", None if require_if_index else index) != index:
             continue
+        row.setdefault("if_index", index)
         row["speed_bps"] = (
             row.get("high_speed", 0) * 1000000 or row.get("speed") or None
         )
