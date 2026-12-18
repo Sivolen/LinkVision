@@ -244,7 +244,7 @@ def reconcile(devices, map_id):
 
 def build_results(observations, settings, map_id):
     devices, conflicts = consolidate(observations, settings["options"]["merge"])
-    if settings["options"]["lldp"] and settings["options"]["build_links"]:
+    if (settings["options"]["lldp"] or settings["options"]["cdp"]) and settings["options"]["build_links"]:
         add_lldp_neighbors(devices, settings["options"]["max_devices"])
     preferred = set(settings.get("preferred", []))
     observed_by_ip = {row["ip"]: row for row in observations if row.get("snmp")}

@@ -219,7 +219,7 @@ def review(job, data):
             row["confidence"] = "manual"
             rebuilt.append(row)
         mark_address_ambiguity(rebuilt)
-        if job.settings["options"]["lldp"] and job.settings["options"]["build_links"]:
+        if (job.settings["options"]["lldp"] or job.settings["options"]["cdp"]) and job.settings["options"]["build_links"]:
             add_lldp_neighbors(rebuilt, job.settings["options"]["max_devices"])
         result["links"], result["unresolved"] = resolve_links(rebuilt) if job.settings["options"]["build_links"] else ([], [])
         result["devices"] = reconcile(rebuilt, job.map_id)

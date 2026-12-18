@@ -259,12 +259,14 @@ try {
         checks.push('diagnostics show counts and export topology evidence without SNMP credentials');
     }
     const state = await evaluate("fetch('/_lab/state').then(r=>r.json())"); if (state.devices !== (dense ? 393 : 0)) throw Error('Map changed before import'); checks.push('working map untouched while scanning');
-    await click('[data-network-tab="topology"]');
+    if (await evaluate("!!document.querySelector('[data-network-tab=topology]')")) throw Error('Duplicate topology step remains');
+    await click('[data-network-continue]');
+    await click('[data-network-preview]');
     await until(() => evaluate("!document.querySelector('[data-network-canvas]').hidden"));
     if (await evaluate("document.querySelector('[data-network-status]').textContent.includes('undefined')")) {
         throw Error('Topology surfaced a JavaScript error');
     }
-    checks.push('topology preview opens automatically and partition toggle receives its event');
+    checks.push('one topology preview on import and partition toggle receives its event');
     if (dense) {
         await cdp('Emulation.setCPUThrottlingRate', { rate: 4 });
         measurements.interactions = await evaluate(`(async () => {
@@ -290,6 +292,7 @@ try {
         await cdp('Emulation.setCPUThrottlingRate', { rate: 1 });
     }
     await image('02-devices');
+    await click('[data-network-back-review]');
     await click('[data-network-continue]');
     await click('[data-network-new-map]'); await input('[data-network-map-name]', 'Discovered lab topology');
     await evaluate("document.querySelector('[data-network-preview]').scrollIntoView({block:'center'})");
@@ -421,8 +424,8 @@ try {
         await image('06-without-editor'); await click('[data-network-import]');
         await until(() => evaluate("!document.querySelector('[data-network-open-map]').hidden"));
         await click('[data-network-open-map]');
-        await until(() => evaluate("!!window.cy && cy.nodes().length===2 && cy.edges().length===1"));
-        checks.push('new map discovery, layout and import work without an existing Cytoscape editor');
+        await until(() => evaluate("!!window.cy && cy.nodes().length===8 && cy.edges().length===1"));
+        checks.push('standalone scan imports 2 scanned devices plus 6 advertised out-of-scope neighbors without inventing their unconfirmed links');
         await evaluate(`fetch('/set-language/en', { method: 'POST', headers: {
             'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || ''
         } }).then(response => response.ok)`);

@@ -399,6 +399,8 @@ class NeighborResolver:
         elif not remote or len(remote) > 32 or not (len(remote_ports) == 1 or target.get("lldp_only")
                                                       or reciprocal and not target["interfaces"]):
             confidence, reason = "incomplete", "remote-interface-ambiguous" if len(remote_ports) > 1 else "remote-interface-not-found"
+        elif target["identity"].get("neighbor_address_only") and not reciprocal:
+            confidence, reason = "incomplete", "insufficient-identity"
         else:
             confidence, reason = "unidirectional", None
         return target, local, remote, confidence, reason, suggestions
@@ -412,34 +414,48 @@ def add_lldp_neighbors(devices, limit):
     for row in devices:
         context = row["context"]
         for neighbor in row["neighbors"]:
-            if "LLDP" not in neighbor.get("protocols", []) or not neighbor.get("remote_port"):
+            if not {"LLDP", "CDP"}.intersection(neighbor.get("protocols", [])):
                 continue
             chassis = hardware_chassis(dict(chassis=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4)))
             ips = {ip for value in neighbor.get("management_ips", []) if (ip := address(value))}
+            subtype = neighbor.get("chassis_type")
+            if subtype == 5 and (chassis_ip := address(neighbor.get("chassis_id"))):
+                ips.add(chassis_ip)
+            address_only = False
             if not chassis:
-                # Some agents advertise a locally assigned chassis ID. Require
-                # a unique management address as separate evidence in that case.
                 opaque = clean_identifier(neighbor.get("chassis_id"))
-                if neighbor.get("chassis_type") not in {1, 2, 3, 6, 7} or not opaque or len(ips) != 1:
+                # Keep advertised endpoints even when port matching fails. A
+                # missing chassis is only a candidate, never hardware evidence.
+                if subtype == 4 or len(ips) != 1:
                     continue
-                chassis = "opaque:" + stable_key([neighbor.get("chassis_type"), opaque, sorted(ips)])
+                address_only = not opaque or subtype not in {1, 2, 3, 6, 7}
+                chassis = "opaque:" + stable_key([subtype, opaque, sorted(ips),
+                    clean_identifier(neighbor.get("system_name")) if address_only else ""])
             if (context, chassis) in known_chassis:
-                continue
-            candidates = interface_matches(row["interfaces"], neighbor.get("local_port"), neighbor.get("local_port_description"),
-                                           neighbor.get("local_port_subtype"), neighbor.get("local_interface_id"))
-            if len(candidates) != 1 or candidates[0].get("if_type") == 161 or (candidates[0].get("lag") or {}).get("is_aggregate"):
                 continue
             if any((context, ip) in known_ips for ip in ips):
                 continue
             item = observations.setdefault((context, chassis), dict(ips=set(), names=set(), descriptions=set(),
-                chassis_id=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4)))
+                chassis_id=neighbor.get("chassis_id"), chassis_type=neighbor.get("chassis_type", 4),
+                address_only=address_only, protocols=set()))
             item["ips"].update(ips)
+            item["protocols"].update(neighbor.get("protocols", []))
             if neighbor.get("system_name"):
                 item["names"].add(neighbor["system_name"])
             if neighbor.get("system_description"):
                 item["descriptions"].add(neighbor["system_description"])
             for ip in ips:
                 claimed_ips.setdefault((context, ip), set()).add(chassis)
+    # A CDP-only address hint must not take an address away from an endpoint
+    # independently identified by LLDP. Keep conflicting hardware claims intact.
+    for (context, chassis), item in list(observations.items()):
+        if item["address_only"] and any(
+            other != chassis and not observations[context, other]["address_only"]
+            for ip in item["ips"] for other in claimed_ips[context, ip]
+        ):
+            del observations[context, chassis]
+            for ip in item["ips"]:
+                claimed_ips[context, ip].discard(chassis)
     remaining = max(0, limit - len(devices))
     for (context, chassis), item in sorted(observations.items())[:remaining]:
         mac_label = item["chassis_id"] if chassis.startswith("opaque:") else ":".join(chassis[i:i + 2] for i in range(0, 12, 2))
@@ -450,8 +466,9 @@ def add_lldp_neighbors(devices, limit):
         name = next(iter(item["names"])) if len(item["names"]) == 1 else primary or f"LLDP {mac_label}"
         description = next(iter(item["descriptions"])) if len(item["descriptions"]) == 1 else ""
         devices.append(dict(id=stable_key([context, "lldp", chassis]), context=context,
-            identity=dict(context=context, chassis=mac_label, chassis_type=item["chassis_type"], lldp_only=True),
-            name=name[:255], primary_ip=primary, ips=[dict(address=ip, source="LLDP") for ip in safe_ips],
+            identity=dict(context=context, chassis=mac_label, chassis_type=item["chassis_type"], lldp_only=True,
+                          neighbor_address_only=item["address_only"]),
+            name=name[:255], primary_ip=primary, ips=[dict(address=ip, source="/".join(sorted(item["protocols"]))) for ip in safe_ips],
             members=[], snmp=False, snmp_state="not_checked", icmp=False, lldp_only=True, interfaces=[], neighbors=[],
             vendor="", model="", system=dict(sysDescr=description), confidence="observed", type_id=None, selected=True))
     return devices

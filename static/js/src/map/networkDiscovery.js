@@ -356,13 +356,15 @@ export function initNetworkDiscovery(cy, mapId) {
             const badge = textElement('span', state, 'discovery-state');
             badge.dataset.match = row.match;
             cells[5].append(badge,
-                textElement('div', [row.lldp_only && t('Только LLDP', 'LLDP only'), ({
+                textElement('div', [row.lldp_only && t('Только LLDP/CDP', 'LLDP/CDP only'), ({
                     working: t('SNMP работает', 'SNMP working'), disabled: t('SNMP отключён', 'SNMP disabled'),
                     unavailable: t('SNMP недоступен', 'SNMP unreachable'), auth_error: t('Ошибка авторизации SNMP', 'SNMP authentication failed'),
                     not_checked: t('SNMP не проверялся', 'SNMP not checked')
                 })[row.snmp_state] || (row.snmp && 'SNMP'), row.icmp && 'ICMP',
                     row.snmp && row.interface_count + ' IF', row.snmp && row.neighbor_count + ' LLDP/CDP']
                     .filter(Boolean).join(' · '), 'small text-muted'));
+            if (!row.primary_ip) cells[5].append(textElement('div',
+                t('Мониторинг недоступен: сосед не сообщил IP.', 'Monitoring unavailable: the neighbor did not advertise an IP.'), 'small text-warning'));
             fragment.append(tr);
         }
         body.replaceChildren(fragment);
@@ -417,7 +419,7 @@ export function initNetworkDiscovery(cy, mapId) {
         field('scan-settings').hidden = !review;
         field('cancel').hidden = !running;
         field('continue').hidden = !review || importTab || !canReview();
-        field('preview').hidden = !(importTab || review && tab === 'topology') || !canReview();
+        field('preview').hidden = !importTab || !canReview();
         field('import').hidden = !importTab || !canReview();
         field('import-temporary').hidden = !current?.settings?.profiles?.some(profile => profile.startsWith('temporary:'));
         const devices = current?.results?.devices?.length || 0;
@@ -493,6 +495,7 @@ export function initNetworkDiscovery(cy, mapId) {
         const selected = devices.filter(row => row.selected && deviceEligible(row));
         const skipped = devices.filter(row => row.selected && !deviceEligible(row)).length;
         const newDevices = selected.filter(row => field('new-map').checked || !row.existing_id);
+        const withoutAddress = newDevices.filter(row => !row.primary_ip).length;
         const selectedLinks = links.filter(link => link.selected && canSelectLink(link));
         field('no-links').hidden = !selected.length || selectedLinks.length > 0;
         field('selection-summary').textContent = [
@@ -500,6 +503,7 @@ export function initNetworkDiscovery(cy, mapId) {
             t('Добавится связей', 'New links') + ' · ' + selectedLinks.length,
             t('Уже на карте', 'Existing devices') + ' · ' + (selected.length - newDevices.length),
             skipped ? t('Нужна проверка IP', 'IP review required') + ' · ' + skipped : '',
+            withoutAddress ? t('Без IP: ICMP-мониторинг недоступен', 'No IP: ICMP monitoring unavailable') + ' · ' + withoutAddress : '',
         ].filter(Boolean).join('   /   ');
         return selectedLinks;
     }
@@ -597,16 +601,14 @@ export function initNetworkDiscovery(cy, mapId) {
         root.querySelectorAll('[data-network-tab]').forEach(button =>
             button.setAttribute('aria-pressed', String(button.dataset.networkTab === name)));
         root.querySelectorAll('[data-network-section]').forEach(section => {
-            section.hidden = section.dataset.networkSection !== (name === 'topology' ? 'import' : name);
+            section.hidden = section.dataset.networkSection !== name;
         });
-        field('import-settings').hidden = name === 'topology';
-        const reviewing = name !== 'import' && name !== 'topology';
+        const reviewing = name !== 'import';
         field('review-layout').hidden = !reviewing;
         (reviewing ? field('review-policies') : field('policy-home')).append(field('policies'));
-        if (name === 'topology' && !layout && canReview() && !saving && !worker) guarded(calculate)();
         if (name === 'devices' && dirtyPages.has(name)) renderDevices();
         if (name === 'links' && dirtyPages.has(name)) renderLinks();
-        if (name === 'import' || name === 'topology') {
+        if (name === 'import') {
             field('layout-scope').closest('label').hidden = field('new-map').checked || !selectedSegment().length;
             updateSelectionSummary();
             if (layout) preview?.fit();

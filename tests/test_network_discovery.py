@@ -232,6 +232,82 @@ def test_huawei_numeric_port_id_uses_exact_advertised_port_description():
     assert interface_matches(ports, "4", description="10GE0/0/5", subtype=7) == []
 
 
+@pytest.mark.parametrize("port,interfaces,reason", [
+    ("Gi0/44", [], "local-interface-not-found"),
+    ("Eth-Trunk1", [dict(if_index=1, name="Eth-Trunk1", if_type=161)], "aggregate-members-unconfirmed"),
+    ("Gi0/44", [dict(if_index=1, name="Gi0/44")], "remote-interface-not-found"),
+])
+def test_neighbor_is_retained_when_its_link_cannot_be_confirmed(port, interfaces, reason):
+    from services.network_identity import add_lldp_neighbors
+    source = observed("10.255.100.200")
+    source["interfaces"] = interfaces
+    source["neighbors"] = [dict(protocols=["LLDP"], chassis_id="00:12:34:56:78:90", chassis_type=4,
+        management_ips=["10.255.104.163"], local_port=port,
+        remote_port="" if reason == "remote-interface-not-found" else "Gi2/0/48", system_name="Cisco")]
+    devices = add_lldp_neighbors(consolidate([source])[0], 1000)
+    assert len(devices) == 2
+    assert devices[1]["primary_ip"] == "10.255.104.163"
+    links, unresolved = resolve_links(devices)
+    assert not unresolved and len(links) == 1
+    assert links[0]["reason"] == reason and not links[0]["selected"]
+
+
+def test_network_address_chassis_preserves_neighbor_ip():
+    from services.network_identity import add_lldp_neighbors
+    source = observed("10.255.100.200")
+    source["interfaces"] = [dict(if_index=1, name="Gi0/44")]
+    source["neighbors"] = [dict(protocols=["LLDP"], chassis_id="10.0.70.253", chassis_type=5,
+        management_ips=[], local_port="Gi0/44", remote_port="Gi1/0/48", system_name="Cisco")]
+    devices = add_lldp_neighbors(consolidate([source])[0], 1000)
+    assert devices[1]["primary_ip"] == "10.0.70.253"
+    assert not resolve_links(devices)[0][0]["selected"]
+
+
+def test_cdp_neighbor_without_chassis_is_visible_but_link_requires_confirmation():
+    from services.network_identity import add_lldp_neighbors
+    source = observed("10.255.100.200")
+    source["interfaces"] = [dict(if_index=1, name="Gi0/44")]
+    source["neighbors"] = [dict(protocols=["CDP"], chassis_id="", chassis_type=None,
+        management_ips=["10.255.104.163"], local_port="Gi0/44", remote_port="Gi2/0/48", system_name="Cisco")]
+    devices = add_lldp_neighbors(consolidate([source])[0], 1000)
+    assert len(devices) == 2 and devices[1]["primary_ip"] == "10.255.104.163"
+    links, unresolved = resolve_links(devices)
+    assert not unresolved and links[0]["reason"] == "insufficient-identity" and not links[0]["selected"]
+
+
+def test_cdp_hint_does_not_remove_ip_from_lldp_identified_neighbor():
+    from services.network_identity import add_lldp_neighbors
+    source = observed("10.255.100.200")
+    source["neighbors"] = [dict(protocols=[protocol], chassis_id=chassis, chassis_type=subtype,
+        management_ips=["10.255.104.163"], local_port="Gi0/44", remote_port="Gi2/0/48", system_name="Cisco")
+        for protocol, chassis, subtype in [("CDP", "", None), ("LLDP", "00:12:34:56:78:90", 4)]]
+    devices = add_lldp_neighbors(consolidate([source])[0], 1000)
+    assert len(devices) == 2 and devices[1]["primary_ip"] == "10.255.104.163"
+
+
+def test_cdp_only_scan_retains_out_of_scope_neighbor(app):
+    with app.app_context():
+        source = observed("10.255.100.200")
+        source["neighbors"] = [dict(protocols=["CDP"], chassis_id="", chassis_type=None,
+            management_ips=["10.255.104.163"], local_port="Gi0/44", remote_port="Gi2/0/48", system_name="Cisco")]
+        settings = validate_settings({"scope": ["10.255.100.200"], "options": {"lldp": False, "cdp": True}})
+        result = build_results([source], settings, None)
+        assert len(result["devices"]) == 2
+        assert result["devices"][1]["primary_ip"] == "10.255.104.163"
+
+
+def test_shared_network_chassis_address_does_not_merge_different_named_neighbors():
+    from services.network_identity import add_lldp_neighbors
+    source = observed("10.255.100.200")
+    source["neighbors"] = [dict(protocols=["LLDP"], chassis_id="192.0.2.254", chassis_type=5,
+        management_ips=["192.0.2.254"], local_port=f"Gi0/{i}", remote_port="Gi0/1", system_name=f"switch-{i}")
+        for i in (1, 2)]
+    devices = add_lldp_neighbors(consolidate([source])[0], 1000)
+    assert len(devices) == 1
+    links, unresolved = resolve_links(devices)
+    assert not links and len(unresolved) == 2
+
+
 @pytest.mark.parametrize("local,remote", [("GE0/0/1.100", "Gi1/0/1.100"), ("Eth-Trunk1.100", "Port-channel1.100")])
 def test_subinterface_links_are_identified_and_require_explicit_selection(local, remote):
     a = observed("192.0.2.1")
@@ -898,6 +974,8 @@ def test_import_retains_lldp_neighbor_without_ping_snmp_or_ip(app):
         db.session.commit()
         device = db.session.get(Device, imported["devices"][0])
         assert not device.ips and not device.monitoring_enabled
+        assert imported["icmp_without_address"] == [device.id]
+        assert imported["icmp_enabled"] == 0
         assert len(imported["links"]) == 1
         again = build_results([source], settings, target.id)
         assert next(row for row in again["devices"] if row.get("lldp_only"))["existing_id"] == device.id
