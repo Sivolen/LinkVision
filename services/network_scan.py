@@ -217,9 +217,10 @@ async def enrich(row, config, options, gate):
     states = row["table_states"] = dict.fromkeys(sorted(wanted), "interrupted")
     config = {**probe_config(config, row["ip"], options, gate), "_walk_repetitions": 30}
     session = PollSession()
-    async def read(prefix, raw=False, failures=None):
+    async def read(prefix, raw=False, failures=None, small=False):
         try:
-            return await request(config, [prefix], operation="walk", raw=raw)
+            read_config = {**config, "_walk_repetitions": 2} if small else config
+            return await request(read_config, [prefix], operation="walk", raw=raw)
         except SnmpWalkError as error:
             if failures is not None:
                 failures.append(table_error(error))
@@ -241,8 +242,8 @@ async def enrich(row, config, options, gate):
             if "LLDP" in wanted:
                 failures = []
                 try:
-                    lldp = await snmp_discovery.read_lldp(config, request, repetitions=8,
-                        on_error=lambda error: failures.append(table_error(error)))
+                    lldp = await snmp_discovery.read_lldp(config, request,
+                        on_error=lambda error: failures.append(table_error(error)), include_optional=False)
                 except SnmpWalkError as error:
                     lldp = error.partial_values
                     failures.append(table_error(error))
@@ -250,12 +251,22 @@ async def enrich(row, config, options, gate):
                     failures.append(table_error(error))
                 row["neighbors"] = snmp_discovery.parse_lldp(lldp, [])
                 finish("LLDP", row["neighbors"], failures)
+            # A full IF-MIB walk includes counters for every port and may use
+            # the entire device budget. Persist port identity first, before
+            # CDP or optional inventory, so cancellation retains usable LLDP.
+            values = {}
+            for table, prefix in (("IF-X", IFX_TABLE + ".1"), ("IF-MIB", IF_TABLE + ".2")):
+                if table in wanted:
+                    failures = []
+                    values.update(await read(prefix, failures=failures, small=True))
+                    row["interfaces"] = parse_discovery_interfaces(values)
+                    for failure in failures:
+                        row["errors"].append(f"table-{failure}:{table}-identity")
             if "CDP" in wanted:
                 failures = []
                 cdp = await read(snmp_discovery.CDP, True, failures)
                 row["neighbors"] = snmp_discovery.deduplicate(row["neighbors"] + snmp_discovery.parse_cdp(cdp, []))
                 finish("CDP", cdp, failures)
-            values = {}
             for table, oid in (("IF-MIB", IF_TABLE), ("IF-X", IFX_TABLE)):
                 if table not in wanted:
                     continue
@@ -279,6 +290,12 @@ async def enrich(row, config, options, gate):
                     ips = await read(LEGACY_IP, failures=failures)
                 row["addresses"] = parse_addresses(ips, row["interfaces"])
                 finish("addresses", row["addresses"], failures)
+            if "LLDP" in wanted:
+                # Descriptive text is useful for LLDP-only inventory, but must
+                # not prevent saving the port identities required for links.
+                lldp.update(await read(snmp_discovery.LLDP + ".1.4.1.1.10", raw=True, small=True))
+                row["neighbors"] = snmp_discovery.deduplicate(
+                    snmp_discovery.parse_lldp(lldp, adapters) + snmp_discovery.parse_cdp(cdp, adapters))
             if "_inventory_tables" in options:
                 return row
             from services import snmp_lag

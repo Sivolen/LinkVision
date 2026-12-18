@@ -883,6 +883,67 @@ def test_enrichment_uses_legacy_ip_fallback_and_existing_lldp_decoder(monkeypatc
     assert result["neighbors"][0]["local_port"] == "Ethernet1"
 
 
+@pytest.mark.parametrize("interrupted_prefix", [
+    "1.3.6.1.2.1.2.2.1", "1.3.6.1.4.1.9.9.23.1.2.1.1", "1.0.8802.1.1.2.1.4.1.1.10",
+])
+def test_huawei_port_identity_survives_optional_walk_timeout(monkeypatch, app, interrupted_prefix):
+    from services import network_scan as module, snmp_discovery
+
+    values = {}
+    p = snmp_discovery.LLDP
+    for i in range(7):
+        local = f"GigabitEthernet0/0/{44 + i}" if i < 5 else f"XGigabitEthernet0/0/{i - 4}"
+        # LLDP local port numbers, IF-MIB indices and DB IDs are unrelated.
+        values.update({
+            p + f".1.3.7.1.2.{77 + i}": b"5",
+            p + f".1.3.7.1.3.{77 + i}": local.encode(),
+            p + f".1.4.1.1.4.0.{77 + i}.1": "4",
+            p + f".1.4.1.1.5.0.{77 + i}.1": bytes([0, 18, 52, 86, 120, i]),
+            p + f".1.4.1.1.6.0.{77 + i}.1": "5",
+            p + f".1.4.1.1.7.0.{77 + i}.1": b"Gi1/0/48",
+            p + f".1.4.1.1.9.0.{77 + i}.1": f"neighbor-{i}".encode(),
+            p + f".1.4.2.1.3.0.{77 + i}.1.1.4.10.255.104.{162 + i}": "2",
+            module.IFX_TABLE + f".1.{900 + i}": local,
+            module.IF_TABLE + f".2.{900 + i}": local,
+        })
+    calls = []
+    async def request(config, oids, **kwargs):
+        prefix = oids[0]
+        calls.append((prefix, config["_walk_repetitions"]))
+        if prefix == interrupted_prefix:
+            raise asyncio.CancelledError()
+        return {key: value for key, value in values.items() if key.startswith(prefix + ".")}
+
+    monkeypatch.setattr(module, "request", request)
+    row = observed("10.255.100.200")
+    settings = validate_settings({"scope": [row["ip"]]})
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(module.enrich(row, {}, settings["options"], module.RequestLimiter(100)))
+    assert len(row["interfaces"]) == len(row["neighbors"]) == 7
+    assert all(repetitions == 2 for prefix, repetitions in calls if prefix.startswith(p))
+    with app.app_context():
+        results = build_results([row], settings, None)
+        assert len(results["devices"]) == 8
+        assert len(results["links"]) == 7
+        assert all(link["selected"] and not link["reason"] for link in results["links"])
+        owner = User.query.filter_by(username="admin").one()
+        for device in results["devices"]:
+            device["type_id"] = DeviceType.query.first().id
+        job = NetworkDiscoveryJob(id="huawei-interrupted", owner_id=owner.id,
+            settings=settings, results=results, status="completed")
+        db.session.add(job)
+        imported = import_results(job, dict(revision=results["revision"],
+            map_name="Huawei partial inventory", layout=False, icmp_monitoring=True), owner.id)
+        assert len(imported["devices"]) == 8 and len(imported["links"]) == 7
+        assert imported["icmp_enabled"] == 8
+        source = Device.query.filter_by(map_id=imported["map_id"], primary_ip=row["ip"]).one()
+        manual = snmp_discovery.match_topology(source, row["neighbors"])
+        assert len(manual) == 7
+        assert all(link["status"] == "confirmed" and link["reason"] != "local-interface-not-found"
+                   for link in manual), [
+            (link["status"], link["reason"]) for link in manual]
+
+
 def test_optional_inventory_cancellation_keeps_topology_evidence(monkeypatch):
     from services import network_scan as module
     from services import snmp_lag
