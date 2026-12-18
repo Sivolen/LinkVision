@@ -1,6 +1,7 @@
 const interfacePrefixes = {
     fastethernet: 'Fa',
     gigabitethernet: 'Gi',
+    xgigabitethernet: 'XGi',
     tengigabitethernet: 'Te',
     twentyfivegigabitethernet: 'Twe',
     fortygigabitethernet: 'Fo',
