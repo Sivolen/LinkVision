@@ -18,7 +18,7 @@ from models import (
     db,
 )
 from services import link_service
-from services.network_identity import NeighborResolver, interface_matches, port_key
+from services.network_identity import NeighborResolver, advertised_identity, interface_matches, neighbor_record, port_key
 from services.permissions import can_edit_map
 from services.snmp_client import SnmpRequestError, SnmpWalkError, request
 from utils.logger import snmp_logger
@@ -92,7 +92,8 @@ def parse_lldp(values, interfaces):
             continue
         addresses.setdefault((time_mark, port, index), set()).add(address)
     result = []
-    for index, columns in remote.items():
+    for index in sorted(remote.keys() | addresses.keys()):
+        columns = remote.get(index, {})
         port = local.get((index[1],), {})
         port_id = identifier(port.get(3), number(port.get(2)), 3)
         interface = match_local(port_id, text(port.get(4)), interfaces, number(port.get(2)))
@@ -100,6 +101,9 @@ def parse_lldp(values, interfaces):
         row = dict(
             protocols=["LLDP"],
             local_port=interface.name if interface else port_id,
+            local_port_id=port_id,
+            local_port_number=index[1],
+            record_index=list(index),
             local_interface_id=interface.id if interface else None,
             local_if_index=interface.if_index if interface else None,
             local_port_subtype=number(port.get(2)),
@@ -115,15 +119,14 @@ def parse_lldp(values, interfaces):
             capabilities_enabled=text(columns.get(12)),
             management_ips=sorted(addresses.get(index, [])),
         )
-        if row["chassis_id"] and row["remote_port"]:
-            result.append(row)
+        result.append(row)
     return result
 
 
 def parse_cdp(values, interfaces):
     by_index = {i.if_index: i for i in interfaces}
     result = []
-    for (local_index, _), columns in table(values, CDP, 2).items():
+    for (local_index, remote_index), columns in table(values, CDP, 2).items():
         interface = by_index.get(local_index)
         address = columns.get(4)
         ips = []
@@ -138,6 +141,8 @@ def parse_cdp(values, interfaces):
             local_port=interface.name if interface else "",
             local_interface_id=interface.id if interface else None,
             local_if_index=local_index,
+            local_port_id=str(local_index),
+            record_index=[local_index, remote_index],
             chassis_id="",
             chassis_type=None,
             remote_port=text(columns.get(7)),
@@ -148,8 +153,7 @@ def parse_cdp(values, interfaces):
             capabilities=text(columns.get(9)),
             management_ips=ips,
         )
-        if row["system_name"] and row["remote_port"]:
-            result.append(row)
+        result.append(row)
     return result
 
 
@@ -164,6 +168,8 @@ def deduplicate(rows):
             and row["remote_port"]
             and other["local_port"] == row["local_port"]
             and other["remote_port"] == row["remote_port"]
+            and not (advertised_identity(other) and advertised_identity(row)
+                     and advertised_identity(other) != advertised_identity(row))
             and (
                 (set(other["management_ips"]) & set(row["management_ips"]))
                 or (row["chassis_id"] and other["chassis_id"] == row["chassis_id"])
@@ -171,6 +177,9 @@ def deduplicate(rows):
         ]
         if len(matches) == 1:
             other = matches[0]
+            other["records"] = other.get("records", [neighbor_record(other)]) + row.get("records", [neighbor_record(row)])
+            if advertised_identity(row) and not advertised_identity(other):
+                other.update(chassis_id=row["chassis_id"], chassis_type=row.get("chassis_type"))
             other["protocols"] = sorted(set(other["protocols"] + row["protocols"]))
             other["management_ips"] = sorted(
                 set(other["management_ips"] + row["management_ips"])
@@ -414,13 +423,15 @@ def unconfirmed_links(source, neighbors):
     ]
 
 
-async def read_lldp(config, reader=None, repetitions=2, on_error=None, include_optional=True):
+async def read_lldp(config, reader=None, repetitions=2, on_error=None, include_optional=True,
+                    on_values=None, targeted_local=False):
     # Long sysDescr/port descriptions can exceed an agent's response budget.
     # Read individual columns with small packets; management addresses are
     # encoded in the index of column 3, so columns 4/5 are unnecessary.
     config = {**config, "_walk_repetitions": repetitions}
     reader = reader or request
     values = {}
+    critical_errors = []
     for column in (4, 5, 6, 7, 9):
         prefix = LLDP + f".1.4.1.1.{column}"
         try:
@@ -428,17 +439,44 @@ async def read_lldp(config, reader=None, repetitions=2, on_error=None, include_o
         except ValueError as error:
             if on_error is None:
                 raise
+            critical_errors.append(error)
             on_error(error)
             current = error.partial_values if isinstance(error, SnmpWalkError) else {}
         values.update(current)
+        if on_values is not None:
+            on_values(values)
+    if not values and len(critical_errors) == 5 and all(
+        isinstance(error, SnmpRequestError) and error.reason == "RequestTimedOut" for error in critical_errors
+    ):
+        raise critical_errors[0]
+    local_prefix = LLDP + ".1.3.7.1"
+    if targeted_local:
+        # LLDP port numbers are table indices, not ifIndex. Read only the
+        # advertised local ports instead of walking every unused switch port.
+        local_ports = sorted({index[1] for index in table(values, LLDP + ".1.4.1.1", 3)})
+        for offset in range(0, len(local_ports), 6):
+            oids = [f"{local_prefix}.{column}.{port}" for port in local_ports[offset:offset+6]
+                    for column in (2, 3, 4)]
+            try:
+                values.update(await reader(config, oids, operation="get", raw=True))
+            except (ValueError, OSError) as error:
+                if on_error is not None:
+                    on_error(error)
+        if on_values is not None:
+            on_values(values)
+        if all(values.get(f"{local_prefix}.3.{port}") and values.get(f"{local_prefix}.2.{port}")
+               for port in local_ports):
+            local_prefix = None
     prefixes = [
-        LLDP + ".1.3.7.1",
+        local_prefix,
         LLDP + ".1.4.2.1.3",
         LLDP + ".1.4.1.1.8",
     ]
     if include_optional:
         prefixes.append(LLDP + ".1.4.1.1.10")
     for prefix in prefixes:
+        if prefix is None:
+            continue
         try:
             values.update(await reader(config, [prefix], operation="walk", raw=True))
         except ValueError as error:
@@ -450,6 +488,8 @@ async def read_lldp(config, reader=None, repetitions=2, on_error=None, include_o
                 "Optional LLDP table incomplete target=%s prefix=%s retained_objects=%s exception=%s",
                 config.get("target"), prefix, len(partial), type(error).__name__,
             )
+        if on_values is not None:
+            on_values(values)
     return values
 
 
@@ -460,8 +500,9 @@ async def discover(config, interfaces, cancelled=lambda: False):
         if cancelled():
             raise asyncio.CancelledError()
         try:
+            partial_errors = []
             task = asyncio.create_task(
-                read_lldp(config)
+                read_lldp(config, on_error=partial_errors.append, targeted_local=True)
                 if name == "LLDP"
                 else request(config, [prefix], operation="walk", raw=True)
             )
@@ -471,12 +512,20 @@ async def discover(config, interfaces, cancelled=lambda: False):
                     if cancelled():
                         task.cancel()
                         raise asyncio.CancelledError()
-                values = await task
+                try:
+                    values = await task
+                except SnmpWalkError as error:
+                    partial_errors.append(error)
+                    values = error.partial_values
             finally:
                 if not task.done():
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
             parsed = parser(values, interfaces)
+            if partial_errors:
+                if not parsed:
+                    raise partial_errors[0]
+                errors.append(name)
             snmp_logger.info(
                 "Neighbor table read protocol=%s target=%s objects=%s decoded_neighbors=%s",
                 name, config.get("target"), len(values), len(parsed),

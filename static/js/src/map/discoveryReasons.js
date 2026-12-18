@@ -13,6 +13,8 @@ const reasons = {
     'aggregate-members-unconfirmed': ['Нет подтверждения физических участников агрегата', 'Aggregate members unconfirmed'],
     'already-exists': ['Связь уже есть на карте', 'Link already exists'],
     'excluded': ['Связь исключена пользователем', 'Link excluded by user'],
+    'manual-confirmation-required': ['Изменённые порты требуют подтверждения', 'Edited ports require confirmation'],
+    'links-disabled': ['Построение связей отключено', 'Link discovery disabled'],
     'shared-serial': ['Одинаковый серийный номер', 'Shared serial number'],
     'shared-hostname': ['Одинаковый hostname', 'Shared hostname'],
     'shared-address': ['Адрес заявлен несколькими устройствами', 'Address claimed by multiple devices'],

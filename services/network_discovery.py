@@ -242,8 +242,8 @@ def reconcile(devices, map_id):
     return devices
 
 
-def build_results(observations, settings, map_id):
-    devices, conflicts = consolidate(observations, settings["options"]["merge"])
+def build_results(observations, settings, map_id, partitions=None):
+    devices, conflicts = consolidate(observations, settings["options"]["merge"], partitions=partitions)
     if (settings["options"]["lldp"] or settings["options"]["cdp"]) and settings["options"]["build_links"]:
         add_lldp_neighbors(devices, settings["options"]["max_devices"])
     preferred = set(settings.get("preferred", []))
@@ -313,7 +313,8 @@ def build_results(observations, settings, map_id):
                     for d in Device.query.filter_by(map_id=map_id) if d.id not in matched
                     and any(ip.ip_address in scope for ip in d.ips)] if map_id else []
     return dict(devices=devices, links=links, conflicts=conflicts, unresolved=unresolved,
-                not_observed=not_observed, observations=observations, inventory_revision=inventory_revision(map_id), revision=str(uuid4()))
+                not_observed=not_observed, observations=observations, partitions=partitions,
+                inventory_revision=inventory_revision(map_id), revision=str(uuid4()))
 
 
 async def scan(settings, profiles, progress, cancelled):

@@ -14,7 +14,7 @@ from services.map_service import invalidate_map_elements_cache
 from services.notifications import notify_map_updated
 from services import log_map_action
 from services import snmp_configuration
-from services.network_identity import logical_interface
+from services.network_identity import logical_interface, neighbor_record
 
 network_discovery_bp = Blueprint("network_discovery", __name__)
 
@@ -53,6 +53,11 @@ def diagnostics(job_id):
     result = row.results
     devices = {d["id"]: d for d in result.get("devices", [])}
     scope = set(row.settings.get("addresses", []))
+    selected = {did for did, d in devices.items() if d.get("selected")}
+    imported = row.imported or {}
+    outcomes = imported.get("link_outcomes", {})
+    include_logical = request.args.get("include_logical") == "1"
+    records = []
     unresolved = []
     for entry in result.get("unresolved", []):
         neighbor = entry["observation"]
@@ -63,20 +68,47 @@ def diagnostics(job_id):
         unresolved.append(dict(source=entry["source"], reason=reason,
             protocols=neighbor.get("protocols", []), addresses=ips,
             local_port=neighbor.get("local_port"), remote_port=neighbor.get("remote_port")))
+        records.extend({**record, "source": entry["source"], "target": None,
+            "source_ip": record.get("source_ip") or devices.get(entry["source"], {}).get("primary_ip"),
+            "confidence": "incomplete", "reason": entry["reason"], "selected": False,
+            "link_id": None, "import_reason": reason, "import_status": "skipped"}
+            for record in entry.get("evidence", [neighbor_record(neighbor)]))
     links = []
     for link in result.get("links", []):
-        reason = link.get("reason")
-        if link.get("existing_id"):
-            reason = "already-exists"
-        elif not all(devices.get(link[key], {}).get("selected") for key in ("source", "target")):
-            reason = "outside-import"
-        elif not reason and not link.get("selected"):
-            reason = "excluded"
+        reason = network_import.link_exclusion_reason(link, selected, include_logical)
+        outcome = outcomes.get(link["id"], {})
+        if outcome:
+            reason = outcome["reason"]
+        import_status = outcome.get("status", "unknown" if imported else "skipped" if reason else "ready")
+        kind = "logical" if link.get("kind") == "logical" or logical_interface(link.get("source_interface")) or logical_interface(link.get("target_interface")) else "physical"
         links.append({key: link.get(key) for key in (
-            "id", "source", "target", "source_interface", "target_interface", "confidence", "protocols"
-        )} | {"reason": reason})
-    imported = row.imported or {}
+            "id", "source", "target", "source_interface", "target_interface", "confidence", "protocols", "kind", "selected"
+        )} | {"kind": kind, "reason": reason, "resolution_reason": link.get("reason"), "import_status": import_status,
+              "imported_link_id": outcome.get("link_id")})
+        for evidence in link.get("evidence", []):
+            source = evidence.get("source", link["source"])
+            target = link["target"] if source == link["source"] else link["source"]
+            records.append({**evidence, "source": source, "target": target,
+                "source_ip": evidence.get("source_ip") or devices.get(source, {}).get("primary_ip"),
+                "confidence": evidence.get("confidence", link["confidence"]),
+                "reason": evidence.get("reason", link.get("reason")), "selected": bool(link.get("selected")),
+                "link_id": link["id"], "import_reason": reason, "import_status": import_status,
+                "imported_link_id": outcome.get("link_id")})
+    if not row.settings.get("options", {}).get("build_links", True):
+        for device in devices.values():
+            for neighbor in device.get("neighbors", []):
+                records.extend({**record, "source": device["id"], "target": None,
+                    "source_ip": record.get("source_ip") or device["primary_ip"],
+                    "confidence": None, "reason": "links-disabled", "selected": False,
+                    "link_id": None, "import_reason": "links-disabled", "import_status": "skipped"}
+                    for record in neighbor.get("records", [neighbor_record(neighbor)]))
     observations = result.get("observations", [])
+    # Older runs did not store the full per-record trace. Preserve their
+    # actual normalized inputs separately instead of recomputing old decisions.
+    legacy_inputs = []
+    if any("records" not in neighbor for device in devices.values() for neighbor in device.get("neighbors", [])):
+        legacy_inputs = [dict(neighbor_record(neighbor), source_ip=sample["ip"])
+            for sample in observations for neighbor in sample.get("neighbors", [])]
     return jsonify(
         devices={did: {"name": d["name"], "primary_ip": d["primary_ip"]} for did, d in devices.items()},
         statistics=dict(addresses_observed=len({item["ip"] for item in observations}),
@@ -85,12 +117,18 @@ def diagnostics(job_id):
                                                 for ip in d["ips"] if ip.get("source") != "inventory") - 1)
                                      for d in devices.values()),
             snmp_devices=sum(bool(d["snmp"]) for d in devices.values()),
-            neighbor_records=sum(len(d["neighbors"]) for d in devices.values()),
+            neighbor_records=len(records), matched_records=sum(record.get("target") is not None for record in records),
+            matched_targets=len({record["target"] for record in records if record.get("target") is not None}),
             confirmed_links=sum(link["confidence"] in {"unidirectional", "bidirectional", "manual"} for link in links),
+            physical_links=sum(link["kind"] != "logical" and link["confidence"] in {"unidirectional", "bidirectional", "manual"} for link in links),
+            excluded_logical_links=sum(link["reason"] in {"logical-interface-opt-in", "aggregate-members-unconfirmed"} for link in links),
+            selected_links=sum(link["import_status"] in {"ready", "imported"} for link in links),
+            skipped_links=sum(link["import_status"] == "skipped" for link in links),
             review_links=sum(link["confidence"] in {"incomplete", "logical-aggregate"} for link in links),
             unresolved=len(unresolved), imported_devices=len(imported.get("devices", [])),
             imported_links=len(imported.get("links", []))),
-        conflicts=result.get("conflicts", []), unresolved=unresolved, links=links,
+        conflicts=result.get("conflicts", []), unresolved=unresolved, links=links, records=records,
+        legacy_inputs=legacy_inputs,
         probes=[{key: sample.get(key) for key in ("ip", "icmp", "snmp", "snmp_state", "response_ms")}
                 for sample in row.progress.get("address_results", [])],
         tables=[{key: sample.get(key) for key in ("ip", "snmp_state", "table_states", "errors")}
@@ -272,7 +310,7 @@ def reuse_job(job_id):
     observations = source.results.get("observations")
     if not observations:
         return jsonify(error="Discovery observations are unavailable"), 409
-    results = engine.build_results(observations, source.settings, map_id)
+    results = engine.build_results(observations, source.settings, map_id, partitions=source.results.get("partitions"))
     network_import.keep_confirmed_ports(source.results.get("links", []), results)
     if data.get("carry_review") is True:
         network_import.carry_selection(source.results, results)

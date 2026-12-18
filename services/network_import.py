@@ -7,8 +7,8 @@ from uuid import uuid4
 from sqlalchemy.orm import selectinload
 
 from models import Device, DeviceIP, DeviceType, Link, Map, UserMapSettings, NetworkDeviceIdentity, NetworkLinkEvidence, SnmpConfiguration, SnmpDeviceSchedule, SnmpInterface, SnmpInterfaceMonitor, SnmpLinkInterface, db
-from services.network_identity import add_lldp_neighbors, aggregate_name, is_aggregate, logical_interface, port_key, resolve_links
-from services.network_discovery import inventory_revision, reconcile, reconcile_links
+from services.network_identity import aggregate_name, interface_matches, is_aggregate, logical_interface, port_key
+from services.network_discovery import build_results, inventory_revision, reconcile, reconcile_links
 from services import snmp_configuration, snmp_interfaces
 
 
@@ -18,11 +18,15 @@ def validate_ports(link, devices):
     for side in ("source", "target"):
         device = devices[link[side]]
         port = link[side + "_interface"]
-        matches = [p for p in device["interfaces"] if port_key(p.get("name")) == port_key(port)]
+        matches = interface_matches(device["interfaces"], port)
         if not port or len(port) > 32 or device["snmp"] and len(matches) != 1:
             raise ValueError("Choose a known interface for each SNMP endpoint")
         if aggregate_name(port) or any(is_aggregate(p) for p in matches):
             raise ValueError("A logical aggregate is not a physical connection")
+        if len(matches) == 1:
+            if len(matches[0]["name"]) > 32:
+                raise ValueError("Interface labels must be 1 to 32 characters")
+            link[side + "_interface"] = matches[0]["name"]
 
 
 def keep_confirmed_ports(previous, result):
@@ -37,7 +41,8 @@ def keep_confirmed_ports(previous, result):
             validate_ports(edited, devices)
         except ValueError:
             continue
-        link.update(edited, confidence="manual", selected=old["selected"])
+        link.update(edited, confidence="manual", selected=old["selected"], reason=None,
+            kind="logical" if logical_interface(edited["source_interface"]) or logical_interface(edited["target_interface"]) else "physical")
 
 
 def carry_selection(previous, result):
@@ -68,8 +73,8 @@ def carry_selection(previous, result):
                     row[field] = None
     for row in result["links"]:
         old = links.get(row["id"])
-        if old is not None and not old.get("selected"):
-            row["selected"] = False
+        if old is not None and (old.get("selected") or old["confidence"] in {"unidirectional", "bidirectional", "manual"}):
+            row["selected"] = bool(old.get("selected") and row["confidence"] in {"unidirectional", "bidirectional", "manual"})
 
 
 def valid_primary_ip(row):
@@ -77,6 +82,22 @@ def valid_primary_ip(row):
         return True
     return row["primary_ip"] in {ip["address"] for ip in row["ips"]
         if ip.get("selected", True) and not ip.get("virtual") and not ip.get("ambiguous")}
+
+
+def link_exclusion_reason(link, selected_devices, include_logical=False):
+    """The same eligibility check for the import and its diagnostics."""
+    if link["confidence"] not in {"unidirectional", "bidirectional", "manual"}:
+        return link.get("reason") or "insufficient-identity"
+    if link.get("kind") == "logical" or logical_interface(link["source_interface"]) or logical_interface(link["target_interface"]):
+        if not include_logical:
+            return "logical-interface-opt-in"
+    if link["source"] not in selected_devices or link["target"] not in selected_devices:
+        return "outside-import"
+    if link.get("existing_id"):
+        return "already-exists"
+    if not link.get("selected"):
+        return "excluded"
+    return None
 
 
 def save_snmp_access(device, row, data, global_profile, existing=None, *, preserve_polling=False):
@@ -197,32 +218,13 @@ def review(job, data):
         flat = [ip for group in partitions if isinstance(group, list) for ip in group]
         if len(flat) != len(samples) or set(flat) != set(samples) or len(set(flat)) != len(flat):
             raise ValueError("Each observation must occur exactly once")
-        rebuilt = []
-        from services.network_identity import consolidate, stable_key, mark_address_ambiguity
         for group in partitions:
             if not group or len({samples[ip].get("context", "") for ip in group}) != 1:
                 raise ValueError("Partitions must contain observations from one context")
-            rows, _ = consolidate([samples[ip] for ip in group], False)
-            rows.sort(key=lambda row: not row["snmp"])
-            row = rows[0]
-            row["members"] = sorted(group)
-            row["id"] = stable_key(["manual", sorted(group)])
-            ips, interfaces, neighbors = {}, {}, []
-            for part in rows:
-                ips.update((ip["address"], ip) for ip in part["ips"])
-                for interface in part["interfaces"]:
-                    key = (interface["if_index"], interface.get("name"))
-                    interfaces[key] = interface
-                neighbors.extend(part["neighbors"])
-            row["ips"] = list(ips.values())
-            row["interfaces"], row["neighbors"] = list(interfaces.values()), neighbors
-            row["confidence"] = "manual"
-            rebuilt.append(row)
-        mark_address_ambiguity(rebuilt)
-        if (job.settings["options"]["lldp"] or job.settings["options"]["cdp"]) and job.settings["options"]["build_links"]:
-            add_lldp_neighbors(rebuilt, job.settings["options"]["max_devices"])
-        result["links"], result["unresolved"] = resolve_links(rebuilt) if job.settings["options"]["build_links"] else ([], [])
-        result["devices"] = reconcile(rebuilt, job.map_id)
+        rebuilt = build_results(observations, job.settings, job.map_id, partitions=partitions)
+        keep_confirmed_ports(result["links"], rebuilt)
+        carry_selection(result, rebuilt)
+        result = rebuilt
     links = {link["id"]: link for link in result["links"]}
     devices = {row["id"]: row for row in result["devices"]}
     link_patches = data.get("links", [])
@@ -243,8 +245,11 @@ def review(job, data):
         if patch.get("confirm") is True:
             validate_ports(row, devices)
             row["confidence"], row["selected"] = "manual", patch.get("selected", True)
+            row["reason"] = None
+            row["kind"] = "logical" if logical_interface(row["source_interface"]) or logical_interface(row["target_interface"]) else "physical"
         elif "source_interface" in patch or "target_interface" in patch:
             row["confidence"], row["selected"] = "incomplete", False
+            row["reason"] = "manual-confirmation-required"
     result["revision"] = str(uuid4())
     reconcile_links(result["links"], result["devices"], job.map_id)
     result["inventory_revision"] = inventory_revision(job.map_id)
@@ -379,6 +384,7 @@ def import_results(job, data, owner_id):
                 device.ips.append(DeviceIP(ip_address=ip["address"]))
             evidence = NetworkDeviceIdentity(device_id=device.id, context=row["context"],
                 evidence={**row["identity"], "monitoring_uses_primary": True,
+                          "snmp_observed": bool(row["snmp"]),
                           "discovery_snmp_ip": row.get("discovery_snmp_ip"),
                           "sys_name": row.get("system", {}).get("sysName")},
                 addresses=row["ips"])
@@ -392,12 +398,13 @@ def import_results(job, data, owner_id):
             created.append(device.id)
         mapping[row["id"]] = device.id
     db.session.flush()
-    keys = set()
+    keys = {}
     def key(a, b, source_port, target_port):
         return tuple(sorted([(a, port_key(source_port)), (b, port_key(target_port))]))
     for link in Link.query.filter_by(map_id=map_id):
-        keys.add(key(link.source_device_id, link.target_device_id, link.source_interface, link.target_interface))
+        keys[key(link.source_device_id, link.target_device_id, link.source_interface, link.target_interface)] = link.id
     new_links, monitoring_endpoints = [], 0
+    link_outcomes = {}
     ports = {}
     if job.results.get("links"):
         for interface in SnmpInterface.query.options(selectinload(SnmpInterface.device)).filter(
@@ -405,12 +412,10 @@ def import_results(job, data, owner_id):
         ):
             ports.setdefault((interface.device_id, port_key(interface.name)), []).append(interface)
     for row in job.results.get("links", []):
-        if not row.get("selected") or row["source"] not in mapping or row["target"] not in mapping:
-            continue
-        if row["confidence"] not in {"unidirectional", "bidirectional", "manual"}:
-            continue
-        logical = row.get("kind") == "logical" or logical_interface(row["source_interface"]) or logical_interface(row["target_interface"])
-        if logical and data.get("include_logical") is not True:
+        reason = link_exclusion_reason(row, mapping, data.get("include_logical") is True)
+        if reason:
+            link_outcomes[row["id"]] = dict(status="skipped", reason=reason,
+                **({"link_id": row["existing_id"]} if reason == "already-exists" else {}))
             continue
         a, b = mapping[row["source"]], mapping[row["target"]]
         source_port, target_port = row["source_interface"], row["target_interface"]
@@ -418,6 +423,7 @@ def import_results(job, data, owner_id):
             raise ValueError("Invalid physical endpoint")
         physical = key(a, b, source_port, target_port)
         if physical in keys:
+            link_outcomes[row["id"]] = dict(status="skipped", reason="already-exists", link_id=keys[physical])
             continue
         from services.link_service import create_link
         route = routes.get(row["id"])
@@ -443,10 +449,11 @@ def import_results(job, data, owner_id):
                         next_poll=time.time() + device_id % 10))
                 monitoring_endpoints += 1
             db.session.add(SnmpLinkInterface(link_id=link.id, side=side, interface_id=interface.id, enabled=enabled))
-        keys.add(physical)
+        keys[physical] = link.id
         new_links.append(link.id)
+        link_outcomes[row["id"]] = dict(status="imported", reason=None, link_id=link.id)
     result = dict(map_id=map_id, devices=created, existing_devices=updated, links=new_links,
-                  identities=mapping, monitoring_endpoints=monitoring_endpoints, snmp_unavailable=snmp_unavailable,
+                  identities=mapping, link_outcomes=link_outcomes, monitoring_endpoints=monitoring_endpoints, snmp_unavailable=snmp_unavailable,
                   icmp_enabled=Device.query.filter(Device.id.in_(created), Device.monitoring_enabled.is_(True)).count(),
                   icmp_without_address=[mapping[row["id"]] for row in selected
                                         if row["id"] in mapping and mapping[row["id"]] in created and not row["primary_ip"]],

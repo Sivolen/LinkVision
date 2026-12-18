@@ -104,7 +104,7 @@ def strong_match(a, b):
     return bool(serial and engine or serial and chassis or engine and chassis)
 
 
-def consolidate(observations, merge=True):
+def consolidate(observations, merge=True, partitions=None):
     groups, suggestions = [], []
     identity_index = {}
     virtual_addresses = {(row.get("context", ""), ip["address"]) for row in observations
@@ -124,7 +124,7 @@ def consolidate(observations, merge=True):
                 and (hardware_chassis(left) and hardware_chassis(left) == hardware_chassis(right)
                      or any(set(left.get(key, ())) & set(right.get(key, ())) for key in ("serials", "engine"))))
 
-    for row in sorted(observations, key=lambda x: (x.get("context", ""), ipaddress.ip_address(x["ip"]))):
+    for row in sorted(observations if partitions is None else [], key=lambda x: (x.get("context", ""), ipaddress.ip_address(x["ip"]))):
         identity = row.get("identity", {})
         context = row.get("context", "")
         keys = {(context, kind, value) for kind in ("serials", "engine") for value in identity.get(kind, [])}
@@ -143,7 +143,10 @@ def consolidate(observations, merge=True):
                 identity_index.setdefault(key, set()).add(index)
     # ICMP-only targets can be consolidated only if exactly one agent reports
     # ownership and they are absent from every other agent's local address table.
-    if merge:
+    if partitions is not None:
+        samples = {row["ip"]: row for row in observations}
+        groups = [[samples[ip] for ip in group] for group in partitions]
+    elif merge:
         owners = {}
         for index, group in enumerate(groups):
             for row in group:
@@ -190,14 +193,23 @@ def consolidate(observations, merge=True):
                         continue
                 previous.update({key: value for key, value in interface.items() if not previous.get(key) and value})
             for neighbor in row.get("neighbors", []):
+                neighbor_identity = advertised_identity(neighbor)
+                remote_identity = neighbor_identity if neighbor_identity and neighbor_identity[0] == 4 else (
+                    neighbor_identity, tuple(sorted(neighbor.get("management_ips", []))))
                 key = (port_key(neighbor.get("local_port")) or neighbor.get("local_if_index"),
                        port_key(neighbor.get("remote_port")),
-                       NeighborResolver.chassis(neighbor) or tuple(sorted(neighbor.get("management_ips", [])))
-                           or neighbor.get("system_name") or stable_key(neighbor))
-                previous = neighbors.setdefault(key, dict(neighbor))
+                       remote_identity if neighbor_identity or neighbor.get("management_ips") else
+                           neighbor.get("system_name") or stable_key(neighbor),
+                       tuple(neighbor.get("record_index", [])) if not neighbor.get("local_port") or not neighbor.get("remote_port") else ())
+                previous = neighbors.setdefault(key, {**neighbor, "records": []})
+                records = [{**record, "source_ip": row["ip"]} for record in neighbor.get("records", [neighbor_record(neighbor)])]
+                previous["records"].extend(records)
+                for field in ("local_port_description", "port_description", "local_if_index"):
+                    if previous.get(field) is None or previous.get(field) == "":
+                        previous[field] = neighbor.get(field)
                 previous["protocols"] = sorted(set(previous.get("protocols", []) + neighbor.get("protocols", [])))
                 previous["management_ips"] = sorted(set(previous.get("management_ips", []) + neighbor.get("management_ips", [])))
-        did = stable_key([context, sorted(r["ip"] for r in rows)])
+        did = stable_key(["manual" if partitions is not None else context, sorted(r["ip"] for r in rows)])
         devices.append(dict(id=did, name=(representative.get("system", {}).get("sysName") or representative["ip"])[:255],
             primary_ip=representative["ip"], context=context, ips=sorted(ips.values(), key=lambda x: ipaddress.ip_address(x["address"])),
             identity=representative.get("identity", {}), members=[r["ip"] for r in rows],
@@ -205,7 +217,7 @@ def consolidate(observations, merge=True):
             snmp_state="working" if any(r.get("snmp") for r in rows) else "auth_error" if any(r.get("snmp_state") == "auth_error" for r in rows) else representative.get("snmp_state", "not_checked"),
             neighbors=list(neighbors.values()), vendor=representative.get("vendor", ""),
             model=representative.get("model", ""), system=representative.get("system", {}),
-            confidence="confirmed" if len(rows) > 1 else "observed", type_id=None,
+            confidence="manual" if partitions is not None else "confirmed" if len(rows) > 1 else "observed", type_id=None,
             profile=representative.get("profile"), selected=True))
     conflicts = {}
     for device in devices:
@@ -264,8 +276,16 @@ def interface_matches(interfaces, port, description=None, subtype=None, index=No
         by_index = [row for row in named if row["if_index"] == index]
         if by_index:
             by_name = [row for row in named if port and port_key(row["name"]) == port_key(port)]
+            if len(by_name) > 1:
+                return by_name
             if by_name and by_name != by_index:
                 return []
+            if port and not by_name:
+                hints = {port_key(port), port_key(description)} - {""}
+                if not any(any(port_key(row.get(field)) in hints for field in ("name", "description", "alias"))
+                           or subtype == 3 and mac_key(port) and mac_key(port) == mac_key(row.get("mac"))
+                           for row in by_index):
+                    return []
             return by_index
     key = port_key(port)
     if subtype == 3 and (mac := mac_key(port)):
@@ -282,8 +302,26 @@ def interface_matches(interfaces, port, description=None, subtype=None, index=No
 
 def local_interfaces(source, neighbor):
     return interface_matches(source["interfaces"], neighbor.get("local_port"), neighbor.get("local_port_description"),
-                             neighbor.get("local_port_subtype"), neighbor.get("local_if_index",
-                                 neighbor.get("local_interface_id")))
+                             neighbor.get("local_port_subtype"), neighbor.get("local_if_index"))
+
+
+def neighbor_record(row):
+    """Whitelist neighbor evidence for diagnostics; never serialize config."""
+    return {key: row.get(key) for key in (
+        "protocols", "record_index", "chassis_id", "chassis_type", "management_ips", "system_name",
+        "local_port_id", "local_port_number", "local_port", "local_port_subtype", "local_if_index",
+        "local_port_description", "remote_port", "port_type", "port_description")}
+
+
+def advertised_identity(neighbor):
+    """A typed LLDP identifier, distinct from an address or a system name."""
+    if chassis := NeighborResolver.chassis(neighbor):
+        return (4, chassis)
+    subtype = neighbor.get("chassis_type")
+    value = clean_identifier(neighbor.get("chassis_id"))
+    if subtype in {1, 2, 3, 6, 7} and value:
+        return (subtype, value)
+    return None
 
 
 def is_aggregate(interface):
@@ -303,6 +341,9 @@ class NeighborResolver:
     def __init__(self, devices):
         self.devices = {d["id"]: d for d in devices}
         self.ips, self.macs, self.names, self.reverse = {}, {}, {}, {}
+        self.advertised = {}
+        self.lldp_local_ports = {}
+        self.lldp_local_names = {}
         for device in devices:
             context, did = device["context"], device["id"]
             for ip in device["ips"]:
@@ -315,6 +356,14 @@ class NeighborResolver:
             for name in {device["name"], device.get("system", {}).get("sysName")} - {None, ""}:
                 self.names.setdefault((context, name.strip().casefold()), set()).add(did)
             for row in device["neighbors"]:
+                for record in row.get("records", [row]):
+                    if record.get("local_port_subtype") == 5 and record.get("local_port_id") and record.get("local_port_number") is not None:
+                        label, number = port_key(record["local_port_id"]), record["local_port_number"]
+                        self.lldp_local_ports.setdefault((did, label), set()).add(number)
+                        self.lldp_local_names.setdefault((did, number), set()).add(label)
+                if identity := advertised_identity(row):
+                    for ip in row.get("management_ips", []):
+                        self.advertised.setdefault((context, ip), set()).add(identity)
                 local, remote = port_key(row.get("local_port")), port_key(row.get("remote_port"))
                 if local and remote:
                     self.reverse.setdefault((did, local, remote), []).append(row)
@@ -330,6 +379,8 @@ class NeighborResolver:
         if neighbor.get("chassis_type") == 5 and neighbor.get("chassis_id"):
             addresses.add(neighbor["chassis_id"])
         chassis = self.chassis(neighbor)
+        if neighbor.get("chassis_type") == 4 and neighbor.get("chassis_id") and not chassis:
+            return set(), "conflicting-identifiers"
         matches = set().union(*(self.ips.get((context, ip), ()) for ip in addresses))
         matches.update(self.macs.get((context, chassis), ()))
         # A self-observation with conflicting identifiers cannot be a physical link.
@@ -337,6 +388,15 @@ class NeighborResolver:
             return set(), "conflicting-identifiers"
         if len(matches) > 1:
             return matches, "ambiguous-neighbor"
+        for ip in addresses:
+            claims = self.advertised.get((context, ip), ())
+            if len(claims) > 1:
+                # Different LLDP identifier subtypes can describe one device.
+                # Repeated contradictory values of the same subtype cannot.
+                conflicting = len({subtype for subtype, _ in claims}) < len(claims)
+                verified = bool(chassis and matches and matches == self.macs.get((context, chassis)))
+                if conflicting or not verified:
+                    return set(), "conflicting-identifiers"
         if len(matches) == 1 and chassis:
             target = self.devices[next(iter(matches))]
             known = hardware_chassis(target["identity"])
@@ -359,6 +419,16 @@ class NeighborResolver:
             if candidates == {source["id"]} or (not candidates and self.suggestions(target, row) == {source["id"]}):
                 return True
         return False
+
+    def advertised_local_port(self, source, neighbor):
+        # The local LLDP table explicitly advertises an interfaceName (5).
+        # This evidence can survive an unavailable IF-MIB; it is not an ifIndex.
+        name = neighbor.get("local_port_id")
+        return bool(not source["interfaces"] and name and neighbor.get("local_port_subtype") == 5
+            and neighbor.get("local_if_index") is None and neighbor.get("local_port_number") is not None
+            and port_key(name) == port_key(neighbor.get("local_port"))
+            and self.lldp_local_ports.get((source["id"], port_key(name))) == {neighbor["local_port_number"]}
+            and self.lldp_local_names.get((source["id"], neighbor["local_port_number"])) == {port_key(name)})
 
     def resolve(self, source, neighbor, *, explicit=None, existing=()):
         candidates, reason = self.candidates(source, neighbor)
@@ -392,11 +462,24 @@ class NeighborResolver:
         if len(remote_ports) == 1:
             remote = remote_ports[0]["name"]
         reciprocal = self.reciprocal(source, neighbor, target)
+        # ICMP-only endpoints may already exist before add_lldp_neighbors runs.
+        # A unique typed LLDP identity and a matching, nonvirtual management
+        # address are sufficient evidence when no remote inventory was obtained.
+        remote_advertised = (not target["interfaces"] and
+            (target.get("lldp_only") or target["identity"].get("lldp_only") or
+             (target.get("snmp") is False or target["identity"].get("snmp_observed") is False)
+             and advertised_identity(neighbor) and any(
+                 self.ips.get((source["context"], ip)) == {target["id"]}
+                 for ip in neighbor.get("management_ips", []))))
+        if remote_advertised and neighbor.get("port_type") in {3, 4}:
+            # MAC/network port IDs identify a port, but are not interface names.
+            remote_advertised = False
         if any(is_aggregate(p) for p in local_ports + remote_ports) or aggregate_name(local) or aggregate_name(remote):
             confidence, reason = "logical-aggregate", "aggregate-members-unconfirmed"
-        elif not local or len(local) > 32 or not (len(local_ports) == 1 or reciprocal and not source["interfaces"]):
+        elif not local or len(local) > 32 or not (len(local_ports) == 1 or self.advertised_local_port(source, neighbor)
+                                                 or reciprocal and not source["interfaces"]):
             confidence, reason = "incomplete", "local-interface-ambiguous" if len(local_ports) > 1 else "local-interface-not-found"
-        elif not remote or len(remote) > 32 or not (len(remote_ports) == 1 or target.get("lldp_only")
+        elif not remote or len(remote) > 32 or not (len(remote_ports) == 1 or remote_advertised
                                                       or reciprocal and not target["interfaces"]):
             confidence, reason = "incomplete", "remote-interface-ambiguous" if len(remote_ports) > 1 else "remote-interface-not-found"
         elif target["identity"].get("neighbor_address_only") and not reciprocal:
@@ -409,6 +492,8 @@ class NeighborResolver:
 def add_lldp_neighbors(devices, limit):
     """Include directly observed neighbors without probing them over the network."""
     known_chassis = {(row["context"], hardware_chassis(row["identity"])) for row in devices}
+    known_chassis.update((row["context"], mac) for row in devices for interface in row["interfaces"]
+                         if (mac := hardware_chassis({"chassis": interface.get("mac")})))
     known_ips = {(row["context"], ip["address"]) for row in devices for ip in row["ips"]}
     observations, claimed_ips = {}, {}
     for row in devices:
@@ -481,9 +566,21 @@ def resolve_links(devices):
     for source in devices:
         for neighbor in source["neighbors"]:
             target, local, remote, confidence, reason, suggestions = resolver.resolve(source, neighbor)
+            records = neighbor.get("records", [neighbor_record(neighbor)])
+            local_matches = local_interfaces(source, neighbor)
+            remote_matches = interface_matches(target["interfaces"], neighbor.get("remote_port"),
+                neighbor.get("port_description"), neighbor.get("port_type")) if target else []
+            evidence = [dict(record, source=source["id"], source_ip=record.get("source_ip") or source.get("primary_ip"),
+                target=target["id"] if target else None, resolved_local_port=local, resolved_remote_port=remote,
+                local_matches=[dict(if_index=p["if_index"], name=p["name"]) for p in local_matches],
+                remote_matches=[dict(if_index=p["if_index"], name=p["name"]) for p in remote_matches],
+                local_port_evidence="IF-MIB" if len(local_matches) == 1 else "LLDP-local-name" if resolver.advertised_local_port(source, neighbor) else None,
+                remote_port_evidence="IF-MIB" if len(remote_matches) == 1 else
+                    "LLDP/CDP" if target and confidence == "unidirectional" else None,
+                confidence=confidence, reason=reason) for record in records]
             if target is None:
                 unresolved.append(dict(source=source["id"], observation=neighbor, reason=reason,
-                                       candidates=sorted(suggestions)))
+                                       candidates=sorted(suggestions), evidence=evidence))
                 continue
             endpoints = sorted([(source["id"], port_key(local)), (target["id"], port_key(remote))])
             key = stable_key(endpoints)
@@ -491,12 +588,8 @@ def resolve_links(devices):
                 source_interface=local, target_interface=remote, confidence="incomplete",
                 reason=reason, protocols=[], evidence=[], selected=False))
             link["kind"] = "logical" if logical_interface(local) or logical_interface(remote) or confidence == "logical-aggregate" else "physical"
-            evidence = dict(source=source["id"], protocols=neighbor.get("protocols", []),
-                local_port=local, remote_port=remote, chassis_id=neighbor.get("chassis_id", ""),
-                management_ips=neighbor.get("management_ips", []))
-            if evidence not in link["evidence"]:
-                link["evidence"].append(evidence)
-            link["protocols"] = sorted(set(link["protocols"] + evidence["protocols"]))
+            link["evidence"].extend(evidence)
+            link["protocols"] = sorted(set(link["protocols"] + neighbor.get("protocols", [])))
             if confidence == "unidirectional":
                 confirmed_directions.setdefault(key, set()).add(source["id"])
             elif confidence == "logical-aggregate":

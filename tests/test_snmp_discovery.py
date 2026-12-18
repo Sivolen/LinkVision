@@ -68,6 +68,21 @@ def test_protocol_dedup_preserves_parallel_links():
     assert rows[0]["protocols"] == ["CDP", "LLDP"]
 
 
+def test_dedup_preserves_conflicting_chassis_on_same_address_and_ports():
+    first = neighbor(chassis_type=4)
+    second = {**first, "chassis_id": "00:11:22:33:44:66"}
+    assert len(discovery.deduplicate([first, second])) == 2
+
+
+def test_partial_lldp_record_is_retained_with_original_port_id():
+    values = lldp_values()
+    del values[discovery.LLDP + ".1.4.1.1.7.0.77.1"]
+    row, = discovery.parse_lldp(values, [])
+    assert row["remote_port"] == "" and row["local_port_id"] == "Ethernet1"
+    assert row["local_port_number"] == 77 and row["local_if_index"] is None
+    assert row["management_ips"] == ["192.0.2.2"]
+
+
 def test_hostname_alone_is_not_identity(app, map_ids):
     with app.app_context():
         source = Device.query.filter_by(map_id=map_ids["Own Map"]).first()
@@ -95,7 +110,9 @@ def test_hostname_alone_is_not_identity(app, map_ids):
 
 def test_cdp_failure_does_not_discard_lldp(monkeypatch):
     async def request(config, oids, **kwargs):
-        assert kwargs["raw"] and kwargs["operation"] == "walk"
+        assert kwargs["raw"]
+        if kwargs["operation"] == "get":
+            return {oid: lldp_values()[oid] for oid in oids if oid in lldp_values()}
         if oids == [discovery.CDP]:
             raise ValueError("unsupported")
         return lldp_values()

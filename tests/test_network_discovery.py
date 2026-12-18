@@ -225,11 +225,152 @@ def test_s5700_lldp_neighbors_outside_scan_scope_and_their_monitoring(app):
         assert not imported["icmp_without_address"]
 
 
+@pytest.mark.parametrize("icmp_neighbor", [False, True])
+def test_s5700_raw_lldp_review_reuse_import_and_manual_parity(app, client, monkeypatch, icmp_neighbor):
+    from services import network_discovery, network_scan, snmp_discovery
+    from tests.test_snmp_discovery import lldp_values
+
+    source_ip, remote_ip, alias_ip = "10.255.100.200", "10.255.104.10", "10.255.100.201"
+    scope = [source_ip, alias_ip] + ([remote_ip] if icmp_neighbor else [])
+    settings = validate_settings({"scope": scope, "options": {"rate": 100, "cdp": False, "additional_ips": False}})
+    calls = []
+    values = {key.replace("192.0.2.2", remote_ip): value for key, value in lldp_values().items()}
+    values[snmp_discovery.LLDP + ".1.3.7.1.3.77"] = b"XGigabitEthernet0/0/1"
+    values[snmp_discovery.LLDP + ".1.4.1.1.7.0.77.1"] = b"Gi1/0/48"
+    values[network_scan.IFX_TABLE + ".1.900"] = "XGE0/0/1"
+    values[network_scan.IF_TABLE + ".2.900"] = "XGigabitEthernet0/0/1"
+
+    async def collect(ip, *_):
+        calls.append(ip)
+        row = observed(ip, chassis="00:11:22:33:44:66", profile="global")
+        if ip == remote_ip:
+            row.update(snmp=False, icmp=True, identity={}, system={})
+        return row
+
+    async def request(config, oids, operation="walk", **kwargs):
+        assert config["target"] == source_ip or config["target"] == alias_ip
+        if operation == "get":
+            return {key: values[key] for key in oids if key in values}
+        if oids == [snmp_discovery.LLDP + ".1.3.7.1"]:
+            from services.snmp_client import SnmpRequestError
+            raise SnmpRequestError("RequestTimedOut")
+        return {key: value for key, value in values.items() if key.startswith(oids[0] + ".")}
+
+    monkeypatch.setattr(network_discovery, "collect", collect)
+    monkeypatch.setattr(network_scan, "request", request)
+    samples, progress = asyncio.run(scan(settings, [("global", {})], lambda *a, **k: None, lambda: False))
+    assert set(calls) == set(scope)  # No active SNMP on the out-of-range neighbor.
+    login(client, "admin", "Admin123!")
+    with app.app_context():
+        owner = User.query.filter_by(username="admin").one()
+        map_id = Map.query.filter_by(name="Own Map").one().id
+        results = build_results(samples, settings, map_id)
+        assert len(results["devices"]) == 2 and len(results["links"]) == 1
+        assert results["links"][0]["selected"] and results["links"][0]["confidence"] == "unidirectional"
+        assert results["links"][0]["source_interface"] == "XGE0/0/1"
+        assert len(next(d for d in results["devices"] if d["snmp"])["members"]) == 2
+        job = NetworkDiscoveryJob(id="huawei-pipeline", owner_id=owner.id, map_id=map_id,
+            settings=settings, results=results, progress=progress, status="completed")
+        if icmp_neighbor:
+            # Explicitly merged/split members must survive changing target maps.
+            results = review(job, dict(revision=results["revision"], partitions=[[source_ip, alias_ip], [remote_ip]]))
+        for device in results["devices"]:
+            device["type_id"] = DeviceType.query.first().id
+        expected_id = results["links"][0]["id"]
+        job.results = results
+        db.session.add(job)
+        db.session.commit()
+    path = "/api/network-discovery/jobs/"
+    fresh = client.post(path + "huawei-pipeline/reuse", json={"map_id": None, "carry_review": True}).get_json()
+    link, = fresh["results"]["links"]
+    assert link["selected"] and link["id"] == expected_id
+    reviewed = client.patch(path + fresh["id"] + "?view=review", json={"revision": fresh["results"]["revision"],
+        "links": [{"id": link["id"], "selected": True}]}).get_json()["results"]
+    report = client.get(path + fresh["id"] + "/diagnostics").get_json()
+    assert report["statistics"]["physical_links"] == report["statistics"]["selected_links"] == 1
+    record = report["records"][0]
+    assert record["source_ip"] == source_ip and record["local_port_number"] == 77
+    assert record["local_port_id"] == "XGigabitEthernet0/0/1" and record["local_matches"][0]["if_index"] == 900
+    assert record["target"] == link["target"] and record["import_status"] == "ready"
+    reply = client.post(path + fresh["id"] + "/import", json={"revision": reviewed["revision"], "map_id": None,
+        "map_name": "Huawei discovery regression", "layout": False})
+    assert reply.status_code == 200, reply.get_json()
+    imported = reply.get_json()
+    assert len(imported["devices"]) == 2 and len(imported["links"]) == 1
+    report = client.get(path + fresh["id"] + "/diagnostics").get_json()
+    assert report["statistics"]["imported_links"] == 1
+    assert report["records"][0]["imported_link_id"] == imported["links"][0]
+    with app.app_context():
+        source = Device.query.filter_by(map_id=imported["map_id"], primary_ip=source_ip).one()
+        manual = snmp_discovery.match_topology(source, next(sample for sample in samples if sample["ip"] == source_ip)["neighbors"])
+        assert manual[0]["status"] == "confirmed" and manual[0]["confidence"] == "unidirectional"
+        assert not manual[0]["reason"]
+        assert manual[0]["link_ids"] == imported["links"]
+    repeated = client.post(path + fresh["id"] + "/import", json={"revision": reviewed["revision"]}).get_json()
+    assert repeated["links"] == imported["links"]
+
+
 def test_huawei_numeric_port_id_uses_exact_advertised_port_description():
     from services.network_identity import interface_matches
     ports = [dict(if_index=104, name="10GE0/0/4", description="Ethernet interface")]
     assert interface_matches(ports, "4", description="TenGigabitEthernet0/0/4", subtype=7) == ports
     assert interface_matches(ports, "4", description="10GE0/0/5", subtype=7) == []
+
+
+@pytest.mark.parametrize("long,short", [("GigabitEthernet", "GE"), ("XGigabitEthernet", "XGE"),
+    ("TenGigabitEthernet", "10GE"), ("TwentyFiveGigE", "25GE"), ("FortyGigabitEthernet", "40GE"),
+    ("HundredGigabitEthernet", "100GE")])
+def test_huawei_interface_aliases_keep_ambiguity(long, short):
+    from services.network_identity import interface_matches
+    ports = [dict(if_index=900, name=short + "0/0/1")]
+    assert interface_matches(ports, long + "0/0/1", subtype=5) == ports
+    assert interface_matches(ports, "77", subtype=7) == []
+    assert len(interface_matches(ports + [dict(if_index=901, name=long + "0/0/1")], short + "0/0/1")) == 2
+
+
+def test_conflicting_advertised_chassis_cannot_confirm_an_icmp_endpoint():
+    source, target = observed("10.255.100.200"), observed("10.255.104.10")
+    target.update(snmp=False, icmp=True, identity={})
+    source["interfaces"] = [dict(if_index=1, name="GE0/0/1"), dict(if_index=2, name="GE0/0/2")]
+    source["neighbors"] = [dict(protocols=["LLDP"], local_port=f"GE0/0/{i}", remote_port="Gi1/0/48",
+        chassis_id=f"00:12:34:56:78:0{i}", chassis_type=4, management_ips=[target["ip"]]) for i in (1, 2)]
+    devices, _ = consolidate([source, target])
+    links, unresolved = resolve_links(devices)
+    assert links == [] and len(unresolved) == 2
+    assert {row["reason"] for row in unresolved} == {"conflicting-identifiers"}
+
+
+def test_lldp_chassis_matching_known_interface_mac_does_not_create_duplicate_device():
+    from services.network_identity import add_lldp_neighbors
+    source = observed("10.255.100.200", chassis="00:11:22:33:44:66")
+    target = observed("10.255.100.201", serial="leaf", engine="leaf", chassis="00:11:22:33:44:77")
+    source["interfaces"] = [dict(if_index=1, name="GE0/0/44")]
+    target["interfaces"] = [dict(if_index=2, name="Gi1/0/48", mac="00:11:22:33:44:88")]
+    source["neighbors"] = [dict(protocols=["LLDP"], local_port="GE0/0/44", remote_port="Gi1/0/48",
+        chassis_id="00:11:22:33:44:88", chassis_type=4, management_ips=["10.255.104.10"])]
+    devices = add_lldp_neighbors(consolidate([source, target])[0], 1000)
+    links, unresolved = resolve_links(devices)
+    assert len(devices) == 2 and len(links) == 1 and not unresolved
+    assert links[0]["selected"] and links[0]["target"] == devices[1]["id"]
+
+
+def test_local_lldp_interface_name_survives_missing_if_mib_without_inventing_ifindex():
+    from services.network_identity import add_lldp_neighbors
+    source = observed("10.255.100.200", chassis="00:11:22:33:44:66")
+    neighbor = dict(protocols=["LLDP"], local_port="GE0/0/44", local_port_id="GE0/0/44",
+        local_port_subtype=5, local_port_number=77, remote_port="Gi1/0/48", port_type=5,
+        chassis_id="00:11:22:33:44:55", chassis_type=4, management_ips=["10.255.104.10"])
+    source["neighbors"] = [neighbor]
+    devices = add_lldp_neighbors(consolidate([source])[0], 1000)
+    links, unresolved = resolve_links(devices)
+    assert not unresolved and links[0]["selected"]
+    assert not devices[0]["interfaces"] and links[0]["evidence"][0]["local_port_evidence"] == "LLDP-local-name"
+    source["neighbors"].append({**neighbor, "local_port_number": 78})
+    links, _ = resolve_links(add_lldp_neighbors(consolidate([source])[0], 1000))
+    assert not links[0]["selected"] and links[0]["reason"] == "local-interface-not-found"
+    source["neighbors"] = [{**neighbor, "local_port_subtype": 7}]
+    links, _ = resolve_links(add_lldp_neighbors(consolidate([source])[0], 1000))
+    assert not links[0]["selected"]
 
 
 @pytest.mark.parametrize("port,interfaces,reason", [
@@ -345,6 +486,8 @@ def test_logical_link_import_respects_option_for_older_snapshots(app, include_lo
         imported = import_results(job, dict(revision=results["revision"], map_name="Subinterfaces",
             layout=False, include_logical=include_logical), owner.id)
         assert len(imported["links"]) == int(include_logical)
+        outcome = imported["link_outcomes"][results["links"][0]["id"]]
+        assert outcome["reason"] == (None if include_logical else "logical-interface-opt-in")
 
 
 def test_aggregate_observation_is_kept_for_review_and_does_not_hide_physical_members():

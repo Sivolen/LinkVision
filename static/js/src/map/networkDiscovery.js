@@ -392,7 +392,8 @@ export function initNetworkDiscovery(cy, mapId) {
             [t('Связи', 'Links'), current?.results?.links?.length || 0, 'link'],
             [t('Выбрано устройств', 'Selected devices'), rows.filter(row => row.selected && deviceEligible(row)).length, 'check-circle'],
             [t('Конфликты', 'Conflicts'), current?.results?.conflict_count ?? rows.filter(row => row.match === 'conflict').length, 'exclamation-triangle'],
-            [t('Диагностика', 'Diagnostics'), current?.results?.unresolved_count || progress.errors || 0, 'info-circle']
+            [t('Диагностика', 'Diagnostics'), (current?.results?.unresolved_count || 0) + (progress.errors || 0)
+                + (current?.results?.links || []).filter(link => !confirmedLink(link)).length, 'info-circle']
         ].map(([label, count, icon]) => {
             const item = document.createElement('div');
             item.dataset.stat = icon;
@@ -749,7 +750,7 @@ export function initNetworkDiscovery(cy, mapId) {
         for (const link of fresh.results.links) {
             const old = oldLinks.get(link.id);
             if (!old) continue;
-            link.selected = old.selected;
+            if (confirmedLink(old) || old.selected) link.selected = old.selected;
             if (old.confirm || old.confidence === 'manual') {
                 Object.assign(link, { source_interface: old.source_interface, target_interface: old.target_interface,
                     edited: true, confirm: true });
@@ -1103,23 +1104,37 @@ export function initNetworkDiscovery(cy, mapId) {
     let reportKey, reportPromise;
     async function diagnosticReport() {
         const job = current;
-        const key = current.id + ':' + current.results.revision;
+        const logical = field('include-logical').checked;
+        const key = current.id + ':' + current.results.revision + ':' + logical;
         if (key !== reportKey) {
             reportKey = key;
-            reportPromise = request('jobs/' + current.id + '/diagnostics').catch(error => {
+            reportPromise = request('jobs/' + current.id + '/diagnostics?include_logical=' + (logical ? '1' : '0')).catch(error => {
                 if (reportKey === key) reportKey = null;
                 throw error;
             });
         }
         const report = await reportPromise;
-        if (job !== current) return report;
+        if (job !== current || current.status === 'imported') return report;
         const currentLinks = new Map(current.results.links.map(link => [link.id, link]));
-        return { ...report, links: report.links.map(link => {
+        const links = report.links.map(link => {
             const draft = currentLinks.get(link.id);
             if (!draft || !confirmedLink(draft)) return link;
-            return { ...link, reason: onTarget(draft) ? 'already-exists' : !endpointsSelected(draft) ? 'outside-import'
-                : draft.selected ? null : 'excluded' };
-        }) };
+            const reason = draft.kind === 'logical' && !logical ? 'logical-interface-opt-in'
+                : onTarget(draft) ? 'already-exists' : !endpointsSelected(draft) ? 'outside-import'
+                : draft.selected ? null : 'excluded';
+            return { ...link, selected: draft.selected, confidence: draft.confirm ? 'manual' : draft.confidence,
+                reason, import_status: reason ? 'skipped' : 'ready' };
+        });
+        const byId = new Map(links.map(link => [link.id, link]));
+        return { ...report, links, records: report.records.map(record => {
+            const link = byId.get(record.link_id);
+            return link ? { ...record, selected: link.selected, import_reason: link.reason, import_status: link.import_status } : record;
+        }), statistics: { ...report.statistics,
+            physical_links: links.filter(link => link.kind !== 'logical' && ['unidirectional', 'bidirectional', 'manual'].includes(link.confidence)).length,
+            review_links: links.filter(link => ['incomplete', 'logical-aggregate'].includes(link.confidence)).length,
+            selected_links: links.filter(link => link.import_status === 'ready').length,
+            skipped_links: links.filter(link => link.import_status === 'skipped').length,
+            excluded_logical_links: links.filter(link => ['logical-interface-opt-in', 'aggregate-members-unconfirmed'].includes(link.reason)).length } };
     }
     async function renderDiagnostics() {
         const epoch = jobEpoch;
@@ -1129,7 +1144,11 @@ export function initNetworkDiscovery(cy, mapId) {
         const statLabels = {
             addresses_observed: ['Обнаруженные IP', 'Discovered IPs'], unique_devices: ['Устройства', 'Devices'],
             additional_addresses: ['Дополнительные адреса', 'Additional addresses'], snmp_devices: ['Устройства с ответом SNMP', 'SNMP responders'],
-            neighbor_records: ['Записи LLDP/CDP', 'LLDP/CDP records'], confirmed_links: ['Подтверждённые связи', 'Confirmed links'],
+            neighbor_records: ['Записи LLDP/CDP', 'LLDP/CDP records'], matched_records: ['Записи с найденным соседом', 'Records with matched neighbor'],
+            matched_targets: ['Найденные устройства-соседи', 'Matched neighbor devices'],
+            physical_links: ['Подтверждённые физические связи', 'Confirmed physical links'],
+            excluded_logical_links: ['Исключённые логические связи', 'Excluded logical links'],
+            selected_links: ['Выбрано для импорта', 'Selected for import'], skipped_links: ['Пропущено связей', 'Skipped links'],
             review_links: ['Связи на проверку', 'Links to review'], unresolved: ['Несопоставленные записи', 'Unmatched records'],
             imported_devices: ['Импортированные устройства', 'Imported devices'], imported_links: ['Импортированные связи', 'Imported links'],
         };
@@ -1138,7 +1157,7 @@ export function initNetworkDiscovery(cy, mapId) {
         field('conflicts').replaceChildren(...(report.conflicts.length ? report.conflicts.map(row =>
             textElement('li', [reasonLabel(row.reason), row.address, row.devices.map(deviceName).join(', ')].filter(Boolean).join(' · ')))
             : [textElement('li', t('Конфликтов идентификации нет', 'No identity conflicts'))]));
-        const issues = [...report.unresolved, ...report.links.filter(link => link.reason)];
+        const issues = report.records.filter(record => record.import_reason || record.import_status === 'unknown' && record.reason);
         const tableIssues = report.tables.flatMap(row => Object.entries(row.table_states || {})
             .filter(([, state]) => state !== 'read')
             .map(([table, state]) => [row.ip, table, reasonLabel(state)].join(' · ')));
@@ -1147,8 +1166,8 @@ export function initNetworkDiscovery(cy, mapId) {
                 ? t('SNMP отклонил учётные данные. Проверьте профиль.', 'SNMP rejected the credentials. Check the profile.')
                 : t('Ответ SNMP не получен. Проверьте доступность и профиль.', 'No SNMP response. Check reachability and the profile.')].join(' · '));
         field('diagnostics').replaceChildren(...issues.slice(0, 100).map(row => textElement('li',
-            [deviceName(row.source), row.local_port || row.source_interface, row.target ? deviceName(row.target) : row.addresses?.join(', '),
-                row.remote_port || row.target_interface, reasonLabel(row.reason)].filter(Boolean).join(' · '))),
+            [row.source_ip, deviceName(row.source), row.local_port || row.local_port_id, row.target ? deviceName(row.target) : row.management_ips?.join(', '),
+                row.remote_port, reasonLabel(row.import_reason || row.reason)].filter(Boolean).join(' · '))),
             ...[...tableIssues, ...probeIssues].slice(0, 100).map(text => textElement('li', text)));
         if (issues.length > 100 || tableIssues.length > 100) field('diagnostics').append(textElement('li',
             t('Остальные записи доступны в полном отчёте.', 'More entries are available in the full report.')));
@@ -1274,6 +1293,7 @@ export function initNetworkDiscovery(cy, mapId) {
                 update_monitoring: !field('new-map').checked && field('update-monitoring').checked,
                 update_snmp_access: !field('new-map').checked && field('update-snmp-access').checked });
             current.status = 'imported';
+            current.imported = result;
             reportKey = null;
             const open = field('open-map');
             open.href = '/map/' + result.map_id;

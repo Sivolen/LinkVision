@@ -90,6 +90,8 @@ async def enrich(row, *args):
         management_ips=[ip_for(n)], protocols=['LLDP'], chassis_id='chassis-'+str(n)) for n,local,remote in endpoints]
     if size == 8:
         for neighbor in row['neighbors']:
+            if i == 1 and neighbor['management_ips'] == [ip_for(3)]:
+                neighbor.update(chassis_type=4, chassis_id='00:12:34:56:78:03', port_type=5)
             if neighbor['management_ips'] == [ip_for(8)]:
                 neighbor['remote_port'] = 'Legacy port ID'
             elif i == 8:

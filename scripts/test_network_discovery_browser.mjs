@@ -235,7 +235,7 @@ try {
         await evaluate("document.querySelector('[data-network-partitions]').closest('details').open = true");
         await until(() => evaluate("document.querySelector('[data-network-partitions]').value.length > 0"));
         await click('[data-network-tab="diagnostics"]');
-        await until(() => evaluate("document.querySelector('[data-network-statistics]').children.length === 10"));
+        await until(() => evaluate("document.querySelector('[data-network-statistics]').children.length === 15"));
         await evaluate(`(() => {
             const createUrl = URL.createObjectURL;
             const click = HTMLAnchorElement.prototype.click;
@@ -252,8 +252,12 @@ try {
         await click('[data-network-export]');
         const reportText = await until(() => evaluate("window.labDiscoveryReport || null"));
         const report = JSON.parse(reportText);
-        if (report.statistics.unique_devices !== 8 || reportText.includes('synthetic-only') || !report.links.length) {
+        if (report.statistics.unique_devices !== 8 || reportText.includes('synthetic-only') || !report.links.length ||
+            report.records.length !== report.statistics.neighbor_records || !report.records.every(row => row.source_ip && row.import_status)) {
             throw Error('Diagnostic export is missing topology data or includes credentials');
+        }
+        if (report.statistics.physical_links !== 7 || report.statistics.selected_links !== 7 || report.statistics.review_links !== 0) {
+            throw Error('Diagnostics did not reflect the manually confirmed draft');
         }
         await image('02-diagnostics');
         checks.push('diagnostics show counts and export topology evidence without SNMP credentials');
@@ -421,11 +425,14 @@ try {
         await click('[data-network-continue]');
         await input('[data-network-map-name]', 'No editor discovery'); await click('[data-network-preview]');
         await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
+        if (!await evaluate("document.querySelector('[data-network-selection-summary]').textContent.includes('Добавится связей · 2')")) {
+            throw Error('Preview did not include the confirmed out-of-scope LLDP link');
+        }
         await image('06-without-editor'); await click('[data-network-import]');
         await until(() => evaluate("!document.querySelector('[data-network-open-map]').hidden"));
         await click('[data-network-open-map]');
-        await until(() => evaluate("!!window.cy && cy.nodes().length===8 && cy.edges().length===1"));
-        checks.push('standalone scan imports 2 scanned devices plus 6 advertised out-of-scope neighbors without inventing their unconfirmed links');
+        await until(() => evaluate("!!window.cy && cy.nodes().length===8 && cy.edges().length===2"));
+        checks.push('standalone scan previews and imports the confirmed out-of-scope LLDP link along with the in-scope link');
         await evaluate(`fetch('/set-language/en', { method: 'POST', headers: {
             'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || ''
         } }).then(response => response.ok)`);
