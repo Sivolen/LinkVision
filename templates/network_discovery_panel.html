@@ -165,7 +165,13 @@
                 <select class="form-select form-select-sm" data-network-target-map aria-label="{{ 'Existing target map' if current_locale == 'en' else 'Существующая целевая карта' }}"></select>
                 <button type="button" class="btn btn-outline-secondary btn-sm flex-shrink-0" data-network-go-target>{{ 'Open target' if current_locale == 'en' else 'Открыть карту' }}</button>
             </div>
-            <div data-network-policy-home><div data-network-policies><div class="discovery-logical-setting"><label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-include-logical> {{ 'Include verified subinterface and virtual interface links' if current_locale == 'en' else 'Импортировать подтверждённые связи сабинтерфейсов и виртуальных интерфейсов' }}</label></div><fieldset class="discovery-import-options mb-3"><legend class="small fw-semibold">{{ 'Monitoring' if current_locale == 'en' else 'Мониторинг' }}</legend>
+            <div data-network-policy-home><div data-network-policies>
+            <fieldset class="discovery-logical-setting">
+                <legend class="small fw-semibold">{{ 'Links' if current_locale == 'en' else 'Связи' }}</legend>
+                <label class="form-check-label"><input type="checkbox" class="form-check-input" data-network-include-logical aria-describedby="discoveryLogicalHelp"><span>{{ 'Add subinterface and virtual interface links' if current_locale == 'en' else 'Добавлять связи сабинтерфейсов и виртуальных интерфейсов' }}</span></label>
+                <p id="discoveryLogicalHelp" class="small text-muted mb-0">{{ 'Only physical links are added by default. Enable to include verified logical links.' if current_locale == 'en' else 'По умолчанию добавляются только физические связи. Включите для импорта подтверждённых логических связей.' }}</p>
+            </fieldset>
+            <fieldset class="discovery-import-options mb-3"><legend class="small fw-semibold">{{ 'Monitoring' if current_locale == 'en' else 'Мониторинг' }}</legend>
                 <div>
                     <label class="form-check-label d-block"><input type="checkbox" class="form-check-input" data-network-snmp-access checked> {{ 'SNMP access' if current_locale == 'en' else 'SNMP-доступ' }}</label>
                     <label class="small d-block my-2">{{ 'SNMP credentials after import' if current_locale == 'en' else 'Профиль SNMP после импорта' }}<select class="form-select form-select-sm" data-network-import-profile><option value="">{{ 'Keep discovered profile' if current_locale == 'en' else 'Сохранить профиль обнаружения' }}</option></select></label>

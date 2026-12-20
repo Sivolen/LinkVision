@@ -89,6 +89,10 @@ async def enrich(row, *args):
     row['neighbors'] = [dict(local_port='Gi0/'+str(local), remote_port='Gi0/'+str(remote),
         management_ips=[ip_for(n)], protocols=['LLDP'], chassis_id='chassis-'+str(n)) for n,local,remote in endpoints]
     if size == 8:
+        if i in (1, 2):
+            row['interfaces'].append(dict(if_index=101, name='Gi0/1.100', if_type=6))
+            row['neighbors'].append(dict(local_port='Gi0/1.100', remote_port='Gi0/1.100',
+                management_ips=[ip_for(2 if i == 1 else 1)], protocols=['LLDP']))
         for neighbor in row['neighbors']:
             if i == 1 and neighbor['management_ips'] == [ip_for(3)]:
                 neighbor.update(chassis_type=4, chassis_id='00:12:34:56:78:03', port_type=5)

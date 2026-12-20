@@ -208,6 +208,13 @@ try {
         await click('.discovery-port-editor button');
         await evaluate("{const filter = document.querySelector('[data-network-link-filter]'); filter.value = 'ready'; filter.dispatchEvent(new Event('input'))}");
         await until(() => evaluate("document.querySelectorAll('[data-network-links] input[type=checkbox]:checked:not(:disabled)').length === 7"));
+        if (!await evaluate("!document.querySelector('[data-network-include-logical]').checked && document.querySelector('[data-network-include-logical]').getClientRects().length > 0")) {
+            throw Error('Logical link opt-in is hidden or enabled by default');
+        }
+        await click('[data-network-include-logical]');
+        await until(() => evaluate("document.querySelectorAll('[data-network-links] input[type=checkbox]:checked:not(:disabled)').length === 8"));
+        await click('[data-network-include-logical]');
+        await until(() => evaluate("document.querySelectorAll('[data-network-links] input[type=checkbox]:checked:not(:disabled)').length === 7"));
         await image('02-link-review');
         await click('[data-network-tab="devices"]');
         checks.push('device details load on demand and a reviewed link becomes selectable');
@@ -265,6 +272,9 @@ try {
     const state = await evaluate("fetch('/_lab/state').then(r=>r.json())"); if (state.devices !== (dense ? 393 : 0)) throw Error('Map changed before import'); checks.push('working map untouched while scanning');
     if (await evaluate("!!document.querySelector('[data-network-tab=topology]')")) throw Error('Duplicate topology step remains');
     await click('[data-network-continue]');
+    if (size === 8 && !await evaluate("!document.querySelector('[data-network-include-logical]').checked && document.querySelector('[data-network-include-logical]').getClientRects().length > 0")) {
+        throw Error('Logical link opt-in disappeared on import');
+    }
     await click('[data-network-preview]');
     await until(() => evaluate("!document.querySelector('[data-network-canvas]').hidden"));
     if (await evaluate("document.querySelector('[data-network-status]').textContent.includes('undefined')")) {
@@ -316,6 +326,17 @@ try {
     if (size === 8) await evaluate('void cy.fit(undefined,70)');
     await image('04-imported-map');
     if (size === 8) {
+        await evaluate("window.dispatchEvent(new CustomEvent('linkvision:inspect-device', {detail:{node:cy.nodes().filter(n=>n.data('name')==='CORE').first()}}))");
+        await until(() => evaluate("!document.querySelector('#inspectorDiscoverySnmpIp').hidden"));
+        if (!await evaluate(`(() => {
+            const address = document.querySelector('#inspectorDiscoverySnmpIp');
+            const ip = document.querySelector('#inspectorIp');
+            return Math.abs(address.getBoundingClientRect().left-ip.getBoundingClientRect().left) < 1 &&
+                address.scrollWidth <= address.clientWidth + 1;
+        })()`)) throw Error('Discovery SNMP address is not aligned with the device IP');
+        await bothThemes('04-inspector-snmp');
+        await click('#inspectorClose');
+        checks.push('device inspector aligns the discovery SNMP address with the IP row');
         const longHostname = 'distribution-' + 'regional-'.repeat(16) + 'example.net';
         await evaluate(`(() => { const node=cy.nodes('[!isGroup][!isShape]')[0]; node.data('name', ${JSON.stringify(longHostname)}); })()`);
         await until(() => evaluate(`[...document.querySelectorAll('.lv-dev-label__name')].some(el => el.textContent === ${JSON.stringify(longHostname)})`));
@@ -428,11 +449,16 @@ try {
         if (!await evaluate("document.querySelector('[data-network-selection-summary]').textContent.includes('Добавится связей · 2')")) {
             throw Error('Preview did not include the confirmed out-of-scope LLDP link');
         }
-        await image('06-without-editor'); await click('[data-network-import]');
+        await image('06-without-editor');
+        await click('[data-network-include-logical]');
+        await until(() => evaluate("document.querySelector('[data-network-import]').disabled && document.querySelector('[data-network-selection-summary]').textContent.includes('Добавится связей · 3')"));
+        await click('[data-network-preview]');
+        await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"));
+        await click('[data-network-import]');
         await until(() => evaluate("!document.querySelector('[data-network-open-map]').hidden"));
         await click('[data-network-open-map]');
-        await until(() => evaluate("!!window.cy && cy.nodes().length===8 && cy.edges().length===2"));
-        checks.push('standalone scan previews and imports the confirmed out-of-scope LLDP link along with the in-scope link');
+        await until(() => evaluate("!!window.cy && cy.nodes().length===8 && cy.edges().length===3"));
+        checks.push('logical links stay disabled by default and are imported when explicitly enabled, along with the out-of-scope physical link');
         await evaluate(`fetch('/set-language/en', { method: 'POST', headers: {
             'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || ''
         } }).then(response => response.ok)`);
@@ -451,6 +477,7 @@ try {
         await click('[data-network-repeat]');
         await until(() => evaluate(`document.querySelector('[data-network-history]').value !== ${JSON.stringify(original)}
             && document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')`));
+        if (await evaluate("document.querySelector('[data-network-include-logical]').checked")) throw Error('Repeat scan inherited logical link opt-in');
         await evaluate("window.confirm = () => true");
         await click('[data-network-delete]');
         await until(() => evaluate("document.querySelector('[data-network-history]').value === ''"));

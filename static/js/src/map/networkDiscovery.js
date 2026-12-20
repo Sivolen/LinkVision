@@ -657,6 +657,7 @@ export function initNetworkDiscovery(cy, mapId) {
             if (epoch !== jobEpoch) return;
             if (layout && updated.results && layout.revision !== updated.results.revision) invalidate();
             const wasActive = active(current);
+            if (!current.results && updated.results) restoreLogicalSelection(updated.results);
             current = { ...current, ...updated };
             if (joined !== id && window.socket?.connected) {
                 window.socket.emit('join_room', 'network-discovery:' + id); joined = id;
@@ -1018,6 +1019,10 @@ export function initNetworkDiscovery(cy, mapId) {
         });
         field('count-text').textContent = value.count + ' IP';
     }), events);
+    function restoreLogicalSelection(results) {
+        field('include-logical').checked = Boolean(results?.links?.some(link =>
+            link.kind === 'logical' && link.selected && confirmedLink(link)));
+    }
     function showJob(job) {
         jobEpoch++;
         details.clear();
@@ -1027,6 +1032,7 @@ export function initNetworkDiscovery(cy, mapId) {
         field('partitions').value = '';
         field('partitions').closest('details').open = false;
         current = job;
+        restoreLogicalSelection(job?.results);
         setupRequested = false;
         invalidate();
         pages.devices = pages.links = 0;

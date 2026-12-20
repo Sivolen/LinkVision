@@ -348,6 +348,9 @@ export function initDeviceInspector(cy) {
         field('inspectorType').textContent = '—';
         field('inspectorGroupRow').hidden = true;
         field('inspectorLastCheck').textContent = '—';
+        const discoveryAddress = field('inspectorDiscoverySnmpIp');
+        discoveryAddress.hidden = true;
+        discoveryAddress.textContent = '';
         field('inspectorNeighbors').textContent = '…';
         field('inspectorNeighborCount').textContent = '';
         field('inspectorEventsSection').hidden = true;
@@ -366,7 +369,6 @@ export function initDeviceInspector(cy) {
             field('inspectorLastCheck').textContent = checkedAt && !Number.isNaN(checkedAt.getTime())
                 ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'short' }).format(checkedAt) : '—';
             if (Array.isArray(details.ips)) field('inspectorIp').textContent = details.ips.join(', ');
-            const discoveryAddress = field('inspectorDiscoverySnmpIp');
             discoveryAddress.hidden = !details.discovery_snmp_ip;
             discoveryAddress.textContent = (getLocale() === 'en' ? 'SNMP during Discovery · ' : 'SNMP при обнаружении · ') + (details.discovery_snmp_ip || '');
             qualityThresholds = details.quality_history?.thresholds;

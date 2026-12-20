@@ -3488,6 +3488,7 @@ polyline.quality-chart-line,
 .map-inspector-heading strong { font-size: 1.35rem; line-height: 1.25; }
 .map-inspector-ip { margin: 0; padding: 8px 20px 14px; border: 0; color: var(--text-secondary); }
 .map-inspector-ip span { min-width: 0; overflow-wrap: anywhere; }
+.map-inspector-discovery-address { margin: 0 20px 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .map-inspector-ip #inspectorCopyIp.is-copied { color: #249557; border-color: #249557; }
 .map-inspector-tabs { display: flex; border-bottom: 1px solid var(--border-color); padding: 0 14px; overflow-x: auto; }
 .map-inspector-tabs button { flex: 1 0 max-content; }
@@ -6044,6 +6045,9 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 #snmpBatchModal.discovery-workspace .table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--discovery-page) 45%, var(--discovery-surface)); }
 #snmpBatchModal.discovery-workspace [data-network-saved-profiles] > [data-network-profiles-summary] { display: none; }
 #snmpBatchModal.discovery-workspace .discovery-logical-setting { padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--discovery-line); }
+#snmpBatchModal.discovery-workspace .discovery-logical-setting .form-check-label { display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; }
+#snmpBatchModal.discovery-workspace .discovery-logical-setting .form-check-input { flex: 0 0 auto; margin: .2em 0 0; }
+#snmpBatchModal.discovery-workspace .discovery-logical-setting p { margin: 4px 0 0 24px; }
 #snmpBatchModal.discovery-workspace .discovery-footer-actions { margin-left: auto; }
 #snmpBatchModal.discovery-workspace .discovery-workspace-footer > [data-network-footer-note] { flex: 1; }
 #snmpBatchModal.discovery-workspace .table { font-size: 13px; }
