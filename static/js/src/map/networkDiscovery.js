@@ -64,6 +64,9 @@ export function initNetworkDiscovery(cy, mapId) {
             'Discovery has not finished': 'Обнаружение ещё не завершено.',
             'Target map unavailable': 'Целевая карта недоступна для импорта. Выберите другую карту или создайте новую.',
             'Discovery not found': 'Запуск поиска недоступен. Выберите запуск из истории или начните новый поиск.',
+            'Temporary discovery credentials have expired': 'Временный профиль уже удалён. Запустите новый поиск с действующим профилем SNMP.',
+            'SNMP profile no longer exists': 'Профиль SNMP удалён. Запустите новый поиск с действующим профилем.',
+            'Stop the discovery before deleting it': 'Сначала остановите обнаружение.',
             'Discovery queue is full': 'Очередь поиска заполнена. Дождитесь завершения текущих заданий.',
             'Administrator permission required': 'Для поиска сети нужны права администратора.',
             'Invalid ranges or discovery limits': 'Проверьте диапазоны IPv4 и ограничения сканирования.',
@@ -432,8 +435,12 @@ export function initNetworkDiscovery(cy, mapId) {
     function renderProgress() {
         const progress = current?.progress || {};
         root.dataset.jobStatus = current?.status || '';
-        field('refresh').disabled = !current || starting || saving || importing;
-        field('history').disabled = starting || saving || importing;
+        const busy = starting || saving || cancelling || importing;
+        field('refresh').disabled = !current || busy || refreshing === jobEpoch;
+        field('history').disabled = busy;
+        field('repeat').disabled = !current?.status || active(current) || busy;
+        field('delete').disabled = !current?.status || active(current) || busy;
+        field('clear-history').disabled = busy || field('history').options.length <= 1;
         field('start').disabled = starting || saving || importing || active(current);
         field('cancel').disabled = cancelling || current?.status === 'cancelling';
         updateScreen();
@@ -641,6 +648,7 @@ export function initNetworkDiscovery(cy, mapId) {
         if (!current || starting || saving || cancelling || importing || refreshing === jobEpoch) return;
         const epoch = jobEpoch, id = current.id;
         refreshing = epoch;
+        field('refresh').disabled = true;
         clearTimeout(timer);
         try {
             const path = 'jobs/' + id;
@@ -659,9 +667,10 @@ export function initNetworkDiscovery(cy, mapId) {
             }
             if (updated.results) { invalidate(); render(); }
             else renderProgress();
+            return true;
         } finally {
             if (refreshing === epoch) refreshing = undefined;
-            if (epoch === jobEpoch) scheduleRefresh();
+            if (epoch === jobEpoch) { renderProgress(); scheduleRefresh(); }
         }
     }
     function renderBindings() {
@@ -682,6 +691,15 @@ export function initNetworkDiscovery(cy, mapId) {
             label.append(document.createTextNode(option.textContent), input);
             field('profile-ranges').append(label); bindings.set(option.value, input);
         }
+    }
+    function renderHistory(jobs) {
+        const selected = current?.id;
+        field('history').replaceChildren(new Option(t('Выберите запуск', 'Choose a discovery'), ''),
+            ...jobs.map(row => new Option(historyLabel(row), row.id)));
+        if (selected && !jobs.some(row => row.id === selected) && current?.created_at) {
+            field('history').add(new Option(historyLabel(current), selected));
+        }
+        field('history').value = selected || '';
     }
     async function history() {
         const data = await request('jobs');
@@ -706,9 +724,7 @@ export function initNetworkDiscovery(cy, mapId) {
         field('import-profile').replaceChildren(new Option(t('Сохранить профиль обнаружения', 'Keep discovered profile'), ''),
             ...data.profiles.filter(profile => profile.id === 'global' || profile.id.startsWith('discovery:'))
                 .map(profile => new Option(profile.name, profile.id)));
-        field('history').replaceChildren(new Option(t('Выберите запуск', 'Choose a discovery'), ''),
-            ...data.jobs.map(row => new Option(historyLabel(row), row.id)));
-        field('history').value = current?.id || '';
+        renderHistory(data.jobs);
         const maps = data.maps ?? [];
         const target = field('target-map');
         target.replaceChildren(new Option(t('Текущая карта', 'Current map'), ''),
@@ -721,6 +737,7 @@ export function initNetworkDiscovery(cy, mapId) {
             const previous = data.jobs.find(job => job.id === saved) || data.jobs.find(job => job.map_id === mapId) || data.jobs[0];
             if (previous) { current = previous; await refresh(true); field('history').value = previous.id; }
         }
+        renderProgress();
     }
     async function reconcileTarget() {
         const target = field('new-map').checked ? null : mapId;
@@ -1014,9 +1031,10 @@ export function initNetworkDiscovery(cy, mapId) {
         invalidate();
         pages.devices = pages.links = 0;
         tab = 'devices';
-        if (job) {
-            try { localStorage.setItem(key, job.id); } catch { /* Optional storage. */ }
-        }
+        try {
+            if (job) localStorage.setItem(key, job.id);
+            else localStorage.removeItem(key);
+        } catch { /* Optional storage. */ }
         render();
     }
     field('scan-settings').addEventListener('click', () => {
@@ -1076,7 +1094,57 @@ export function initNetworkDiscovery(cy, mapId) {
             field('import').disabled = !layout || !canReview();
         }
     }), events);
-    field('refresh').addEventListener('click', guarded(() => refresh(!active(current))), events);
+    field('refresh').addEventListener('click', guarded(async () => {
+        status(t('Обновление результатов…', 'Refreshing results…'));
+        if (await refresh(!active(current))) {
+            status(t('Сохранённые результаты обновлены.', 'Saved results refreshed.'));
+        }
+        field('history-panel').open = false;
+    }), events);
+    field('repeat').addEventListener('click', guarded(async () => {
+        if (!current?.status || active(current) || starting || saving || importing) return;
+        starting = true;
+        field('history-panel').open = false;
+        status(t('Повторный запуск поиска…', 'Starting repeat scan…'));
+        renderProgress();
+        try {
+            const job = await request('jobs', 'POST', {
+                repeat_job_id: current.id, map_id: (window.dragLocked ?? window.initialMapLocked) ? null : mapId
+            });
+            setCurrentMapAvailable(Boolean(mapId && job.map_id === mapId));
+            showJob(job);
+            field('history').add(new Option(historyLabel(job), job.id, true, true));
+            status(t('Запущено новое сканирование.', 'A new scan has started.'));
+        } finally {
+            starting = false;
+            renderProgress();
+            scheduleRefresh();
+        }
+    }), events);
+    async function removeHistory(selectedOnly) {
+        if (saving || starting || cancelling || importing) return;
+        if (selectedOnly && (!current?.status || active(current))) return;
+        const message = selectedOnly
+            ? t('Удалить выбранный запуск из истории?', 'Delete the selected discovery run?')
+            : t('Удалить все завершённые запуски? Активные задания и импортированные карты сохранятся.',
+                'Delete all finished runs? Active jobs and imported maps will remain.');
+        if (!window.confirm(message)) return;
+        saving = true;
+        renderProgress();
+        try {
+            const result = await request('jobs', 'DELETE', selectedOnly ? { job_id: current.id } : {});
+            const data = await request('jobs');
+            if (current && (selectedOnly || !data.jobs.some(job => job.id === current.id))) {
+                clearTimeout(timer);
+                showJob(undefined);
+            }
+            renderHistory(data.jobs);
+            status(t('Удалено запусков: ', 'Runs deleted: ') + result.deleted);
+            field('history-panel').open = false;
+        } finally { saving = false; renderProgress(); scheduleRefresh(); }
+    }
+    field('delete').addEventListener('click', guarded(() => removeHistory(true)), events);
+    field('clear-history').addEventListener('click', guarded(() => removeHistory(false)), events);
     field('cancel').addEventListener('click', guarded(async () => {
         if (!active(current) || cancelling) return;
         const id = current.id, epoch = ++jobEpoch;
@@ -1095,7 +1163,7 @@ export function initNetworkDiscovery(cy, mapId) {
         status('');
         const id = field('history').value;
         showJob(id ? { id } : undefined);
-        if (id) await refresh();
+        if (id) await refresh(true);
     }), events);
     root.querySelectorAll('[data-network-tab]').forEach(button => button.addEventListener('click', () => {
         if (!field('results').hidden) showTab(button.dataset.networkTab);

@@ -1419,3 +1419,61 @@ def test_gated_snmp_retries_are_visible_to_the_shared_rate_limit(monkeypatch):
     monkeypatch.setattr(snmp_client, "_request", request)
     assert asyncio.run(snmp_client.request({"retries":1,"_request_gate":gate}, ["1.3.6.1"])) == {"result":"ok"}
     assert calls == [0,0] and len(gates) == 2
+
+
+def test_repeat_discovery_uses_original_scope_and_preserves_history(app, client):
+    login(client, "admin", "Admin123!")
+    path = "/api/network-discovery/jobs"
+    response = client.post(path, json={"scope": ["192.0.2.0/29"],
+        "exclusions": ["192.0.2.4"], "preferred_scope": ["192.0.2.0/24"],
+        "options": {"snmp": False, "workers": 3}})
+    assert response.status_code == 202
+    original = response.get_json()
+    assert client.post(path, json={"repeat_job_id": original["id"]}).status_code == 409
+    assert client.delete(path + "/" + original["id"]).status_code == 200
+    response = client.post(path, json={"repeat_job_id": original["id"]})
+    assert response.status_code == 202
+    repeated = response.get_json()
+    assert repeated["id"] != original["id"]
+    assert repeated["settings"] == original["settings"]
+    assert repeated["progress"]["checked"] == 0
+    assert repeated["status"] == "queued"
+    assert client.get(path + "/" + original["id"]).get_json()["status"] == "cancelled"
+
+
+def test_delete_history_preserves_active_runs_other_owners_and_imported_objects(app, client):
+    from models import NetworkLinkEvidence
+    login(client, "admin", "Admin123!")
+    path = "/api/network-discovery/jobs"
+    with app.app_context():
+        admin = User.query.filter_by(username="admin").one()
+        other = User.query.filter_by(username="testuser").one()
+        target = Map.query.first()
+        rows = [
+            NetworkDiscoveryJob(id="finished-job", owner_id=admin.id, status="completed"),
+            NetworkDiscoveryJob(id="active-job", owner_id=admin.id, status="running"),
+            NetworkDiscoveryJob(id="imported-job", owner_id=admin.id, status="imported", map_id=target.id),
+            NetworkDiscoveryJob(id="other-job", owner_id=other.id, status="completed"),
+        ]
+        db.session.add_all(rows)
+        device = Device.query.filter_by(map_id=target.id).first()
+        peer = Device(map_id=target.id, type_id=device.type_id, name="Discovered peer")
+        db.session.add(peer)
+        db.session.flush()
+        link = Link(map_id=target.id, source_device_id=device.id, target_device_id=peer.id)
+        db.session.add(link)
+        db.session.flush()
+        db.session.add(NetworkLinkEvidence(link_id=link.id, job_id="imported-job", confidence="bidirectional"))
+        db.session.commit()
+        target_id, peer_id, link_id = target.id, peer.id, link.id
+    assert client.delete(path, json=[]).status_code == 400
+    assert client.delete(path, json={"job_id": "active-job"}).status_code == 409
+    assert client.delete(path, json={"job_id": "other-job"}).status_code == 404
+    assert client.delete(path, json={"job_id": "finished-job"}).get_json()["deleted"] == 1
+    assert client.delete(path, json={}).get_json()["deleted"] == 1
+    with app.app_context():
+        assert {row.id for row in NetworkDiscoveryJob.query.all()} == {"active-job", "other-job"}
+        assert db.session.get(Map, target_id) is not None
+        assert db.session.get(Device, peer_id) is not None
+        assert db.session.get(Link, link_id) is not None
+        assert db.session.get(NetworkLinkEvidence, link_id).job_id is None

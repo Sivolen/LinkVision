@@ -12,7 +12,13 @@
                 <summary>{{ 'History' if current_locale == 'en' else 'История' }}</summary>
                 <div class="discovery-history-menu-body">
                     <select class="form-select form-select-sm" aria-label="{{ 'Discovery history' if current_locale == 'en' else 'История обнаружения' }}" data-network-history></select>
-                    <button type="button" class="btn btn-outline-secondary btn-sm" data-network-refresh disabled>{{ 'Reload run' if current_locale == 'en' else 'Обновить запуск' }}</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-network-refresh disabled>{{ 'Refresh results' if current_locale == 'en' else 'Обновить результаты' }}</button>
+                    <button type="button" class="btn btn-primary btn-sm" data-network-repeat disabled><i class="fas fa-redo" aria-hidden="true"></i> {{ 'Repeat scan' if current_locale == 'en' else 'Повторить сканирование' }}</button>
+                    <div class="small text-muted">{{ 'Repeating creates a new run with the original scan settings.' if current_locale == 'en' else 'Повтор создаёт новый запуск с исходными параметрами поиска.' }}</div>
+                    <div class="d-flex gap-2 flex-wrap border-top pt-2">
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-network-delete disabled>{{ 'Delete selected' if current_locale == 'en' else 'Удалить выбранный' }}</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-network-clear-history disabled>{{ 'Clear completed runs' if current_locale == 'en' else 'Очистить историю' }}</button>
+                    </div>
                 </div>
             </details>
         </div>

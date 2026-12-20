@@ -7,7 +7,7 @@ from flask import Blueprint, jsonify, request
 from flask_login import login_required, current_user
 from sqlalchemy.orm import defer
 
-from models import DeviceType, Map, NetworkDiscoveryJob, SnmpConfiguration, db
+from models import DeviceType, Map, NetworkDiscoveryJob, NetworkLinkEvidence, SnmpConfiguration, db
 from services import network_discovery as engine, network_import
 from services.permissions import can_edit_map
 from services.map_service import invalidate_map_elements_cache
@@ -165,7 +165,7 @@ def scope():
         return jsonify(error="Invalid ranges or discovery limits"), 400
 
 
-@network_discovery_bp.route("/network-discovery/jobs", methods=["GET", "POST"])
+@network_discovery_bp.route("/network-discovery/jobs", methods=["GET", "POST", "DELETE"])
 @login_required
 def jobs():
     if not authorized():
@@ -181,6 +181,32 @@ def jobs():
                    for row in DeviceType.query.order_by(DeviceType.name)],
             maps=[dict(id=row.id, name=row.name) for row in Map.query.with_entities(Map.id, Map.name)
                   .filter(Map.is_locked.is_(False)).order_by(Map.name, Map.id)])
+    if request.method == "DELETE":
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) - {"job_id"} or (
+            "job_id" in data and not isinstance(data["job_id"], str)
+        ):
+            return jsonify(error="Invalid job"), 400
+        owned = NetworkDiscoveryJob.query.filter_by(owner_id=current_user.id)
+        if "job_id" in data:
+            owned = owned.filter_by(id=data["job_id"])
+            if not owned.count():
+                return jsonify(error="Discovery not found"), 404
+        finished = owned.filter(NetworkDiscoveryJob.status.notin_(engine.ACTIVE))
+        # Serialize with import/review; SQLite needs a write to acquire the lock.
+        finished.update({NetworkDiscoveryJob.id: NetworkDiscoveryJob.id}, synchronize_session=False)
+        ids = [row.id for row in finished.with_entities(NetworkDiscoveryJob.id).with_for_update()]
+        if "job_id" in data and not ids:
+            db.session.rollback()
+            return jsonify(error="Stop the discovery before deleting it"), 409
+        if ids:
+            NetworkLinkEvidence.query.filter(NetworkLinkEvidence.job_id.in_(ids)).update(
+                {NetworkLinkEvidence.job_id: None}, synchronize_session=False)
+            for jid in ids:
+                engine.discard_temporary_profile(jid)
+            finished.filter(NetworkDiscoveryJob.id.in_(ids)).delete(synchronize_session=False)
+        db.session.commit()
+        return jsonify(deleted=len(ids))
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify(error="Invalid job"), 400
@@ -195,8 +221,31 @@ def jobs():
                 mid = None
         if NetworkDiscoveryJob.query.filter(NetworkDiscoveryJob.status.in_(engine.ACTIVE)).count() >= 4:
             return jsonify(error="Discovery queue is full"), 429
-        settings = engine.validate_settings({key: value for key, value in data.items()
-                                             if key not in {"map_id", "temporary_profile"}})
+        if "repeat_job_id" in data:
+            if set(data) - {"repeat_job_id", "map_id"} or not isinstance(data["repeat_job_id"], str):
+                return jsonify(error="Invalid job"), 400
+            source = db.session.get(NetworkDiscoveryJob, data["repeat_job_id"])
+            if not source or not authorized(source):
+                return jsonify(error="Discovery not found"), 404
+            if source.status in engine.ACTIVE:
+                return jsonify(error="Discovery has not finished"), 409
+            old = source.settings
+            if any(profile.startswith("temporary:") for profile in old.get("profiles", [])):
+                return jsonify(error="Temporary discovery credentials have expired"), 409
+            options = dict(old.get("options", {}))
+            for key in ("snmp_timeout", "snmp_retries"):
+                if key not in old.get("snmp_overrides", []):
+                    options.pop(key, None)
+            settings = engine.validate_settings(dict(scope=old.get("scope", []),
+                exclusions=old.get("exclusions", []), profiles=old.get("profiles", ["global"]),
+                options=options))
+            # These lists were already validated and expanded on creation.
+            # Feeding them back as raw ranges would reject a single /24 (>100 addresses).
+            settings["preferred"] = old.get("preferred", [])
+            settings["profile_ranges"] = old.get("profile_ranges", {})
+        else:
+            settings = engine.validate_settings({key: value for key, value in data.items()
+                                                 if key not in {"map_id", "temporary_profile"}})
         job_id = str(uuid4())
         temporary = data.get("temporary_profile")
         if temporary is not None:

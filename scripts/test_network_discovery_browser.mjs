@@ -442,6 +442,22 @@ try {
         await until(() => evaluate("document.querySelector('[data-network-start]').textContent.trim() === 'Start discovery'"));
         await image('07-English-setup');
         checks.push('English localization renders the Discovery workspace');
+        await until(() => evaluate("!document.querySelector('[data-network-repeat]').disabled"));
+        const original = await evaluate("document.querySelector('[data-network-history]').value");
+        await evaluate("document.querySelector('[data-network-history-panel]').open = true");
+        await image('08-history-actions');
+        await click('[data-network-refresh]');
+        await until(() => evaluate("document.querySelector('[data-network-status]').textContent.includes('Saved results refreshed')"));
+        await click('[data-network-repeat]');
+        await until(() => evaluate(`document.querySelector('[data-network-history]').value !== ${JSON.stringify(original)}
+            && document.querySelector('[data-network-panel]').dataset.jobStatus.startsWith('completed')`));
+        await evaluate("window.confirm = () => true");
+        await click('[data-network-delete]');
+        await until(() => evaluate("document.querySelector('[data-network-history]').value === ''"));
+        await click('[data-network-clear-history]');
+        await until(() => evaluate("document.querySelector('[data-network-history]').options.length === 1"));
+        checks.push('history reload, repeat scan, delete selected and clear finished runs');
+
     }
     measurements.importServerMs = await evaluate("fetch('/api/network-discovery/jobs').then(r=>r.json()).then(data=>data.jobs[0]?.imported?.elapsed_ms)");
     await writeFile(join(out, 'lab-server.txt'), serverErrors);
