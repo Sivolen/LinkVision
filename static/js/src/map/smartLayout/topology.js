@@ -133,7 +133,7 @@ export function networkRoles(graph, zones = new Map()) {
         const outside = new Set([...neighbors.keys()].map(peer => zones.get(peer) ?? graph.nodes.get(peer)?.parent)
             .filter(parent => parent != null && parent !== (zones.get(id) ?? item.parent))).size;
         const degree = neighbors.size, through = transit.get(id) / max;
-        const hint = `${item.type || ''} ${item.name || ''}`.toLowerCase();
+        const hint = [item.type, item.name, item.hostname].filter(Boolean).join(' ').toLowerCase();
         const speed = Math.max(0, ...[...neighbors.values()].map(edge => edge.speed));
         let role = 'Unknown', confidence = 0.25;
         if (degree <= 1) [role, confidence] = ['Endpoint', degree ? 0.85 : 0.5];

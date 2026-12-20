@@ -310,9 +310,14 @@ try {
     await click('[data-network-continue]');
     await click('[data-network-new-map]'); await input('[data-network-map-name]', 'Discovered lab topology');
     await evaluate("document.querySelector('[data-network-preview]').scrollIntoView({block:'center'})");
+    await evaluate("document.querySelector('[data-network-layout]').value = 'incremental'");
     const previewStarted = Date.now();
     await click('[data-network-preview]');
     await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"), 60000); measurements.previewMs = Date.now()-previewStarted; checks.push('existing Smart Layout Worker calculates zero-state preview');
+    if (!await evaluate("document.querySelector('[data-network-layout]').value === 'full'")) {
+        throw Error('New-map import did not select full engineering placement');
+    }
+    checks.push('new map uses full placement even if incremental mode was selected');
     await image('03-preview');
     await bothThemes('stage-4-import');
     if (size === 8) { await evaluate('toggleTheme()'); await image('03-preview-dark'); await evaluate('toggleTheme()'); }

@@ -1,6 +1,7 @@
 import { bodyRectangle, bounds, boxIndex, contains, crosses, rectangle, pack, score, spatialBalance, throughRectangle } from './packing.js';
 import { components, coreNumbers, structuralStats, transitScores } from './topology.js';
 import { arrange, detectProfile } from './strategies.js';
+import { arrangeEngineering } from './engineering.js';
 
 const weight = edge => 1 + Math.log2(Math.max(1, edge.physical || 1)) + (edge.speed >= 1e10 ? 1 : 0);
 
@@ -125,6 +126,32 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
             }
         }
         const strategy = options.strategy;
+        const groupBlocks = members.filter(block => block.group.some(item => item.group));
+        const roots = core.filter(block => !block.fixed && block.group.length === 1 && !block.group[0].group);
+        const macroEdges = members.reduce((sum, block) => sum + graph.get(block.id).size, 0) / 2;
+        if (options.engineering && strategy === 'backbone-first' && groupBlocks.length >= 2
+            && members.length >= 4 && roots.length >= 1 && roots.length <= 4
+            && !members.some(block => block.fixed) && ['hierarchy', 'mesh', 'hub'].includes(profile)
+            && macroEdges <= members.length * 2) {
+            const began = performance.now();
+            const local = arrangeEngineering(members, graph, { profile: 'hierarchy', roots: roots.map(block => block.id) },
+                { ...options, gap: options.groupGap, levelGap: Math.max(options.levelGap, options.groupGap * 2) });
+            const area = bounds(members.map(block => rectangle(block, local.get(block.id))));
+            if (shelfX > 0 && shelfX + area.w > rowWidth) {
+                shelfX = 0;
+                shelfY += shelfHeight + options.groupGap * 2;
+                shelfHeight = 0;
+            }
+            const shift = { x: anchor.x + shelfX - rowWidth / 2 + area.w / 2 - area.x,
+                y: anchor.y + shelfY + area.h / 2 - area.y };
+            for (const [id, point] of local) points.set(id, translate(point, shift));
+            shelfX += area.w + options.groupGap * 2;
+            shelfHeight = Math.max(shelfHeight, area.h);
+            diagnostics.push({ profile: 'hierarchy', planned: 'network tiers', actual: 'network tiers', backbone: true,
+                members: part, skeleton: roots.map(block => block.id), placement: 'layered-segments',
+                elapsedMs: performance.now() - began });
+            continue;
+        }
         const compound = strategy === 'compound-layered' || strategy === 'compound-force' || !skeleton.size;
         const trunk = compound ? members : members.filter(item => skeleton.has(item.id));
         const trunkGraph = induced(trunk, graph);
@@ -276,10 +303,11 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
     const followsAxes = points => axes.every(axis => axis.every((id, i) => !i ||
         points.get(id)[along] > points.get(axis[i - 1])[along]
         && Math.abs(points.get(id)[across] - points.get(axis[0])[across]) <= 1e-6));
-    const protectedIds = new Set(skeletons.filter(run => run.actual === 'backbone-axis'
+    const protectedIds = new Set(skeletons.filter(run => run.placement === 'layered-segments').flatMap(run => run.members));
+    for (const id of skeletons.filter(run => run.actual === 'backbone-axis'
         || options.strategy === 'backbone-first' && run.placement !== 'compound'
             && run.skeleton.length >= 2 && (run.skeleton.length < run.members.length
-                || ['ring', 'leaf-spine'].includes(run.profile))).flatMap(run => run.skeleton));
+                || ['ring', 'leaf-spine'].includes(run.profile))).flatMap(run => run.skeleton)) protectedIds.add(id);
     let requireAxes = axes.length > 0;
     const connected = new Map(blocks.map(block => [block.id, []]));
     for (const route of routes) {

@@ -4,6 +4,7 @@ import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, sc
 import { extractBackbone, orientGroups, placeBackbone, planBackbone } from './backbone.js';
 import { placeIncremental, refineCorridors, refineCrossings } from './refinement.js';
 import { routeDiagram } from './routing.js';
+import { engineeringProfile, arrangeEngineering, measureEngineering, assignEngineeringRoles } from './engineering.js';
 
 const profiles = ['auto', 'leaf-spine', 'hierarchy', 'ring', 'hub', 'mesh', 'cluster', 'grid', 'circle'];
 const modes = ['preserve', 'hybrid', 'full', 'incremental'];
@@ -24,6 +25,7 @@ function optionsFrom(settings, seed, mode) {
         intent: settings.intent || 'balanced',
         strategy: permitted.includes(settings.strategy) ? settings.strategy : mode === 'hybrid' ? 'structure' : 'backbone-first',
         audit: settings.audit === true,
+        engineering: settings.engineering !== false && ['hybrid', 'full'].includes(mode),
     };
 }
 
@@ -90,6 +92,14 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
     const eligible = items.filter(item => !item.shape && item.visible !== false);
     const ids = eligible.map(item => item.id);
     const parts = ['grid', 'circle'].includes(options.profile) && ids.length ? [ids] : components(ids, connect(eligible, edges));
+    // Isolated devices are one separate temporary block, never scattered
+    // among the independent connected components.
+    const isolated = options.engineering && options.profile === 'auto' && ['full', 'hybrid'].includes(mode)
+        ? parts.filter(part => part.length === 1 && !adjacency.get(part[0]).size && !byId.get(part[0]).fixed && !byId.get(part[0]).group).flat() : [];
+    const isolates = new Set(isolated);
+    const orderedParts = options.engineering
+        ? parts.filter(part => !isolates.has(part[0])).sort((a, b) => b.length - a.length) : parts;
+    if (isolated.length) orderedParts.push(isolated);
     if (mode === 'preserve' && options.profile === 'auto') {
         for (const part of parts) {
             const members = part.map(id => byId.get(id));
@@ -102,10 +112,25 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         return new Map(eligible.map(item => [item.id, item]));
     }
     const blocks = [], relations = [], owners = new Map(), structural = new Set();
-    for (const part of parts) {
+    const inferEngineering = (members, local, profile) => {
+        if (!options.engineering || options.profile !== 'auto' || !['full', 'hybrid'].includes(mode) || options.strategy === 'structure') return null;
+        // A grouped segment with several independent border devices has
+        // external port constraints. Keep the compound solver and its
+        // gateway optimization available for these segments.
+        if (parent) {
+            const ids = new Set(members.map(item => item.id));
+            const gateways = members.filter(item => [...(graph.adjacency.get(item.id)?.keys() || [])]
+                .some(peer => !ids.has(peer)));
+            if (gateways.length > 1) return null;
+        }
+        return engineeringProfile(members, local, roles, profile);
+    };
+    for (const part of orderedParts) {
         const members = part.map(id => byId.get(id));
         const local = connect(members, [...new Set(members.flatMap(item => [...adjacency.get(item.id).values()]))]);
-        const profile = options.profile === 'auto' || options.profile === 'cluster' ? detectProfile(members, local, roles) : options.profile;
+        const profile = isolates.has(part[0]) ? 'grid' : options.profile === 'auto' || options.profile === 'cluster'
+            ? detectProfile(members, local, roles) : options.profile;
+        const engineering = !isolates.has(part[0]) && inferEngineering(members, local, profile);
         const cluster = (options.profile === 'cluster' || options.profile === 'auto' && mode !== 'preserve'
             || options.profile === 'mesh' && members.length > 110)
             && members.length > 24 && ['mesh', 'hierarchy'].includes(profile);
@@ -113,31 +138,59 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         const zero = !parent && ['auto', 'cluster'].includes(options.profile) && options.zeroTopology;
         const clusteringStarted = performance.now();
         let communitiesInPart = [];
-        if (part.length >= 6 && ['auto', 'ring'].includes(options.profile)) {
+        if (!engineering && part.length >= 6 && ['auto', 'ring'].includes(options.profile)) {
             const ringAdjacency = connect(members, [...new Set(members.flatMap(item => [...local.get(item.id).values()]))]);
             for (const [a, b] of structuralStats(part, local).bridges) {
                 ringAdjacency.get(a).delete(b); ringAdjacency.get(b).delete(a);
             }
             const rings = components(part, ringAdjacency).filter(ids =>
                 ids.length >= 3 && ids.every(id => ringAdjacency.get(id).size === 2));
-            if (rings.length > 1) communitiesInPart = rings;
+            if (rings.length > 1) {
+                const ringOwner = new Map(rings.flatMap((ring, index) => ring.map(id => [id, index])));
+                for (const branch of components(part.filter(id => !ringOwner.has(id)), local)) {
+                    const attachments = branch.flatMap(id => [...local.get(id).keys()].filter(peer => ringOwner.has(peer)));
+                    const internal = branch.reduce((sum, id) => sum + local.get(id).size, 0) - attachments.length;
+                    if (options.engineering && attachments.length === 1 && internal === 2 * (branch.length - 1)) {
+                        rings[ringOwner.get(attachments[0])].push(...branch);
+                    }
+                }
+                communitiesInPart = rings;
+            }
         }
-        if (!communitiesInPart.length && cluster && !zero) {
+        if (!engineering && !communitiesInPart.length && cluster && !zero) {
             communitiesInPart = communities(communityIds, local, roles).filter(group => group.length >= 3);
         }
         options.timings.clusteringMs += performance.now() - clusteringStarted;
         const claimed = new Set(communitiesInPart.flat());
         let units = communitiesInPart.length
             ? [...communitiesInPart, ...part.filter(id => !claimed.has(id)).map(id => [id])] : [part];
-        if (zero && !communitiesInPart.length) {
+        if (!engineering && profile !== 'grid' && zero && (options.engineering || !communitiesInPart.length)) {
             const aligned = new Map();
+            // Access switches with several terminal neighbors must keep
+            // their fanout as a local geometric block. A transit switch may
+            // itself be a backbone vertex, but its single-homed leaves
+            // should never become independent backbone vertices.
+            const fans = [];
+            const fanMembers = new Set(communitiesInPart.flat());
+            if (options.engineering) for (const id of part) {
+                const item = byId.get(id);
+                if (item.group || item.fixed || fanMembers.has(id)) continue;
+                const neighbors = [...local.get(id).keys()];
+                const terminals = neighbors.filter(peer => !fanMembers.has(peer) && !byId.get(peer).fixed && !byId.get(peer).group
+                    && local.get(peer).size === 1);
+                if (terminals.length < 3 || neighbors.length - terminals.length > 3
+                    && terminals.length < neighbors.length * 0.6) continue;
+                const fan = [id, ...terminals];
+                fans.push(fan);
+                for (const member of fan) fanMembers.add(member);
+            }
             for (const id of part) {
                 const index = options.zeroMembership.get(id);
-                if (index == null || byId.get(id).fixed) continue;
+                if (index == null || byId.get(id).fixed || fanMembers.has(id)) continue;
                 if (!aligned.has(index)) aligned.set(index, []);
                 aligned.get(index).push(id);
             }
-            const virtual = [...aligned.values()].filter(unit => unit.length >= 2);
+            const virtual = [...communitiesInPart, ...fans, ...[...aligned.values()].flatMap(unit => components(unit, local)).filter(unit => unit.length >= 2)];
             const covered = new Set(virtual.flat());
             units = [...virtual, ...part.filter(id => !covered.has(id)).map(id => [id])];
         } else if (mode !== 'preserve' && !['grid', 'circle'].includes(options.profile) && members.some(item => item.group)) {
@@ -154,16 +207,28 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             const group = unit.map(id => byId.get(id));
             const subgraph = connect(group, [...new Set(group.flatMap(item => [...local.get(item.id).values()]))]);
             const strategy = units.length > 1 && options.profile !== 'mesh' ? detectProfile(group, subgraph, roles) : profile;
+            const specification = engineering || (strategy !== 'grid' && inferEngineering(group, subgraph, strategy));
+            const chosenProfile = specification?.profile || strategy;
             const localStarted = performance.now();
             const engineRun = { id: JSON.stringify([parent?.id ?? null, unit[0]]), scope: parent?.id ?? null,
-                profile: strategy, confidence: options.profile === 'auto' ? (['ring', 'hub', 'leaf-spine'].includes(strategy) ? 0.85 : 0.6) : 1,
-                planned: strategy, nodes: group.filter(item => !item.group).length, groups: group.filter(item => item.group).length };
+                profile: chosenProfile, confidence: options.profile === 'auto' ? (['ring', 'hub', 'leaf-spine'].includes(strategy) ? 0.85 : 0.6) : 1,
+                planned: chosenProfile, nodes: group.filter(item => !item.group).length, groups: group.filter(item => item.group).length };
             const footprint = group.map(item => {
                 if (!item.label) return item;
                 const { x, y, w, h } = item.label;
                 return { ...item, w: Math.max(item.w, 2 * Math.abs(x) + w), h: Math.max(item.h, 2 * Math.abs(y) + h) };
             });
-            let points = await arrange(footprint, subgraph, strategy, roles, { ...options, engineRun }, engines);
+            let points = specification && arrangeEngineering(footprint, subgraph, specification, options);
+            if (specification) options.engineeringPlans.push({ scope: parent?.id ?? null, items: footprint, adjacency: subgraph, specification, options: {
+                gap: options.gap, orientation: options.orientation,
+            } });
+            if (points) {
+                engineRun.actual = specification.profile;
+                engineRun.engineering = true;
+            } else {
+                points = await arrange(footprint, subgraph, chosenProfile, roles, { ...options, engineRun }, engines);
+                if (specification) engineRun.engineering = true;
+            }
             options.timings.localMs += performance.now() - localStarted;
             const anchored = group.filter(item => item.fixed);
             if (anchored.length) {
@@ -182,14 +247,14 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 });
                 points = packed || new Map(group.map(item => [item.id, item]));
             }
-            const geometry = bounds(group.map(item => rectangle(item, points.get(item.id) || item)));
+            const geometry = bounds((options.engineering ? footprint : group).map(item => rectangle(item, points.get(item.id) || item)));
             strategies.push({ ...engineRun, elapsedMs: performance.now() - localStarted, width: geometry.w, height: geometry.h });
             const center = anchored.length ? geometry : average(group);
             const block = { ...geometry, ...center, id: `block:${blocks.length}`, points, geometry, group, fixed: !!anchored.length,
                 backbone: group.some(item => item.backboneNodes?.length || ['Core', 'Spine', 'Border'].includes(roles[item.id]?.role)
                     && roles[item.id].confidence >= 0.65 || zero && zero.backbone.has(item.id)) };
-            if (options.strategy === 'backbone-first' && !anchored.length && !engineRun.fallback
-                && ['ring', 'leaf-spine'].includes(strategy)) {
+            if (!anchored.length && !engineRun.fallback && (specification || profile === 'grid' && isolates.has(part[0])
+                || options.strategy === 'backbone-first' && ['ring', 'leaf-spine'].includes(strategy))) {
                 for (const item of group) structural.add(item.id);
             }
             blocks.push(block);
@@ -274,7 +339,7 @@ export function layoutPreparedTopology(topology, engines, { constraints, setting
     return calculateLayout({ topology, mode: 'full', constraints, settings: { ...settings, zeroState: true }, seed }, engines);
 }
 
-export async function calculateLayout({ topology, mode = 'preserve', scope, constraints = {}, settings = {}, seed }, engines) {
+export async function calculateLayout({ topology, mode = 'preserve', scope, constraints = {}, settings = {}, seed, onProgress = () => {} }, engines) {
     if (mode === 'backbone') {
         mode = 'full';
         settings = { ...settings, strategy: 'backbone-first' };
@@ -287,6 +352,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     options.structural = new Map();
     options.relaxedStructure = [];
     options.localPacking = [];
+    options.engineeringPlans = [];
     if (!modes.includes(mode)) throw new Error('invalid-mode');
     const graph = normalize(topology, { prepared: mode === 'full' || mode === 'incremental' });
     const selected = scope?.ids ? new Set(scope.ids.map(String)) : null;
@@ -344,6 +410,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
         }
     }
     const analysisMs = performance.now() - started;
+    onProgress(0.12);
     const plans = new Map(), strategies = [], warnings = [], sectionPacking = [], fixedGroups = [], groupGeometry = [];
     if (mode === 'incremental' && ![...graph.nodes.values()].some(node => !node.fixed)) {
         warnings.push({ code: 'no-incremental-targets' });
@@ -403,7 +470,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             if (oldAspect > 2.45) {
                 const alternateRuns = [];
                 const alternateOptions = { ...options, global: [], localPacking: [], structural: new Map(),
-                    orientation: options.orientation === 'horizontal' ? 'vertical' : 'horizontal' };
+                    orientation: options.orientation === 'horizontal' ? 'vertical' : 'horizontal', engineeringPlans: [] };
                 const alternative = await proposedPositions(items, edges, graph, roles, alternateOptions,
                     mode, parent, engines, alternateRuns, plans, limit);
                 const packed = alternative && packSection(alternative, alternateOptions.structural.get(sectionId));
@@ -418,6 +485,8 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
                     groupGeometry.push({ id: parent.id, original: first, alternative: second, accepted });
                     if (accepted) {
                         placed = packed;
+                        options.engineeringPlans = options.engineeringPlans.filter(plan => plan.scope !== sectionId);
+                        options.engineeringPlans.push(...alternateOptions.engineeringPlans);
                         options.structural.set(sectionId, alternateOptions.structural.get(sectionId));
                     }
                 }
@@ -436,7 +505,9 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
         }
         return placed;
     }
-    for (const group of graph.postorder.filter(item => item.group)) {
+    const groupOrder = graph.postorder.filter(item => item.group);
+    for (const [groupIndex, group] of groupOrder.entries()) {
+        onProgress(0.12 + 0.35 * groupIndex / Math.max(1, groupOrder.length));
         const frozen = frozenGroups.has(group.id);
         const children = graph.children.get(group.id);
         const hasFixed = children.some(item => item.group ? plans.get(item.id).fixed : item.fixed);
@@ -464,7 +535,9 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
         plans.set(group.id, { ...group, x: frame.x, y: frame.y, w: Math.max(frame.w, group.titleWidth || 1),
             h: frame.h, fixed, empty, positions, backboneNodes, fixedDevices, pinnedDevices });
     }
+    onProgress(0.47);
     const root = await section(null);
+    onProgress(0.67);
     const positions = new Map(), groupBounds = new Map();
     if (root) {
         const stack = [...root].map(([id, point]) => ({ id, point, dx: 0, dy: 0 }));
@@ -554,6 +627,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     const fallbacks = strategies.filter(entry => entry.fallback);
     if (fallbacks.length) warnings.push({ code: 'engine-fallback', count: fallbacks.length });
     if (graph.pairs.some(edge => edge.manual && (positions.has(edge.source) || positions.has(edge.target)))) warnings.push({ code: 'manual-routes' });
+    onProgress(0.86);
     const routingStarted = performance.now();
     const routing = applicable && settings.routing === 'orthogonal' && mode !== 'preserve'
         ? routeDiagram(topology, graph, positions, groupBounds, roles, { local: mode === 'incremental' || Boolean(scope?.ids) }) : null;
@@ -578,10 +652,13 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             after: score(graph, positions, groupBounds, undefined, scopeItems, { edges, routes: routing.routes }),
         };
     }
+    onProgress(0.96);
+    for (const plan of options.engineeringPlans) assignEngineeringRoles(plan.items, plan.adjacency, plan.specification, roles);
     return {
         positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds), roles, applicable,
         ...(routing && { routes: routing.routes }),
-        metrics: { before: old, after: next, ...(scoped && { scoped }), ...(geometry && { geometry }), moved: positions.size, fixed: graph.nodes.size - positions.size,
+        metrics: { before: old, after: next, engineering: { before: measureEngineering(options.engineeringPlans, new Map()),
+            after: measureEngineering(options.engineeringPlans, positions) }, ...(scoped && { scoped }), ...(geometry && { geometry }), moved: positions.size, fixed: graph.nodes.size - positions.size,
             pinned: explicitlyPinned.size, groups: [...graph.groups.values()].filter(item => item.visible !== false).length },
         detectedTopology: [...new Set(strategies.map(item => item.profile))], strategies, warnings,
         diagnostics: { ...diagnostics, protectedBackbone: { nodes: [...protectedNodes], groups: [...protectedGroups], relaxedSections: options.relaxedStructure }, fallbacks, global: options.global, orientation, orientationMs, refinement, refinementMs, fixedGroups, groupGeometry, strategy: options.strategy,

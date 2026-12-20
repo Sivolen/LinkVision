@@ -145,11 +145,18 @@ export function initLayout(cy, prepareState) {
         const external = metric => metric.exact ? number.format(metric.externalCrossings)
             : `${number.format(100 * metric.externalCrossings / Math.max(1, metric.externalTested))}%`;
         add(strings.externalCrossings, `${external(metrics.before)} → ${external(metrics.after)}`);
+        const engineering = result.metrics.engineering;
+        if (engineering?.after.measuredDevices) {
+            for (const [key, label] of [['alignment', 'engineeringAlignment'], ['symmetry', 'engineeringSymmetry'],
+                ['intervalIrregularity', 'engineeringIntervals']]) {
+                add(strings[label], number.format(engineering.before[key]) + ' → ' + number.format(engineering.after[key]));
+            }
+        }
         const dimensions = part => `${number.format(part.width)} × ${number.format(part.height)}`;
         add(strings.area, `${dimensions(metrics.before)} → ${dimensions(metrics.after)}`);
         add(strings.elapsed, `${number.format(result.diagnostics.totalMs)} ms`);
         add(strings.profiles, result.detectedTopology.map(profile =>
-            field('profile').querySelector(`option[value="${profile}"]`)?.textContent || strings.incremental).join(', ') || '—');
+            field('profile').querySelector(`option[value="${profile}"]`)?.textContent || strings[profile] || strings.incremental).join(', ') || '—');
         for (const warning of result.warnings) {
             const code = warning.code.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
             const group = state.topology.groups.find(item => item.id === warning.group)?.name;
@@ -266,6 +273,10 @@ export function initLayout(cy, prepareState) {
         message(strings.working);
         worker.onmessage = ({ data }) => {
             if (job?.worker !== worker) return;
+            if (Number.isFinite(data.progress)) {
+                message(strings.working + ' ' + number.format(data.progress) + '%');
+                return;
+            }
             stopJob();
             if (data.error || !data.candidates?.length) { message(strings.failed, true); return; }
             state.candidates = data.candidates;
@@ -286,7 +297,7 @@ export function initLayout(cy, prepareState) {
             if (job?.worker !== worker) return;
             stopJob(); message(strings.failed, true);
         };
-        worker.postMessage({ topology: snapshot.topology, scope: ids ? { ids } : null, mode, settings, alternatives: field('alternatives').checked,
+        worker.postMessage({ topology: snapshot.topology, scope: ids ? { ids } : null, mode, settings, alternatives: field('alternatives').checked, reportProgress: true,
             constraints: { bounds: state.background } });
     }
     async function apply() {

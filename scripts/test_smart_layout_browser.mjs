@@ -49,11 +49,15 @@ const requestLayout = (topology, mode, settings, alternatives) => {
 };
 const errors = [];
 let currentCandidates = [];
+const observedProgress = [];
 const PlatformWorker = window.Worker;
 window.Worker = class extends PlatformWorker {
     constructor(...args) {
         super(...args);
-        this.addEventListener('message', ({ data }) => { currentCandidates = data.candidates || []; });
+        this.addEventListener('message', ({ data }) => {
+            if (Number.isFinite(data.progress)) observedProgress.push(data.progress);
+            else currentCandidates = data.candidates || [];
+        });
     }
 };
 window.addEventListener('error', event => errors.push(event.error?.stack || event.message));
@@ -133,6 +137,8 @@ async function image(name, canvas) {
         check('partial layout opens a movable candidate directly',
             field('variants').selectedOptions[0].dataset.applicable === 'true');
 
+        check('worker reports monotonic calculation progress before presenting the candidate',
+            observedProgress.length > 1 && observedProgress.every((progress, i) => !i || progress >= observedProgress[i - 1]));
         check('worker preview does not edit the graph or save', position() === old && writes === 0);
         check('an applicable candidate is available', pickApplicable());
         field('before').checked = true; field('before').dispatchEvent(new Event('change'));

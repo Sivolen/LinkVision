@@ -22,8 +22,15 @@ function elkLayout(...args) {
 
 self.onmessage = async ({ data }) => {
     try {
-        const { alternatives, ...request } = data;
-        self.postMessage(await generateCandidates(request, alternatives, { hierarchy: elkLayout, mesh }));
+        const { alternatives, reportProgress, ...request } = data;
+        let previous = -1;
+        const report = fraction => {
+            const progress = Math.floor(fraction * 100);
+            if (!reportProgress || progress === previous) return;
+            previous = progress;
+            self.postMessage({ progress });
+        };
+        self.postMessage(await generateCandidates(request, alternatives, { hierarchy: elkLayout, mesh }, report));
     } catch (error) {
         self.postMessage({ error: error.message || 'calculation-failed' });
     }

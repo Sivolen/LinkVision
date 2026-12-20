@@ -2583,3 +2583,15 @@ msgstr "Calculate orthogonal routes"
 
 msgid "Размещает сегменты относительно магистрального каркаса."
 msgstr "Places segments around the backbone."
+
+msgid "Ошибка выравнивания уровней"
+msgstr "Tier alignment error"
+
+msgid "Ошибка симметрии"
+msgstr "Symmetry error"
+
+msgid "Неравномерность интервалов"
+msgstr "Spacing irregularity"
+
+msgid "Линейная топология"
+msgstr "Chain topology"

@@ -822,7 +822,9 @@ export function initNetworkDiscovery(cy, mapId) {
         }
         finally { saving = false; renderProgress(); field('preview').disabled = false; }
         if (reviewGeneration !== generation) return;
-        const newMap = field('new-map').checked, mode = field('layout').value;
+        const newMap = field('new-map').checked, requestedMode = field('layout').value;
+        const mode = newMap && requestedMode !== 'none' ? 'full' : requestedMode;
+        if (mode !== requestedMode) field('layout').value = mode;
         if (mode === 'none') {
             layout = { positions: {}, routes: {}, revision: current.results.revision };
             field('import').disabled = false;
@@ -836,7 +838,7 @@ export function initNetworkDiscovery(cy, mapId) {
         const nodeIndex = new Map(graph.nodes.map(node => [node.id, node]));
         const measure = document.createElement('canvas').getContext('2d');
         measure.font = 'bold 12px Arial';
-        for (const row of current.results.devices.filter(row => row.selected)) {
+        for (const row of current.results.devices.filter(row => row.selected && deviceEligible(row))) {
             const id = !newMap && row.existing_id ? String(row.existing_id) : 'discovery-' + row.id;
             mapping.set(row.id, id);
             if (!nodeIndex.has(id) && !(!newMap && row.existing_id)) {
@@ -845,17 +847,21 @@ export function initNetworkDiscovery(cy, mapId) {
                 const textWidth = measure.measureText(row.name).width;
                 const labelW = Math.min(288, Math.max(100, textWidth + 20));
                 const labelH = 10 + Math.ceil(textWidth / Math.max(1, labelW - 20)) * 15 + (row.primary_ip ? 13 : 0);
-                const node = { id, name: row.name, type: type?.name, visible: true, w, h, iconW: w, iconH: h,
+                const node = { id, name: row.name, hostname: row.system?.sysName, type: type?.name, visible: true, w, h, iconW: w, iconH: h,
                     icon: type?.icon ? '/static/uploads/icons/' + encodeURIComponent(type.icon) : undefined,
                     label: { x: 0, y: h / 2 + 4 + labelH / 2, w: labelW, h: labelH }, labelW, unplaced: true,
                     ...(mode !== 'full' && { x: 0, y: 0 }) };
                 graph.nodes.push(node); nodeIndex.set(id, node);
             }
         }
+        const portSpeeds = new Map(current.results.devices.map(row => [row.id,
+            new Map((row.interfaces || []).map(port => [port.name, Number(port.speed_bps) || 0]))]));
         for (const link of updateSelectionSummary()) {
             const source = mapping.get(link.source), target = mapping.get(link.target);
             if (!nodeIndex.has(source) || !nodeIndex.has(target)) continue;
-            graph.edges.push({ id: 'discovery-' + link.id, source, target, visible: true, enabled: true, width: 2 });
+            graph.edges.push({ id: 'discovery-' + link.id, source, target, visible: true, enabled: true, width: 2,
+                speed: Math.max(portSpeeds.get(link.source)?.get(link.source_interface) || 0,
+                    portSpeeds.get(link.target)?.get(link.target_interface) || 0) });
         }
         const present = result => {
             field('canvas').hidden = field('preview-fit').hidden = false;
@@ -879,13 +885,19 @@ export function initNetworkDiscovery(cy, mapId) {
         field('preview').disabled = true;
         worker = pending;
         pending.onmessage = ({ data }) => guarded(async () => {
+            if (Number.isFinite(data.progress)) {
+                if (token === generation) status(t('Расчёт предпросмотра…', 'Calculating preview…') + ' ' + data.progress + '%');
+                return;
+            }
             pending.terminate();
             if (token !== generation) return;
             clearTimeout(workerDeadline);
             worker = null;
             field('preview').disabled = false;
             if (data.error) { status(t('Не удалось рассчитать расстановку. Проверьте выбранные устройства и связи.', 'Layout calculation failed. Review the selected devices and links.')); return; }
-            const result = data.candidates?.find(c => c.variant !== 'original' && c.applicable);
+            const preferred = data.candidates?.[data.preferred];
+            const result = preferred?.variant !== 'original' && preferred?.applicable
+                ? preferred : data.candidates?.find(c => c.variant !== 'original' && c.applicable);
             if (!result) { status(t('Раскладка не помещается. Измените режим.', 'No applicable layout. Change the mode.')); return; }
             const positions = {};
             for (const [temporary, id] of mapping) {
@@ -929,7 +941,7 @@ export function initNetworkDiscovery(cy, mapId) {
         }, 60000);
         const segment = !newMap && field('layout-scope').value === 'selected' ? selectedSegment() : [];
         const scope = segment.length ? { ids: [...segment, ...[...mapping.values()].filter(id => id.startsWith('discovery-'))] } : null;
-        worker.postMessage({ topology: graph, mode, scope, settings: { zeroState: newMap, routing: field('routing').value }, alternatives: false });
+        worker.postMessage({ topology: graph, mode, scope, settings: { zeroState: newMap, routing: field('routing').value }, alternatives: newMap && mode === 'full', reportProgress: true });
     }
     modal.querySelectorAll('[data-network-mode]').forEach(button => button.addEventListener('click', guarded(async () => {
         const network = button.dataset.networkMode === 'network';

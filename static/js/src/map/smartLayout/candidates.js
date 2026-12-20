@@ -10,22 +10,42 @@ function qualityDelta(result, mode) {
     const movement = Math.min(1, after.displacement / Math.max(1, (scoped ? scoped.ids.length : moved + fixed) * Math.sqrt(before.area)));
     const local = 0.32 * relative('overlaps', 4) + 0.14 * relative('labelOverlaps', 4)
         + 0.14 * relative('deviceLabelOverlaps', 4) + 0.25 * relative('localCrossings', 12)
-        + 0.05 * relative('crossings', 12) + 0.10 * relative('spread', 1);
+        + 0.05 * relative('crossings', 12) + 0.06 * relative('spread', 1) + 0.04 * relative('length');
     const global = 0.20 * relative('externalCrossings', 8) + 0.14 * relative('externalLength')
         + 0.16 * relative('edgeForeignGroup', 8) + 0.06 * relative('edgeNode', 10) + 0.03 * relative('edgeLabel', 8)
         + 0.06 * relative('externalDiagonal') + 0.09 * relative('balance', 0.4)
         + 0.05 * relative('aspect', 2) + 0.06 * relative('area')
         + 0.10 * relative('gatewayDepth', 0.2) + 0.05 * relative('groupAspect', 0.2);
+    const engineering = result.metrics.engineering;
+    const structuralGain = engineering?.after.measuredDevices ? ['alignment', 'symmetry', 'intervalIrregularity']
+        .reduce((sum, key) => sum + (engineering.before[key] - engineering.after[key])
+            / Math.max(1, engineering.before[key], engineering.after[key]), 0) / 3 : 0;
     const globalWeight = mode === 'preserve' ? 0.3 : 0.7;
     const excessCorridors = Math.max(0, after.edgeForeignGroup - before.edgeForeignGroup) / Math.max(8, after.edgeForeignGroup);
-    return (1 - globalWeight) * local + globalWeight * global - 0.10 * excessCorridors
+    return (1 - globalWeight) * local + globalWeight * global + 0.16 * structuralGain - 0.10 * excessCorridors
         - (mode === 'preserve' ? 0.35 : mode === 'hybrid' ? 0.10 : 0) * movement;
 }
 
+// A prepared graph has no meaningful source geometry. Compare actual
+// applicable layouts against the first calculated plan instead of measuring
+// improvement over coincident temporary coordinates.
+function preparedQualityDelta(reference, result) {
+    const base = reference.metrics.geometry?.after || reference.metrics.after;
+    const next = result.metrics.geometry?.after || result.metrics.after;
+    const relative = (key, floor = 1) => (base[key] - next[key]) / Math.max(floor, base[key], next[key]);
+    return 0.16 * relative('overlaps', 4) + 0.10 * relative('labelOverlaps', 4)
+        + 0.08 * relative('deviceLabelOverlaps', 4) + 0.20 * relative('crossings', 12)
+        + 0.15 * relative('edgeNode', 8) + 0.08 * relative('edgeLabel', 8)
+        + 0.08 * relative('edgeForeignGroup', 4) + 0.07 * relative('length')
+        + 0.05 * relative('area') + 0.03 * relative('aspect', 2);
+}
+
 function composition(request, result) {
-    const movable = [...(request.topology.groups || []), ...request.topology.nodes]
-        .filter(item => item.visible !== false && !item.shape && (item.parent == null || item.group));
-    const sample = movable.length >= 5 ? movable : request.topology.nodes.filter(item => item.visible !== false && !item.shape);
+    // Equal group centres do not imply equal internal layouts. Include all
+    // device centres in the comparison so that a better regional layout
+    // cannot be discarded as a duplicate of a worse one.
+    const sample = [...(request.topology.groups || []), ...request.topology.nodes]
+        .filter(item => item.visible !== false && !item.shape);
     const scope = result.metrics.scoped && new Set(result.metrics.scoped.ids);
     const relevant = scope
         ? [...(request.topology.groups || []), ...request.topology.nodes].filter(item => scope.has(item.id) && item.visible !== false)
@@ -50,7 +70,7 @@ function equivalent(a, b, scoped) {
     return !a.length;
 }
 
-export async function generateCandidates(request, alternatives, engines) {
+export async function generateCandidates(request, alternatives, engines, onProgress = () => {}) {
     const started = performance.now();
     const hasOriginal = [...(request.topology.groups || []), ...request.topology.nodes].every(item =>
         item.visible === false || Number.isFinite(item.x) && Number.isFinite(item.y));
@@ -60,6 +80,7 @@ export async function generateCandidates(request, alternatives, engines) {
         ? 'multi-center' : 'backbone-first', request.mode]];
     if (preserving || (alternatives && plans[0][0] === 'multi-center')) plans.push(['backbone-first', 'backbone']);
     if (intelligent && alternatives) {
+        if (request.topology.groups?.length > 1) plans.push(['multi-center', 'crossings', undefined, false]);
         plans.push(['compound-layered', 'layered']);
         const { nodes, edges = [], groups = [] } = request.topology;
         if (groups.length > 1) plans.push(['multi-center', 'multiCenter', plans[0][0] === 'multi-center'
@@ -68,23 +89,27 @@ export async function generateCandidates(request, alternatives, engines) {
     }
     const candidates = [], seen = [];
     let preferred = -1;
-    let protectTopology = false;
-    for (const [strategy, variant, orientation] of plans) {
+    let protectTopology = false, preparedReference;
+    for (const [index, [strategy, variant, orientation, engineering]] of plans.entries()) {
         if (protectTopology && ['compound-force', 'compound-layered'].includes(strategy)) continue;
         if (candidates.length && performance.now() - started > 9000) break;
-        const settings = { ...request.settings, ...(orientation && { orientation }), strategy,
+        const settings = { ...request.settings, ...(orientation && { orientation }), strategy, ...(engineering === false && { engineering }),
             intent: strategy === 'compound-layered' ? 'crossings' : 'balanced' };
-        const result = await calculateLayout({ ...request, settings }, engines);
+        const result = await calculateLayout({ ...request, settings,
+            onProgress: fraction => onProgress((index + fraction) / plans.length) }, engines);
         if (variant === 'full' && !request.scope?.ids && !request.topology.groups?.length) {
             const skeleton = result.strategies.find(run => run.scope === null && run.backbone
                 && run.members?.length === request.topology.nodes.length - request.topology.nodes.filter(node => node.shape).length);
-            protectTopology = Boolean(skeleton && ['ring', 'leaf-spine'].includes(skeleton.actual));
+            protectTopology = Boolean(skeleton && ['ring', 'leaf-spine'].includes(skeleton.actual))
+                || result.strategies.some(run => run.engineering && ['ring', 'leaf-spine', 'chain', 'hub', 'hierarchy'].includes(run.profile)
+                    && run.nodes === request.topology.nodes.filter(node => !node.shape).length);
         }
         if (hasOriginal && !candidates.length) {
-            const { before, fixed, moved, groups, scoped, geometry } = result.metrics;
+            const { before, fixed, moved, groups, scoped, geometry, engineering } = result.metrics;
             candidates.push({ variant: 'original', gain: 0, positions: {}, groupBounds: {}, applicable: true,
                 metrics: { before, after: before, ...(scoped && { scoped: { ...scoped, after: scoped.before } }),
-                    ...(geometry && { geometry: { before: geometry.before, after: geometry.before } }), moved: 0, fixed: moved + fixed, groups, pinned: result.metrics.pinned },
+                    ...(geometry && { geometry: { before: geometry.before, after: geometry.before } }),
+                    ...(engineering && { engineering: { before: engineering.before, after: engineering.before } }), moved: 0, fixed: moved + fixed, groups, pinned: result.metrics.pinned },
                 strategies: [], detectedTopology: [], warnings: [], diagnostics: { totalMs: 0 } });
             preferred = 0;
         }
@@ -92,10 +117,14 @@ export async function generateCandidates(request, alternatives, engines) {
         const fingerprint = result.applicable && composition(request, result);
         if (result.applicable && seen.some(previous => equivalent(previous, fingerprint, result.metrics.scoped))) continue;
         if (result.applicable) seen.push(fingerprint);
-        const gain = qualityDelta(result, request.mode);
+        if (!hasOriginal && result.applicable && !preparedReference) preparedReference = result;
+        const gain = !hasOriginal && preparedReference && result.applicable
+            ? preparedQualityDelta(preparedReference, result) : qualityDelta(result, request.mode);
         candidates.push({ ...result, variant, gain });
         const { before, after } = result.metrics.geometry || result.metrics.scoped || result.metrics;
-        const degradesRoutes = after.edgeForeignGroup > before.edgeForeignGroup + Math.max(3, before.edgeForeignGroup * 0.35)
+        const degradesRoutes = after.edgeNode > before.edgeNode + Math.max(8, before.edgeNode * 0.35)
+            || after.edgeLabel > before.edgeLabel + Math.max(8, before.edgeLabel * 0.35)
+            || after.edgeForeignGroup > before.edgeForeignGroup + Math.max(3, before.edgeForeignGroup * 0.35)
             || after.crossingRate > before.crossingRate * 1.18
                 && after.crossings > before.crossings + Math.max(12, before.crossings * 0.18);
         if (result.applicable && result.metrics.moved && (request.mode === 'incremental' || preferred < 0

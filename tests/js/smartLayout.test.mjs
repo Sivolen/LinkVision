@@ -540,3 +540,107 @@ test('candidate generation keeps the recognized ungrouped Leaf-Spine topology', 
     assert.ok(full.strategies.some(strategy => strategy.actual === 'leaf-spine'));
     assert.ok(!result.candidates.some(candidate => candidate.variant === 'layered' || candidate.variant === 'force'));
 });
+
+test('engineering layout keeps redundant tiers, external ring branches, a separate isolate grid and all physical links', async () => {
+    const { engineeringFixture } = await import('./fixtures/networkEngineeringTopology.mjs');
+    const { topology, core, distribution, access, endpoints, ring, branches, spines, leaves, chain, isolated } = engineeringFixture();
+    const prepared = { ...topology, nodes: topology.nodes.map(({ x, y, ...item }) => item) };
+    const original = JSON.stringify(prepared);
+    for (const orientation of ['vertical', 'horizontal']) {
+        const result = await layoutPreparedTopology(prepared, { hierarchy, mesh }, { settings: { orientation } });
+        assert.ok(result.applicable, JSON.stringify(result.warnings));
+        assert.equal(Object.keys(result.positions).length, topology.nodes.length);
+        assert.equal(result.metrics.after.overlaps, 0);
+        assert.ok(core.every(id => result.roles[id].role === 'Core'));
+        assert.ok(distribution.every(id => result.roles[id].role === 'Distribution'));
+        assert.ok(access.every(id => result.roles[id].role === 'Access'));
+        assert.equal(result.metrics.after.labelOverlaps, 0);
+        assert.equal(result.metrics.after.deviceLabelOverlaps, 0);
+        assert.deepEqual(result.groupBounds, {});
+        const p = id => result.positions[id];
+        const axis = orientation === 'vertical' ? 'y' : 'x';
+        const other = axis === 'y' ? 'x' : 'y';
+        const rows = [core, distribution, access, endpoints];
+        for (const tier of rows) assert.ok(tier.every(id => Math.abs(p(id)[axis] - p(tier[0])[axis]) < 1e-6));
+        for (let index = 1; index < rows.length; index++) assert.ok(p(rows[index][0])[axis] > p(rows[index - 1][0])[axis]);
+        assert.ok(Math.abs((p(core[0])[other] + p(core[1])[other]) / 2 - p(distribution[1])[other]) < 1e-6);
+        assert.ok(spines.every(id => p(id)[axis] === p(spines[0])[axis]));
+        assert.ok(leaves.every(id => p(id)[axis] === p(leaves[0])[axis]));
+        assert.ok(chain.every(id => Math.abs(p(id)[other] - p(chain[0])[other]) < 1e-6));
+        const center = ring.reduce((acc, id) => ({ x: acc.x + p(id).x / ring.length, y: acc.y + p(id).y / ring.length }), { x: 0, y: 0 });
+        const radius = id => Math.hypot(p(id).x - center.x, p(id).y - center.y);
+        assert.ok(branches.every(id => radius(id) > Math.max(...ring.map(radius))));
+        const grid = result.strategies.find(strategy => strategy.profile === 'grid');
+        assert.equal(grid.nodes, isolated.length);
+        assert.ok(result.metrics.engineering.after.alignment < 1e-6);
+    }
+    assert.equal(JSON.stringify(prepared), original);
+});
+
+test('large hub fanout keeps the hub centred in a balanced perimeter and avoids label overlaps', async () => {
+    const nodes = Array.from({ length: 49 }, (_, i) => node(String(i), 0, 0,
+        { label: { x: 0, y: 35, w: 96, h: 28 } }));
+    const result = await run(graph(nodes, nodes.slice(1).map(item => ['0', item.id])));
+    assert.ok(result.applicable);
+    const points = nodes.slice(1).map(item => result.positions[item.id]);
+    const hub = result.positions['0'];
+    const width = Math.max(...points.map(point => point.x)) - Math.min(...points.map(point => point.x));
+    const height = Math.max(...points.map(point => point.y)) - Math.min(...points.map(point => point.y));
+    assert.ok(width / height > 0.65 && width / height < 1.55);
+    assert.ok(Math.abs(hub.x - (Math.max(...points.map(point => point.x)) + Math.min(...points.map(point => point.x))) / 2) < 1e-6);
+    assert.equal(result.metrics.after.labelOverlaps, 0);
+});
+
+test('compound engineering places a redundant backbone above actual-sized user group blocks', async () => {
+    const ids = ['core-a', 'core-b', 'segment-a', 'segment-b', 'segment-c'];
+    const blocks = ids.map((id, i) => ({ id, x: i * 10, y: 0, w: i < 2 ? 50 : 200 + i * 20,
+        h: i < 2 ? 50 : 140, fixed: false, backbone: i < 2, group: [{ id, group: i >= 2 }] }));
+    const adjacency = new Map(ids.map(id => [id, new Map()]));
+    const routes = [];
+    const add = (source, target) => {
+        const edge = { source, target, physical: 1, speed: 1e10, from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
+        routes.push(edge); adjacency.get(source).set(target, edge); adjacency.get(target).set(source, edge);
+    };
+    add(ids[0], ids[1]);
+    for (const root of ids.slice(0, 2)) for (const region of ids.slice(2)) add(root, region);
+    const rank = new Map(ids.map((id, i) => [id, { core: i < 2, priority: 5, confidence: 0.85 }]));
+    const options = { engineering: true, strategy: 'backbone-first', orientation: 'vertical', groupGap: 70,
+        gap: 30, levelGap: 75, grid: 0, intent: 'balanced' };
+    const plan = await planBackbone(blocks, adjacency, routes, rank, options, { hierarchy, mesh });
+    assert.equal(plan.diagnostics[0].placement, 'layered-segments');
+    const placed = placeBackbone(blocks, plan.points, routes, rank, options, null, [], plan.diagnostics);
+    const p = id => placed.points.get(id);
+    assert.equal(p(ids[0]).y, p(ids[1]).y);
+    assert.ok(ids.slice(2).every(id => p(id).y === p(ids[2]).y && p(id).y > p(ids[0]).y));
+    assert.equal(placed.protected.size, ids.length);
+});
+
+test('mixed zero-state graph preserves both rings and an access fanout linked between them', async () => {
+    const rings = [['r1a', 'r1b', 'r1c', 'r1d'], ['r2a', 'r2b', 'r2c', 'r2d']];
+    const leaves = Array.from({ length: 8 }, (_, i) => 'terminal-' + i);
+    const ids = [...rings.flat(), 'transit', 'access', ...leaves];
+    const pairs = rings.flatMap(ring => ring.map((id, i) => [id, ring[(i + 1) % ring.length]]));
+    pairs.push(['transit', 'r1a'], ['transit', 'r2a'], ['transit', 'access'],
+        ...leaves.map(id => ['access', id]));
+    const topology = graph(ids.map(id => {
+        const { x, y, ...item } = node(id);
+        return item;
+    }), pairs);
+    const result = await layoutPreparedTopology(topology, { hierarchy, mesh });
+    assert.ok(result.applicable);
+    assert.equal(result.strategies.filter(strategy => strategy.profile === 'ring' && strategy.nodes === 4).length, 2);
+    assert.ok(result.strategies.some(strategy => strategy.profile === 'hub' && strategy.nodes === leaves.length + 1));
+    assert.equal(result.metrics.after.overlaps, 0);
+    assert.equal(Object.keys(result.positions).length, ids.length);
+});
+
+test('compound fallback can be calculated without engineering subplans', async () => {
+    const topology = graph(['core', 'a', 'b', 'c', 'd'].map(id => node(id)),
+        ['a', 'b', 'c', 'd'].map(id => ['core', id]));
+    const specialized = await run(topology);
+    const fallback = await run(topology, { settings: { engineering: false } });
+    assert.ok(specialized.applicable && fallback.applicable);
+    assert.equal(specialized.metrics.engineering.after.measuredDevices, 5);
+    assert.equal(fallback.metrics.engineering.after.measuredDevices, 0);
+    assert.ok(fallback.strategies.every(strategy => !strategy.engineering));
+});
