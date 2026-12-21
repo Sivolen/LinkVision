@@ -609,7 +609,7 @@ window.zoomOut = () => {
 };
 window.resetZoom = () => {
     const cy = window.cy;
-    if (cy) withTemporaryPanning(cy, () => cy.fit(null, 50));
+    if (cy) withTemporaryPanning(cy, () => fitImageToView());
 };
 window.fitImageToView = fitImageToView;
 window.initMap = initMap;

@@ -551,6 +551,77 @@ export function placeBackbone(blocks, initial, routes, rank, options, limit, obs
             consider('neighbour-swap', desired);
         }
     }
+    // Search the geometry of whole regions, including transit regions. Moving
+    // only peripheral vertices cannot untangle a misplaced multi-centre trunk.
+    // Do not repack: every trial has the same fixed environment and keeps the
+    // internal coordinates and port offsets of each region exactly unchanged.
+    if (!preserveStructure && options.engineering && blocks.length <= 150) {
+        const began = performance.now(), before = { ...metrics };
+        // A deterministic work budget, rather than a wall-clock cutoff,
+        // preserves reproducibility on dense quotient graphs as well.
+        const budget = Math.min(1200, Math.max(32, Math.floor(1600000 / Math.max(1, pairs.length))));
+        let searchTrials = 0;
+        const movable = order.filter(block => !protectedIds.has(block.id)).slice(0, 32);
+        const better = next => next.corridor < metrics.corridor
+            || next.corridor === metrics.corridor && (next.crossing < metrics.crossing
+                || next.crossing === metrics.crossing && next.cost < metrics.cost - 1e-6);
+        const valid = (block, at, points, omitted = new Set()) => {
+            if (!contains(limit, rectangle(block, at))) return false;
+            const box = rectangle(block, at, gap / 3);
+            return ![...blocks, ...obstacles].some(other => other.id !== block.id && !omitted.has(other.id)
+                && (() => { const b = rectangle(other, points.get(other.id) || other, gap / 3);
+                    return box.x1 < b.x2 && box.x2 > b.x1 && box.y1 < b.y2 && box.y2 > b.y1; })());
+        };
+        const trial = points => {
+            if (searchTrials >= budget) return false;
+            if (requireAxes && !followsAxes(points)) return false;
+            searchTrials++;
+            trials++;
+            const next = evaluate(points);
+            if (!better(next)) return false;
+            best = points; metrics = next; method = 'region-corridors'; accepted++;
+            return true;
+        };
+        let passes = 0;
+        search: for (; passes < 2; passes++) {
+            const prior = accepted;
+            for (const block of movable) {
+                const at = best.get(block.id), target = barycenter(block, best);
+                const peers = [...new Set(connected.get(block.id).map(link => link.id))]
+                    .map(id => byId.get(id));
+                const sites = [target, { x: at.x, y: target.y }, { x: target.x, y: at.y }];
+                for (const peer of peers) {
+                    const p = best.get(peer.id);
+                    const dx = (block.w + peer.w) / 2 + gap;
+                    const dy = (block.h + peer.h) / 2 + gap;
+                    for (const side of [-1, 1]) {
+                        for (const y of [p.y, target.y, at.y]) sites.push({ x: p.x + side * dx, y });
+                        for (const x of [p.x, target.x, at.x]) sites.push({ x, y: p.y + side * dy });
+                    }
+                }
+                for (const site of sites) {
+                    const p = options.grid ? { x: Math.round(site.x / options.grid) * options.grid,
+                        y: Math.round(site.y / options.grid) * options.grid } : site;
+                    if (Math.hypot(p.x - at.x, p.y - at.y) < 1e-6 || !valid(block, p, best)) continue;
+                    const proposal = new Map(best); proposal.set(block.id, p); trial(proposal);
+                    if (searchTrials >= budget) break search;
+                }
+            }
+            // Barycentric moves can be blocked by the very region that should
+            // exchange places with this one. Test exact, collision-free swaps.
+            for (const a of movable) for (const b of movable.filter(b => a.id < b.id)
+                .sort((b, c) => Math.hypot(best.get(a.id).x - best.get(b.id).x, best.get(a.id).y - best.get(b.id).y)
+                    - Math.hypot(best.get(a.id).x - best.get(c.id).x, best.get(a.id).y - best.get(c.id).y)).slice(0, 8)) {
+                const p = best.get(a.id), q = best.get(b.id);
+                const proposal = new Map(best); proposal.set(a.id, q); proposal.set(b.id, p);
+                if (valid(a, q, proposal) && valid(b, p, proposal)) trial(proposal);
+                if (searchTrials >= budget) break search;
+            }
+            if (accepted === prior) break;
+        }
+        audit.push({ name: 'region-corridors', before, after: { ...metrics }, passes, budget, trials: searchTrials,
+            elapsedMs: performance.now() - began, movable: movable.length });
+    }
     return { points: best, method, trials, accepted, metrics, audit, protected: protectedIds, relaxedAxis: axes.length > 0 && !requireAxes };
 }
 

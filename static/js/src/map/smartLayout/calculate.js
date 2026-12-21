@@ -1,6 +1,6 @@
 import { analyzeUnorganized, communities, components, groupGateways, networkRoles, normalize, structuralStats } from './topology.js';
 import { arrange, detectProfile } from './strategies.js';
-import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, score, throughRectangle } from './packing.js';
+import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, score, throughRectangle, visualRectangle } from './packing.js';
 import { extractBackbone, orientGroups, placeBackbone, planBackbone } from './backbone.js';
 import { placeIncremental, refineCorridors, refineCrossings } from './refinement.js';
 import { routeDiagram } from './routing.js';
@@ -284,6 +284,27 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             const loose = members.filter(item => !ids.has(item.id));
             units = [...trunk.map(item => [item.id]), ...components(loose.map(item => item.id),
                 connect(loose, edges))];
+        }
+        if (zero && options.engineering && units.length > 1 && !engineering) {
+            // Propagation can split a terminal tree into many two-device
+            // communities. They have no independent transit role: attach each
+            // pendant tree to its actual gateway before solving the macro graph.
+            // A cyclic region or a region with two exit vertices stays intact.
+            const owner = new Map(units.flatMap((unit, index) => unit.map(id => [id, index])));
+            const additions = new Map(), absorbed = new Set();
+            for (const [index, unit] of units.entries()) {
+                if (unit.length > 3 || unit.some(id => byId.get(id).fixed || byId.get(id).group)) continue;
+                const ids = new Set(unit);
+                const outside = new Set(unit.flatMap(id => [...local.get(id).keys()].filter(peer => !ids.has(peer))));
+                const internal = unit.reduce((sum, id) => sum + [...local.get(id).keys()].filter(peer => ids.has(peer)).length, 0) / 2;
+                if (internal !== unit.length - 1 || outside.size !== 1) continue;
+                const gateway = [...outside][0], target = owner.get(gateway);
+                if (target === index || units[target].length !== 1 || local.get(gateway).size < 3
+                    || byId.get(gateway).fixed || byId.get(gateway).group) continue;
+                if (!additions.has(target)) additions.set(target, []);
+                additions.get(target).push(...unit); absorbed.add(index);
+            }
+            units = units.flatMap((unit, index) => absorbed.has(index) ? [] : [[...unit, ...(additions.get(index) || [])]]);
         }
         for (const unit of units) {
             const group = unit.map(id => byId.get(id));
@@ -597,7 +618,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             return pack(items.map(item => locks?.has(item.id) && !item.fixed
                 ? { ...item, ...points.get(item.id), fixed: true } : item), points, limit,
                 mode === 'preserve' && options.profile === 'auto' ? 0 : options.gap, options.grid,
-                ['hybrid', 'full'].includes(mode) ? {} : undefined);
+                ['hybrid', 'full'].includes(mode) ? { cards: true } : undefined);
         };
         let placed = packSection(proposed, options.structural.get(sectionId));
         if (!placed && options.structural.get(sectionId)?.size) {
@@ -678,7 +699,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             fixedSubgroups: children.filter(item => item.group && plans.get(item.id).fixed).map(item => item.id),
             localOptimization: !!positions && !frozen && children.some(item => !(item.group ? plans.get(item.id).fixed : item.fixed)) });
         const area = positions?.size ? bounds(children.filter(item => positions.has(item.id)).map(item =>
-            rectangle(item.group ? plans.get(item.id) : item, positions.get(item.id))), options.padding) : group;
+            visualRectangle(item.group ? plans.get(item.id) : item, positions.get(item.id))), options.padding) : group;
         const outsideScope = selected && !selectedGroups.has(group.id);
         const keepFrame = outsideScope || frozen || !positions
             || (mode === 'preserve' || mode === 'incremental' || hasFixed || selected) && !options.allowGroupGrowth;
@@ -770,9 +791,18 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     const invalid = [...positions].some(([id, point]) => ![point.x, point.y].every(value => Number.isFinite(value) && Math.abs(value) <= 1e7)
         || !contains(constraints.bounds, rectangle(graph.nodes.get(id), point)));
     const introducesOverlap = conflicting.size > 0;
-    const newBoundary = [...candidateViolations].some(violation => !originalViolations.has(violation));
+    const newViolations = [...candidateViolations].filter(violation => !originalViolations.has(violation));
+    const isObjectOverlap = violation => ['device-overlap', 'card-overlap', 'device-card-overlap'].includes(JSON.parse(violation)[0]);
+    const newBoundary = newViolations.some(violation => !isObjectOverlap(violation));
+    const newObjectOverlap = [...candidateViolations].some(violation => {
+        if (!isObjectOverlap(violation)) return false;
+        const [, ...ids] = JSON.parse(violation);
+        // Coincident temporary zero-state coordinates are not evidence of an
+        // existing collision that a new candidate is permitted to retain.
+        return !originalViolations.has(violation) || ids.some(id => graph.nodes.get(id)?.coordinateMissing);
+    });
     const missing = [...graph.nodes.values()].some(item => item.coordinateMissing && !item.fixed && !positions.has(item.id));
-    const applicable = !invalid && !introducesOverlap && !newBoundary && !missing;
+    const applicable = !invalid && !introducesOverlap && !newObjectOverlap && !newBoundary && !missing;
     if (!applicable) warnings.push({ code: missing ? 'no-space' : invalid ? 'invalid-position' : newBoundary ? 'group-boundary' : 'new-overlap' });
     if (old.fixedOverlaps) warnings.push({ code: 'fixed-overlap', count: old.fixedOverlaps });
     const fallbacks = strategies.filter(entry => entry.fallback);

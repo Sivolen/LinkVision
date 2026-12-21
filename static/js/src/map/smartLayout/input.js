@@ -55,9 +55,14 @@ export function canonicalRequest(request) {
     const edges = (topology.edges || []).map((edge, i) => ({ ...edge, id: String(edge.id ?? i),
         source: ids.get(String(edge.source)) ?? String(edge.source), target: ids.get(String(edge.target)) ?? String(edge.target) }));
     const edgeKey = edge => JSON.stringify([[edge.source, edge.sourceInterface || ''], [edge.target, edge.targetInterface || '']].sort());
-    const seen = new Set();
+    const seen = new Set(), deviceIds = new Set(nodes.map(node => node.id));
+    const allIds = new Set([...nodes, ...groups].map(item => item.id));
     const uniqueEdges = edges.filter(edge => {
-        if (seen.has(edge.id)) return false;
+        // Reject an ambiguous physical topology rather than silently dropping
+        // a link. Distinct parallel physical links keep their own IDs.
+        const endpoints = edge.collapsedProxy || edge.service ? allIds : deviceIds;
+        if (seen.has(edge.id) || !endpoints.has(edge.source) || !endpoints.has(edge.target))
+            throw new Error('invalid-topology');
         seen.add(edge.id);
         return true;
     });
@@ -94,7 +99,7 @@ export function layoutDiagnostic(request, result) {
         const { id, source, target, speed, manual, curve, visible, enabled, service, collapsedProxy } = item;
         return { id, source, target, speed, manual, curve, visible, enabled, service, collapsedProxy };
     };
-    return { version: '4.0', request: { topology: { nodes: request.topology.nodes.map(node),
+    return { version: '5.0-experimental', request: { topology: { nodes: request.topology.nodes.map(node),
         groups: (request.topology.groups || []).map(node), edges: request.topology.edges.map(edge) },
         mode: request.mode, source: request.source, scope: request.scope, constraints: request.constraints,
         settings: request.settings, seed: request.seed ?? 42, alternatives: request.alternatives }, result };

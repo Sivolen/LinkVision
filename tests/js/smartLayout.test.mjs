@@ -7,7 +7,9 @@ import { detectProfile } from '../../static/js/src/map/smartLayout/strategies.js
 import ELK from "elkjs/lib/elk.bundled.js";
 import { createHierarchy, mesh } from '../../static/js/src/map/smartLayout/engines.js';
 import { pack, rectangle, score, throughRectangle } from '../../static/js/src/map/smartLayout/packing.js';
-import { generateCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
+import { generateCandidates, rankFullCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
+import { canonicalRequest } from '../../static/js/src/map/smartLayout/input.js';
+import { fitMapContent } from '../../static/js/src/map/fit.js';
 import { extractBackbone, orientGroups, planBackbone, placeBackbone } from '../../static/js/src/map/smartLayout/backbone.js';
 import { routeDiagram } from '../../static/js/src/map/smartLayout/routing.js';
 import { compactSegments, segmentGeometry } from '../../static/js/src/map/smartLayout/segments.js';
@@ -17,6 +19,83 @@ const hierarchy = createHierarchy(new ELK());
 const node = (id, x = 0, y = 0, props = {}) => ({ id, x, y, w: 40, h: 36, ...props });
 const graph = (nodes, pairs, groups = []) => ({ nodes, groups, edges: pairs.map(([source, target], id) => ({ id, source, target })) });
 const run = (topology, request = {}) => calculateLayout({ topology, mode: 'full', ...request }, { hierarchy, mesh });
+
+test('V5 rejects missing physical endpoints and duplicate IDs while retaining parallel links', () => {
+    const topology = graph([node('a'), node('b')], [['a', 'b'], ['a', 'b']]);
+    assert.equal(canonicalRequest({ topology }).request.topology.edges.length, 2);
+    assert.throws(() => canonicalRequest({ topology: { ...topology, edges: [topology.edges[0], topology.edges[0]] } }), /invalid-topology/);
+    assert.throws(() => canonicalRequest({ topology: { ...topology, edges: [{ id: 1, source: 'a', target: 'missing' }] } }), /invalid-topology/);
+});
+
+test('V5 accepts collapsed editor proxies while excluding them from physical topology', () => {
+    const topology = graph([node('a', 0, 0, { parent: 'g' }), node('b', 300, 0)], [['a', 'b']],
+        [node('g', 0, 0, { w: 200, h: 200 })]);
+    topology.edges.push({ id: 'proxy', source: 'g', target: 'b', collapsedProxy: true });
+    const canonical = canonicalRequest({ topology }).request.topology;
+    assert.equal(canonical.edges.length, 2);
+    const normalized = normalize(canonical);
+    assert.equal(normalized.pairs.length, 1);
+    assert.equal(normalized.pairs[0].physical, 1);
+});
+
+test('V5 ranking rejects dominated geometry and protects zero device obstructions before area', () => {
+    const candidate = (variant, edgeNode, area, crossings, cost, applicable = true) => ({ variant, applicable,
+        quality: { cost }, metrics: { after: { edgeNode, edgeLabel: 0, edgeForeignGroup: 0, area, crossings, length: 100 } } });
+    const candidates = [candidate('original', 0, 1, 0, 0), candidate('full', 0, 1000, 3, .5),
+        candidate('compact', 1, 10, 2, .01), candidate('layered', 0, 1500, 4, .2),
+        candidate('force', 0, 1, 0, 0, false)];
+    const ranking = rankFullCandidates(candidates);
+    assert.equal(ranking.preferred, 1);
+    assert.deepEqual(ranking.frontier, [1, 2]);
+});
+
+test('V5 overlap validation records the identity of device cards rather than just their count', () => {
+    const topology = graph([node('a', 0, 0, { label: { x: 0, y: 70, w: 100, h: 30 } }),
+        node('b', 0, 70), node('c', 300, 70)], []);
+    const g = normalize(topology), old = new Set(), next = new Set();
+    score(g, new Map(), new Map(), old);
+    score(g, new Map([['b', { x: 300, y: 70 }], ['c', { x: 0, y: 70 }]]), new Map(), next);
+    assert.ok(old.has(JSON.stringify(['device-card-overlap', 'b', 'a'])));
+    assert.ok(next.has(JSON.stringify(['device-card-overlap', 'c', 'a'])));
+    assert.ok([...next].some(item => !old.has(item)));
+});
+
+test('V5 Fit lowers only the required viewport bound to contain the complete large map', () => {
+    let minimum = .1, fitted;
+    const content = { boundingBox: () => ({ w: 20000, h: 10000 }) };
+    const cy = { elements: () => content, width: () => 1000, height: () => 800,
+        minZoom: value => value === undefined ? minimum : minimum = value,
+        fit: (elements, padding) => { fitted = { elements, padding }; } };
+    fitMapContent(cy);
+    assert.ok(minimum < .045);
+    assert.equal(fitted.elements, content);
+    assert.equal(fitted.padding, 50);
+});
+
+test('V5 pendant access trees remain local regions instead of separate backbone communities', async () => {
+    const nodes = Array.from({ length: 4 }, (_, i) => node('core-' + i));
+    const pairs = [['core-0', 'core-1'], ['core-1', 'core-2'], ['core-2', 'core-3'],
+        ['core-3', 'core-0'], ['core-0', 'core-2']];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 6; j++) {
+        const a = 'access-' + i + '-' + j, b = 'host-' + i + '-' + j;
+        nodes.push(node(a), node(b)); pairs.push(['core-' + i, a], [a, b]);
+    }
+    const topology = graph(nodes, pairs), original = JSON.stringify(topology);
+    const result = await run(topology);
+    assert.ok(result.applicable);
+    assert.ok(result.diagnostics.segments.length < 24, JSON.stringify(result.diagnostics.segments));
+    assert.equal(result.metrics.after.physicalLinks, pairs.length);
+    assert.equal(result.metrics.after.overlaps, 0);
+    assert.equal(Object.keys(result.positions).length, nodes.length);
+    assert.equal(JSON.stringify(topology), original);
+});
+
+test('V5 card-aware packing protects the full asymmetric label footprint', () => {
+    const items = [node('a', 0, 0, { label: { x: 0, y: 70, w: 120, h: 30 } }), node('b', 0, 70)];
+    const positions = pack(items, new Map(items.map(item => [item.id, item])), null, 28, 0, { cards: true });
+    const metrics = score(normalize(graph(items, [])), positions);
+    assert.equal(metrics.overlaps + metrics.labelOverlaps + metrics.deviceLabelOverlaps, 0);
+});
 
 test('V4 compacts independent engineering regions by translation and preserves every relative coordinate', () => {
     const topology = graph([node('a', 0, 0), node('b', 0, 150), node('c', 900, 20), node('d', 900, 170),

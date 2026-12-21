@@ -15,14 +15,17 @@ from flask_login import login_user
 from werkzeug.serving import make_server
 from tests.conftest import app as app_fixture, TestConfig
 from tests.test_network_discovery import observed
-from models import Device, DeviceIP, DeviceType, Group, Link, Map, User, db
+from models import Device, DeviceIP, DeviceType, Group, Link, Map, MapShape, User, db
 from services import network_discovery as engine, snmp_configuration
 
 size = int(sys.argv[2]) if len(sys.argv) > 2 else 8
 fixture_arg = next((arg.split('=', 1)[1] for arg in sys.argv[3:] if arg.startswith('--fixture=')), None)
 worker_arg = next((arg.split('=', 1)[1] for arg in sys.argv[3:] if arg.startswith('--worker=')), None)
 real_fixture = json.loads(Path(fixture_arg).read_text(encoding='utf-8')) if fixture_arg else None
+fixture_shapes = []
 if real_fixture:
+    fixture_shapes = [node for node in real_fixture['nodes'] if node.get('shape')]
+    real_fixture['nodes'] = [node for node in real_fixture['nodes'] if not node.get('shape')]
     size = len(real_fixture['nodes'])
     fixture_indexes = {node['id']: i for i, node in enumerate(real_fixture['nodes'], 1)}
     fixture_neighbors = {i: [] for i in fixture_indexes.values()}
@@ -65,6 +68,10 @@ with app.app_context():
                  group=groups.get(item.get('parent')),
                  ips=[DeviceIP(ip_address=ip_for(index))]) for index, item in enumerate(real_fixture['nodes'], 1)}
         db.session.add_all(nodes.values())
+        db.session.add_all(MapShape(map_id=baseline_id, shape_type='map_link' if item.get('portal') else 'rectangle',
+            x=item['x'], y=item['y'], width=item['w'], height=item['h'], color=item.get('color', '#3498db'),
+            target_map_id=target_id if item.get('portal') else None,
+            portal_shape='rectangle' if item.get('portal') else None) for item in fixture_shapes)
         db.session.flush()
         db.session.add_all(Link(map_id=baseline_id, source_device_id=nodes[edge['source']].id,
             target_device_id=nodes[edge['target']].id, source_interface=f'Gi0/{port}', target_interface=f'Gi0/{port}')

@@ -39,7 +39,7 @@ export function normalize(topology, { prepared = false } = {}) {
     const seen = new Set();
     for (const edge of [...(topology.edges || [])].sort(order)) {
         const a = String(edge.source), b = String(edge.target);
-        if (edge.id != null && seen.has(edge.id) || edge.visible === false || edge.service || a === b || !adjacency.has(a) || !adjacency.has(b)) continue;
+        if (edge.id != null && seen.has(edge.id) || edge.visible === false || edge.service || edge.collapsedProxy || a === b || !adjacency.has(a) || !adjacency.has(b)) continue;
         if (edge.id != null) seen.add(edge.id);
         const source = a < b ? a : b, target = a < b ? b : a;
         const key = JSON.stringify([source, target]);

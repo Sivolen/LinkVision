@@ -142,6 +142,32 @@ function equivalent(a, b, scoped) {
     return error <= a.length * (scale * 0.028) ** 2;
 }
 
+// Critical geometry has explicit gates before the scalar tie-break. In
+// particular, a small area cannot compensate for sending a link through a
+// device when another valid plan avoids every device.
+export function rankFullCandidates(candidates) {
+    const eligible = candidates.map((candidate, index) => ({ candidate, index,
+        geometry: candidate.metrics.geometry?.after || candidate.metrics.after }))
+        .filter(({ candidate }) => candidate.applicable && candidate.variant !== 'original');
+    const keys = ['edgeNode', 'edgeLabel', 'edgeForeignGroup', 'crossings', 'length', 'area'];
+    const frontier = eligible.filter(a => !eligible.some(b => a !== b
+        && keys.every(key => b.geometry[key] <= a.geometry[key])
+        && keys.some(key => b.geometry[key] < a.geometry[key])));
+    let remaining = frontier;
+    const gates = [];
+    for (const key of keys.slice(0, 4)) {
+        if (!remaining.length) break;
+        const minimum = Math.min(...remaining.map(item => item.geometry[key]));
+        const tolerance = minimum === 0 ? 0 : Math.max(key === 'crossings' ? 2 : 1,
+            minimum * (key === 'crossings' ? .10 : .35));
+        remaining = remaining.filter(item => item.geometry[key] <= minimum + tolerance);
+        gates.push({ metric: key, minimum, tolerance, candidates: remaining.map(item => item.index) });
+    }
+    remaining.sort((a, b) => a.candidate.quality && b.candidate.quality
+        ? a.candidate.quality.cost - b.candidate.quality.cost : b.candidate.gain - a.candidate.gain);
+    return { preferred: remaining[0]?.index ?? -1, frontier: frontier.map(item => item.index), gates };
+}
+
 export async function generateCandidates(request, alternatives, engines, onProgress = () => {}) {
     // Keep caller IDs at the adapters. The solver uses deterministic semantic
     // ordering so changing temporary IDs cannot change the layout.
@@ -287,6 +313,8 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
             preferred = candidates.length - 1;
         }
     }
+    const ranking = full && !request.scope?.ids ? rankFullCandidates(candidates) : null;
+    if (ranking) preferred = ranking.preferred;
     let compactPacking;
     if (unrestricted && intelligent && request.settings.profile === 'auto' && preferred >= 0) {
         const baseline = candidates[preferred];
@@ -318,11 +346,14 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
         }
     }
     onProgress(1);
-    const diagnostics = { engineVersion: '4.0', source: request.source || 'api', mode: request.mode,
-        nodes: topology.nodes.filter(item => !item.shape && item.visible !== false).length, physicalLinks: topology.edges?.length || 0,
+    const finalRanking = ranking && rankFullCandidates(candidates);
+    if (finalRanking) preferred = finalRanking.preferred;
+    const diagnostics = { engineVersion: '5.0-experimental', source: request.source || 'api', mode: request.mode,
+        nodes: topology.nodes.filter(item => !item.shape && item.visible !== false).length,
+        physicalLinks: topology.edges?.filter(edge => !edge.collapsedProxy && !edge.service).length || 0,
         connectedComponents: parts.filter(part => part.length > 1).length, isolated: parts.filter(part => part.length === 1).length,
         selectionReason: preferred < 0 ? 'no-applicable-candidate' : full ? 'best-valid-engineered-candidate' : 'quality-and-preservation',
-        options: request.settings || {}, redundantTiers: tiers, evaluated,
+        options: request.settings || {}, redundantTiers: tiers, evaluated, ...(finalRanking && { ranking: finalRanking }),
         ...(compactPacking && { compactPacking }),
         ...(tiers.length && !compactEligible && { compactSkipped: 'redundant-component-size-budget' }),
         candidates: candidates.map((candidate, index) => ({ variant: candidate.variant, applicable: candidate.applicable,

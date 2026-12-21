@@ -6,7 +6,9 @@ const [browser, output, python = '../../.venv/Scripts/python.exe'] = process.arg
 if (!browser || !output) throw Error('Provide Chromium browser executable and output directory');
 const fixtureArg = process.argv.find(arg => arg.startsWith('--fixture='));
 const workerArg = process.argv.find(arg => arg.startsWith('--worker='));
-const fixture = fixtureArg ? JSON.parse(await readFile(fixtureArg.slice('--fixture='.length), 'utf8')) : null;
+const fixtureInput = fixtureArg ? JSON.parse(await readFile(fixtureArg.slice('--fixture='.length), 'utf8')) : null;
+const fixture = fixtureInput && { ...fixtureInput, nodes: fixtureInput.nodes.filter(node => !node.shape) };
+const expectedShapes = fixtureInput?.nodes.filter(node => node.shape).length || 0;
 const size = fixture?.nodes.length || Number(process.argv[5] || 8), probes = size === 8 ? 9 : size,
     expectedLinks = fixture?.edges.length || (size === 8 ? 7 : size * 2);
 const dense = process.argv.includes('--dense-map');
@@ -360,7 +362,7 @@ try {
     await click('[data-network-open-map]');
     await until(() => evaluate("!!window.cy && cy.nodes().filter(n=>!n.data('isGroup')&&!n.data('isShape')).length").then(count=>count===size));
     topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
-    if (size === 8) await evaluate('void cy.fit(undefined,70)');
+    if (size === 8) await evaluate('void window.resetZoom()');
     await image('04-imported-map');
     // The actual application UI must send equivalent graphs after the
     // Discovery transaction changes the temporary IDs to database IDs.
@@ -417,9 +419,11 @@ try {
         const positions = () => evaluate("JSON.stringify(cy.nodes('[!isGroup][!isShape]').map(n => [n.id(), n.position().x, n.position().y]).sort((a,b)=>a[0].localeCompare(b[0])))");
         const membership = () => evaluate("JSON.stringify(cy.nodes().map(n => [n.id(), n.parent()[0]?.id() || null]).sort((a,b)=>a[0].localeCompare(b[0])))");
         const originalMembership = await membership();
+        const shapes = () => evaluate("JSON.stringify(cy.nodes('[?isShape]').map(n=>[n.id(),n.position(),n.data('width'),n.data('height'),n.data('shape_type'),n.data('target_map_id')]))");
+        const originalShapes = await shapes();
         topology = topology || await evaluate("({nodes:cy.nodes('[!isGroup][!isShape]').length,edges:cy.edges().length,groups:cy.nodes('[?isGroup]').length})");
         const original = await positions();
-        await evaluate('void cy.fit(undefined,70)');
+        await evaluate('void window.resetZoom()');
         await bothThemes('real-baseline');
         await evaluate('void cy.zoom(0.18); void cy.center()');
         await image('real-baseline-equal');
@@ -437,6 +441,13 @@ try {
         await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 1"), 60000);
         await until(() => evaluate("!!sessionStorage.getItem('ule-test-positions-map')"), 60000);
         await bothThemes('real-layout-preview');
+        const recommendedIndex = await evaluate("document.querySelector('[data-layout=variants]').value");
+        const variants = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map')).result.candidates.map((c,index)=>({index,variant:c.variant,applicable:c.applicable}))");
+        for (const candidate of variants.filter(c => c.applicable && c.variant !== 'original')) {
+            await evaluate(`(() => { const select=document.querySelector('[data-layout=variants]'); select.value=${JSON.stringify(String(candidate.index))}; select.dispatchEvent(new Event('change')); })()`);
+            await bothThemes('real-candidate-' + candidate.variant);
+        }
+        await evaluate(`(() => { const select=document.querySelector('[data-layout=variants]'); select.value=${JSON.stringify(recommendedIndex)}; select.dispatchEvent(new Event('change')); })()`);
         if (await positions() !== original) throw Error('Real preview changed the baseline');
         const advertised = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-positions-map'))[Number(document.querySelector('[data-layout=variants]').value)]");
         await click('#smartLayoutDialog [data-layout=apply]');
@@ -449,7 +460,7 @@ try {
             const at = advertised[id] || unchanged.get(id);
             if (!at || Math.hypot(at.x - x, at.y - y) > 1e-6) throw Error(`Applied coordinates differ from Smart Layout preview for ${id}`);
         }
-        await evaluate('void cy.fit(undefined,70)');
+        await evaluate('void window.resetZoom()');
         await bothThemes('real-applied');
         await evaluate('void cy.zoom(0.18); void cy.center()');
         await image('real-applied-equal');
@@ -476,10 +487,13 @@ try {
         await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes('[!isGroup][!isShape]').length === ${size}`));
         if (await positions() !== applied) throw Error('Reloaded map differs from applied coordinates');
         if (await membership() !== originalMembership) throw Error('Layout changed group membership');
+        if (await shapes() !== originalShapes) throw Error('Layout changed existing shapes');
         const exported = await evaluate(`fetch('/api/map/${ready.baseline_id}/export').then(r=>r.json())`);
         if (exported.devices?.length !== size || exported.links?.length !== expectedLinks) throw Error('Real map export lost devices or links');
-        if (editorOnly) await writeFile(join(out, 'editor-report.json'), JSON.stringify(await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map'))"), null, 2));
-        await evaluate('void cy.fit(undefined,70)');
+        if (exported.groups?.length !== (fixture.groups?.length || 0)) throw Error('Real map export lost a user group, including empty groups');
+        if (exported.shapes?.length !== expectedShapes) throw Error('Real map export lost shapes');
+        await writeFile(join(out, 'editor-report.json'), JSON.stringify(await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map'))"), null, 2));
+        await evaluate('void window.resetZoom()');
         await bothThemes('real-reopened');
         checks.push('exported real topology preview, apply, undo, redo, reload and map export preserve devices and all physical links');
     }
@@ -503,13 +517,13 @@ try {
         if (!hostnameFits) throw Error('Long hostname overflows its device card');
         await evaluate("document.documentElement.dataset.theme = 'dark'; void cy.zoom(1); void cy.center(cy.nodes('[!isGroup][!isShape]')[0]);");
         await image('04-dark-long-hostname');
-        await evaluate("document.documentElement.dataset.theme = 'light'; void cy.fit(undefined,70);");
+        await evaluate("document.documentElement.dataset.theme = 'light'; void window.resetZoom();");
         checks.push('long hostname remains complete in the rendered device card');
     }
     if (size === 1000) {
         const visible = await evaluate("cy.nodes().filter(n=>{const b=n.renderedBoundingBox();return b.x2>0&&b.y2>0&&b.x1<cy.width()&&b.y1<cy.height()}).length");
         if (!visible) throw Error('Imported viewport contains no devices'); checks.push('large map opens a visible key-node area');
-        await evaluate('void cy.fit(undefined,70)'); await image('05-overview-limit');
+        await evaluate('void window.resetZoom()'); await image('05-overview-limit');
     }
     if (size === 8) {
         await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");

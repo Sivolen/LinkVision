@@ -910,24 +910,12 @@ export function initNetworkDiscovery(cy, mapId) {
                 }
                 routes[id.slice(10)] = { mode: 'segments', origin: 'layout', points };
             }
-            let viewport;
-            if (newMap) {
-                const points = Object.values(positions), width = cy?.width() || window.innerWidth - 300,
-                    height = cy?.height() || window.innerHeight - 130;
-                const spanX = Math.max(...points.map(p => p.x)) - Math.min(...points.map(p => p.x)) + 160;
-                const spanY = Math.max(...points.map(p => p.y)) - Math.min(...points.map(p => p.y)) + 160;
-                if (Math.min((width - 100) / spanX, (height - 100) / spanY) < .1) {
-                    const degrees = new Map(graph.nodes.map(n => [n.id, 0]));
-                    for (const edge of graph.edges) for (const id of [edge.source, edge.target]) degrees.set(id, (degrees.get(id) || 0) + 1);
-                    const focus = [...mapping].sort((a, b) => degrees.get(b[1]) - degrees.get(a[1]))[0][0];
-                    const point = positions[focus], zoom = .75;
-                    viewport = { pan_x: width / 2 - point.x * zoom, pan_y: height / 2 - point.y * zoom, zoom };
-                }
-            }
+            // The editor now fits large maps below its normal wheel limit.
+            // Let initial Fit show the whole confirmed composition after import.
+            const viewport = undefined;
             layout = { positions, routes, viewport, report: data.report, revision: current.results.revision };
             present(result);
-            status(viewport ? t('Общий вид слишком велик для минимального зума редактора. После импорта откроется участок у ключевого узла; проверьте композицию.', 'The diagram exceeds the editor overview zoom range. Import opens a key node area; review the composition.')
-                : t('Проверьте схему и подтвердите импорт.', 'Review the diagram and confirm import.'));
+            status(t('Проверьте схему и подтвердите импорт.', 'Review the diagram and confirm import.'));
         })();
         pending.onerror = () => { if (token !== generation) return; invalidate(); status(t('Ошибка расчёта', 'Layout failed')); };
         workerDeadline = setTimeout(() => {

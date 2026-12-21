@@ -301,9 +301,10 @@ export function refineCrossings(graph, positions, groupBounds, limit, options) {
         const step = options.grid || Math.max(12, Math.min(42, Math.max(item.w, item.h) * 0.62));
         const free = at => {
             const box = bodyRectangle(item, at);
+            const visual = footprint({ ...item, ...at });
             return contains(frame, box) && contains(limit, box)
                 && foreign.every(group => !inside(box, group) || inside(oldBox, group))
-                && visible.every(peer => peer.id === item.id || !inside(box, bodyRectangle(peer, current(peer))));
+                && visible.every(peer => peer.id === item.id || !inside(visual, footprint({ ...peer, ...current(peer) })));
         };
         for (const distance of [step, 2 * step]) {
             for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {

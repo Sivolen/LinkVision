@@ -6,6 +6,7 @@ import { setTemporaryViewport, claimViewport } from './viewport.js';
 import { markUserInteracted } from './background.js';
 import { withTemporaryPanning } from './modes.js';
 import { SavedViewSession } from './savedViewSession.js';
+import { allowViewportZoom } from './fit.js';
 
 const escape = value => String(value ?? '').replace(/[&<>\x22']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\x22':'&quot;',"'":'&#39;'}[c]));
 
@@ -25,6 +26,7 @@ export function initSavedViews(cy, mapId, readyLayers = ensureLayersReady) {
     const session = new SavedViewSession({ capture, beforeApply: waitForLayerVisibility, layers: setViewLayers, restoreLayers: restorePersonalLayers,
         temporary: setTemporaryViewport,
         viewport: view => {
+            allowViewportZoom(cy, view.zoom);
             claimViewport();
             markUserInteracted();
             withTemporaryPanning(cy, () => cy.viewport({ zoom: Math.min(cy.maxZoom(), Math.max(cy.minZoom(), view.zoom)), pan: { x: view.pan_x, y: view.pan_y } }));

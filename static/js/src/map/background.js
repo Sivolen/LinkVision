@@ -1,5 +1,6 @@
 // background.js – работа с фоновым изображением
 import { getCy } from './core.js';
+import { allowViewportZoom, fitMapContent } from './fit.js';
 import { registerCleanup } from './moduleRegistry.js';
 
 let bgImageWidth = null;
@@ -174,7 +175,7 @@ export function fitImageToView(elements = null) {
         enforcePanBounds();
     } else {
         // Если фона нет - просто фитим контент
-        cy.fit(elements, 50);
+        fitMapContent(cy, elements, 50);
     }
 }
 
@@ -188,6 +189,7 @@ function checkReadyAndFit() {
         const panY = parseFloat(cyEl.dataset.panY) || 0;
         const zoom = parseFloat(cyEl.dataset.zoom) || 1;
         if (cyEl.dataset.restoreExactView === 'true' || panX !== 0 || panY !== 0 || zoom !== 1) {
+            allowViewportZoom(getCy(), zoom);
             getCy().viewport({ pan: { x: panX, y: panY }, zoom });
         } else {
             fitImageToView();
@@ -225,7 +227,7 @@ export function updateMapBackground(background) {
         setBackgroundLoaded(true);
         const cy = getCy();
         if (cy) {
-            cy.fit(null, 50);
+            fitMapContent(cy, null, 50);
         }
     }
 }

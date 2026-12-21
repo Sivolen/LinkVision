@@ -61,14 +61,16 @@ export function boxIndex(cellSize = 192) {
 }
 
 export function pack(items, proposed, limit, gap, grid = 0, policy) {
+    const boxFor = (item, point = item, pad = 0) => policy?.cards
+        ? rectangle(bounds([visualRectangle(item, point)]), undefined, pad) : rectangle(item, point, pad);
     const gridPoint = point => grid ? { x: Math.round(point.x / grid) * grid, y: Math.round(point.y / grid) * grid } : point;
     const occupied = boxIndex();
     const result = new Map();
     for (const item of items.filter(item => item.fixed)) {
-        occupied.insert(rectangle(item, item, gap / 4));
+        occupied.insert(boxFor(item, item, gap / 4));
         result.set(item.id, { x: item.x, y: item.y });
     }
-    const size = bounds(items.map(item => rectangle(item, policy && !item.fixed ? proposed.get(item.id) || item : item)), gap);
+    const size = bounds(items.map(item => boxFor(item, policy && !item.fixed ? proposed.get(item.id) || item : item)), gap);
     const moving = items.filter(item => !item.fixed).sort((a, b) => (b.priority || 0) - (a.priority || 0) || b.w * b.h - a.w * a.h);
     let overflowY = size.y - size.h / 2;
     for (const item of moving) {
@@ -79,8 +81,8 @@ export function pack(items, proposed, limit, gap, grid = 0, policy) {
         } : desired;
         const test = point => {
             const snapped = gridPoint(point);
-            const box = rectangle(item, snapped);
-            return contains(limit, box) && !occupied.overlaps(rectangle(item, snapped, gap / 4), true) ? snapped : null;
+            const box = boxFor(item, snapped);
+            return contains(limit, box) && !occupied.overlaps(boxFor(item, snapped, gap / 4), true) ? snapped : null;
         };
         let point = test(at);
         const stepX = item.w / 2 + gap, stepY = item.h / 2 + gap;
@@ -89,7 +91,7 @@ export function pack(items, proposed, limit, gap, grid = 0, policy) {
             // smaller first step than the generic rectangle packer.
             const candidates = [];
             if (policy.repairAtObstacle) {
-                const footprint = rectangle(item, at, gap / 4);
+                const footprint = boxFor(item, at, gap / 4);
                 const dx = item.w / 2 + gap / 4 + (grid || 1e-4);
                 const dy = item.h / 2 + gap / 4 + (grid || 1e-4);
                 for (const obstacle of occupied.overlaps(footprint).slice(0, 8)) {
@@ -129,7 +131,7 @@ export function pack(items, proposed, limit, gap, grid = 0, policy) {
             }
         }
         if (!point) return null;
-        occupied.insert(rectangle(item, point, gap / 4));
+        occupied.insert(boxFor(item, point, gap / 4));
         result.set(item.id, point);
     }
     return result;
@@ -137,6 +139,14 @@ export function pack(items, proposed, limit, gap, grid = 0, policy) {
 
 export function bodyRectangle(item, point = item) {
     return rectangle({ w: item.iconW || item.w, h: item.iconH || item.h }, point);
+}
+
+export function visualRectangle(item, point = item) {
+    const body = bodyRectangle(item, point);
+    if (!item.label || item.group) return body;
+    const label = rectangle(item.label, { x: point.x + item.label.x, y: point.y + item.label.y });
+    return { x1: Math.min(body.x1, label.x1), x2: Math.max(body.x2, label.x2),
+        y1: Math.min(body.y1, label.y1), y2: Math.max(body.y2, label.y2) };
 }
 
 const orient = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -223,12 +233,15 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
         for (const hit of occupied.overlaps(rect)) {
             if (!affects(item.id, hit.id)) continue;
             overlaps++;
+            violations?.add(JSON.stringify(['device-overlap', ...[item.id, hit.id].sort()]));
             if (rect.fixed && hit.fixed) fixedOverlaps++;
         }
         occupied.insert(rect);
         if (item.label) {
             const label = { ...rectangle(item.label, { x: point.x + item.label.x, y: point.y + item.label.y }), id: item.id };
-            labelOverlaps += labels.overlaps(label).filter(hit => affects(item.id, hit.id)).length;
+            const hits = labels.overlaps(label).filter(hit => affects(item.id, hit.id));
+            labelOverlaps += hits.length;
+            for (const hit of hits) violations?.add(JSON.stringify(['card-overlap', ...[item.id, hit.id].sort()]));
             labels.insert(label);
         }
         const parent = graph.groups.get(item.parent);
@@ -239,7 +252,9 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
         displacement += Math.hypot(point.x - item.x, point.y - item.y);
     }
     for (const item of visible) {
-        deviceLabelOverlaps += labels.overlaps(bodyRectangle(item, current(item))).filter(label => label.id !== item.id && affects(item.id, label.id)).length;
+        const hits = labels.overlaps(bodyRectangle(item, current(item))).filter(label => label.id !== item.id && affects(item.id, label.id));
+        deviceLabelOverlaps += hits.length;
+        for (const hit of hits) violations?.add(JSON.stringify(['device-card-overlap', item.id, hit.id]));
     }
     const layoutBoxes = [...(scope ? graph.groups.values() : graph.children.get(null))].filter(item => (!scope || scope.has(item.id)) && item.visible !== false && (!item.shape || item.portal))
         .map(item => item.group ? rectangle(groupBounds.get(item.id) || item) : bodyRectangle(item, current(item)));
