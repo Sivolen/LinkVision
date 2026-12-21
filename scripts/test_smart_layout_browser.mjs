@@ -141,6 +141,8 @@ async function image(name, canvas) {
             observedProgress.length > 1 && observedProgress.every((progress, i) => !i || progress >= observedProgress[i - 1]));
         check('worker preview does not edit the graph or save', position() === old && writes === 0);
         check('an applicable candidate is available', pickApplicable());
+        await new Promise(requestAnimationFrame);
+        await image('selected-preview', field('canvas'));
         field('before').checked = true; field('before').dispatchEvent(new Event('change'));
         check('original comparison prevents applying a hidden result', field('metrics').children.length >= 7 && field('apply').disabled);
         field('before').checked = false; field('before').dispatchEvent(new Event('change'));
@@ -423,7 +425,7 @@ const server = createServer(async (req, res) => {
         for await (const chunk of req) buffers.push(chunk);
         res.writeHead(204).end();
         complete(JSON.parse(Buffer.concat(buffers)));
-    } else if (req.method === 'POST' && /^\/image\/((original|incremental|previous|recommended|(?:pre|post)-orientation|(?:previous-|full-)?(?:hybrid|full|preserve|crossings|structure|compact|backbone|layered|multiCenter|force))(-fit)?|grid|cose|hybrid-dark|ring|skeleton)$/.test(req.url)) {
+    } else if (req.method === 'POST' && /^\/image\/((original|incremental|previous|recommended|(?:pre|post)-orientation|(?:previous-|full-)?(?:hybrid|full|preserve|crossings|structure|compact|backbone|layered|multiCenter|force|segmented|segmentedAlternate|redundant|redundantRows|redundantAlternate))(-fit)?|grid|cose|hybrid-dark|ring|skeleton|selected-preview)$/.test(req.url)) {
         const buffers = [];
         for await (const chunk of req) buffers.push(chunk);
         await writeFile(join(out, `${basename(req.url)}.png`), Buffer.concat(buffers));

@@ -42,7 +42,10 @@ export function compactRedundant(items, adjacency, tier, options) {
     const spacingX = maxW + options.gap;
     const spacingY = maxH + options.gap;
     const tierRows = options.compactStyle === 'rows';
-    const pairGap = tierRows ? spacingX * 1.3 : Math.max(spacingX * 2.2, (shared.length - 1) * spacingY * 0.45);
+    const totalHeight = dimensions.reduce((sum, box) => sum + box.h + options.gap, 0);
+    const pairGap = options.macro ? Math.max(maxW * .45, totalHeight * .28,
+        ...roots.map(id => byId.get(id).w * 2 + options.gap))
+        : tierRows ? spacingX * 1.3 : Math.max(spacingX * 2.2, (shared.length - 1) * spacingY * 0.45);
     const points = new Map([[roots[0], { x: -pairGap / 2, y: 0 }], [roots[1], { x: pairGap / 2, y: 0 }]]);
     const boxes = new Map(roots.map(id => [id, envelope(byId.get(id), points.get(id))]));
     const links = [];
@@ -56,7 +59,20 @@ export function compactRedundant(items, adjacency, tier, options) {
     // Draw K2,n with its common neighbors on the bisector between the two
     // roots. The two fans occupy separate half-planes. Busier descendants
     // occupy the open ends so their own branches can face outwards.
-    if (tierRows) {
+    if (options.macro) {
+        // Variable macro bounds prevent one large access fan from inflating
+        // the interval between every other shared descendant.
+        const sides = [[], []];
+        sorted.forEach((id, index) => sides[index % 2].push(id));
+        for (const [side, members] of sides.entries()) {
+            let offset = Math.max(...roots.map(id => byId.get(id).h / 2)) + options.gap;
+            for (const id of members.slice().reverse()) {
+                const h = byId.get(id).h;
+                add(id, { x: 0, y: (side ? 1 : -1) * (offset + h / 2) });
+                offset += h + options.gap;
+            }
+        }
+    } else if (tierRows) {
         const rows = [[], []];
         sorted.forEach((id, index) => rows[index % 2].push(id));
         rows.forEach((row, side) => row.forEach((id, index) => add(id, {
@@ -367,6 +383,37 @@ export function arrangeEngineering(items, adjacency, specification, options) {
     if (profile === 'hub') {
         const root = items.find(item => item.id === roots[0]);
         const spokes = items.filter(item => item !== root);
+        if (options.openFan && spokes.length >= 3) {
+            // A local star attached to a backbone must have a free gateway
+            // sector. Use a single 270-degree arc instead of stacked rows.
+            const diameter = Math.max(...spokes.map(item => Math.hypot(item.w, item.h)));
+            const sweep = Math.PI * 1.5;
+            const radius = Math.max(Math.hypot(root.w, root.h) / 2 + diameter / 2 + options.gap,
+                (diameter + options.gap) / (2 * Math.sin(sweep / (2 * (spokes.length - 1)))));
+            const positions = value => new Map([[root.id, { x: 0, y: 0 }], ...spokes.map((item, index) => {
+                const angle = Math.PI / 2 - sweep / 2 + index * sweep / (spokes.length - 1);
+                return [item.id, { x: value * Math.cos(angle), y: value * Math.sin(angle) }];
+            })]);
+            // Circumscribed circles give a safe upper radius, but real
+            // rectangular cards need less angular room in some directions.
+            // Accept a shorter radius only if every padded footprint and
+            // every spoke stays clear of all unrelated cards and devices.
+            const valid = points => {
+                const boxes = items.map(item => ({ id: item.id, ...rectangle(item, points.get(item.id), options.gap / 4) }));
+                for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+                    const a = boxes[i], b = boxes[j];
+                    if (a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2) return false;
+                }
+                const origin = points.get(root.id);
+                return spokes.every(item => boxes.every(box => box.id === root.id || box.id === item.id
+                    || !throughRectangle(origin, points.get(item.id), box)));
+            };
+            for (const fraction of [.5, .58, .66, .74, .82, .9, 1]) {
+                const points = positions(radius * fraction);
+                if (valid(points)) return points;
+            }
+            return positions(radius);
+        }
         if (spokes.length <= 10) return new Map([[root.id, { x: 0, y: 0 }], ...radial(spokes, root, options.gap)]);
         const stepX = Math.max(...spokes.map(item => item.w)) + options.gap;
         const stepY = Math.max(...spokes.map(item => item.h)) + options.gap;

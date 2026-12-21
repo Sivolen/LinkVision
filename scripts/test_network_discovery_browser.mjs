@@ -10,6 +10,8 @@ const fixture = fixtureArg ? JSON.parse(await readFile(fixtureArg.slice('--fixtu
 const size = fixture?.nodes.length || Number(process.argv[5] || 8), probes = size === 8 ? 9 : size,
     expectedLinks = fixture?.edges.length || (size === 8 ? 7 : size * 2);
 const dense = process.argv.includes('--dense-map');
+const editorOnly = process.argv.includes('--editor-only');
+if (editorOnly && !fixture) throw Error('Editor-only requires a fixture');
 const measurements = {};
 const out = resolve(output); await mkdir(out, { recursive: true });
 const lab = await mkdtemp(join(out, 'lab-'));
@@ -69,6 +71,8 @@ try {
         }
         await evaluate("document.documentElement.dataset.theme = 'light'");
     };
+    let topology;
+    if (!editorOnly) {
     await evaluate("bootstrap.Modal.getOrCreateInstance(document.getElementById('snmpBatchModal')).show()");
     await click('[data-network-mode="network"]');
     await until(() => evaluate("document.querySelector('[data-network-profiles]').options.length > 0"));
@@ -355,7 +359,7 @@ try {
     await image('03-import-receipt');
     await click('[data-network-open-map]');
     await until(() => evaluate("!!window.cy && cy.nodes().filter(n=>!n.data('isGroup')&&!n.data('isShape')).length").then(count=>count===size));
-    const topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
+    topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
     if (size === 8) await evaluate('void cy.fit(undefined,70)');
     await image('04-imported-map');
     // The actual application UI must send equivalent graphs after the
@@ -404,12 +408,16 @@ try {
     await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 0"));
     await bothThemes('ule-existing-preview');
     await click('#smartLayoutDialog [data-layout=close]');
+    }
     if (fixture) {
         // The saved baseline map uses the exported coordinates. Exercise the
         // real editor, persistence and undo/redo on an isolated lab database.
         await cdp('Page.navigate', { url: `http://127.0.0.1:${ready.port}/map/${ready.baseline_id}` });
-        await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes().length === ${size}`));
-        const positions = () => evaluate("JSON.stringify(cy.nodes().map(n => [n.id(), n.position().x, n.position().y]).sort((a,b)=>a[0].localeCompare(b[0])))");
+        await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes('[!isGroup][!isShape]').length === ${size}`));
+        const positions = () => evaluate("JSON.stringify(cy.nodes('[!isGroup][!isShape]').map(n => [n.id(), n.position().x, n.position().y]).sort((a,b)=>a[0].localeCompare(b[0])))");
+        const membership = () => evaluate("JSON.stringify(cy.nodes().map(n => [n.id(), n.parent()[0]?.id() || null]).sort((a,b)=>a[0].localeCompare(b[0])))");
+        const originalMembership = await membership();
+        topology = topology || await evaluate("({nodes:cy.nodes('[!isGroup][!isShape]').length,edges:cy.edges().length,groups:cy.nodes('[?isGroup]').length})");
         const original = await positions();
         await evaluate('void cy.fit(undefined,70)');
         await bothThemes('real-baseline');
@@ -436,8 +444,9 @@ try {
         const applied = await positions();
         if (applied === original) throw Error('Real layout did not move devices');
         await writeFile(join(out, 'geometry-apply.json'), JSON.stringify({ advertised, applied: JSON.parse(applied) }, null, 2));
+        const unchanged = new Map(JSON.parse(original).map(([id, x, y]) => [id, { x, y }]));
         for (const [id, x, y] of JSON.parse(applied)) {
-            const at = advertised[id];
+            const at = advertised[id] || unchanged.get(id);
             if (!at || Math.hypot(at.x - x, at.y - y) > 1e-6) throw Error(`Applied coordinates differ from Smart Layout preview for ${id}`);
         }
         await evaluate('void cy.fit(undefined,70)');
@@ -454,15 +463,22 @@ try {
             cy.zoom(0.65); cy.center(hub);
         })()`);
         await bothThemes('real-star-detail');
+        await evaluate(`(() => {
+            const hub = cy.nodes('[!isGroup][!isShape]').sort((a,b) => b.neighborhood('node').length - a.neighborhood('node').length)[0];
+            cy.fit(hub.closedNeighborhood(), 70);
+        })()`);
+        await bothThemes('real-star-fit');
         await evaluate('window.undo()');
         if (await positions() !== original) throw Error('Undo did not restore exported coordinates');
         await evaluate('window.redo()');
         if (await positions() !== applied) throw Error('Redo did not restore calculated coordinates');
         await cdp('Page.reload');
-        await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes().length === ${size}`));
+        await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes('[!isGroup][!isShape]').length === ${size}`));
         if (await positions() !== applied) throw Error('Reloaded map differs from applied coordinates');
+        if (await membership() !== originalMembership) throw Error('Layout changed group membership');
         const exported = await evaluate(`fetch('/api/map/${ready.baseline_id}/export').then(r=>r.json())`);
         if (exported.devices?.length !== size || exported.links?.length !== expectedLinks) throw Error('Real map export lost devices or links');
+        if (editorOnly) await writeFile(join(out, 'editor-report.json'), JSON.stringify(await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map'))"), null, 2));
         await evaluate('void cy.fit(undefined,70)');
         await bothThemes('real-reopened');
         checks.push('exported real topology preview, apply, undo, redo, reload and map export preserve devices and all physical links');

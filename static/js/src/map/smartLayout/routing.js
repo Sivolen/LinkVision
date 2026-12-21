@@ -69,7 +69,7 @@ function searchRails(a, b, xRails, yRails, segmentCost) {
     return null;
 }
 
-export function routeDiagram(topology, graph, positions, frames, roles, { local = false } = {}) {
+export function routeDiagram(topology, graph, positions, frames, roles, { local = false, segmentBounds = [] } = {}) {
     const obstacles = boxIndex(), occupied = boxIndex(), routes = Object.create(null);
     const points = new Map(), parents = new Map(), connectionSets = new Map(), usedPaths = new Set();
     const metrics = { routed: 0, manual: 0, fallback: 0, preserved: 0, crossings: 0, sharedSections: 0, totalLength: 0, bends: 0 };
@@ -86,6 +86,7 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
             obstacles.insert({ ...rectangle({ w, h }, { x: p.x + x, y: p.y + y }, 4), id: item.id });
         }
     }
+    for (const region of segmentBounds) obstacles.insert({ ...region.box, members: new Set(region.members), segment: true });
     const edges = (topology.edges || []).map((edge, index) => ({
         ...edge, id: idOf(edge, index), source: String(edge.source), target: String(edge.target),
     })).filter(edge => edge.visible !== false && !edge.service && !edge.collapsedProxy && points.has(edge.source) && points.has(edge.target)
@@ -132,7 +133,7 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
         pending.delete(id);
         const a = points.get(source), b = points.get(target);
         const allowed = new Set([...parents.get(source), ...parents.get(target), source, target]);
-        const forbidden = box => !allowed.has(box.id);
+        const forbidden = box => box.segment ? !box.members.has(source) && !box.members.has(target) : !allowed.has(box.id);
         const pair = JSON.stringify([source, target].sort());
         const parallel = connectionSets.get(pair) || 0;
         connectionSets.set(pair, parallel + 1);

@@ -10,12 +10,56 @@ import { pack, rectangle, score, throughRectangle } from '../../static/js/src/ma
 import { generateCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
 import { extractBackbone, orientGroups, planBackbone, placeBackbone } from '../../static/js/src/map/smartLayout/backbone.js';
 import { routeDiagram } from '../../static/js/src/map/smartLayout/routing.js';
+import { compactSegments, segmentGeometry } from '../../static/js/src/map/smartLayout/segments.js';
 import { zeroStateTopology } from './fixtures/zeroStateTopology.mjs';
 
 const hierarchy = createHierarchy(new ELK());
 const node = (id, x = 0, y = 0, props = {}) => ({ id, x, y, w: 40, h: 36, ...props });
 const graph = (nodes, pairs, groups = []) => ({ nodes, groups, edges: pairs.map(([source, target], id) => ({ id, source, target })) });
 const run = (topology, request = {}) => calculateLayout({ topology, mode: 'full', ...request }, { hierarchy, mesh });
+
+test('V4 compacts independent engineering regions by translation and preserves every relative coordinate', () => {
+    const topology = graph([node('a', 0, 0), node('b', 0, 150), node('c', 900, 20), node('d', 900, 170),
+        node('e', 1800, 0), node('f', 1800, 150)], [['a', 'b'], ['c', 'd']]);
+    const g = normalize(topology), regions = [{ members: ['a', 'b'] }, { members: ['c', 'd'] }, { members: ['e', 'f'], profile: 'isolated' }];
+    const positions = Object.fromEntries(topology.nodes.map(({ id, x, y }) => [id, { x, y }]));
+    const baseline = { positions, roles: {}, diagnostics: { segments: regions }, metrics: { after: score(g, new Map(Object.entries(positions))) } };
+    const result = compactSegments(g, topology, baseline, { gap: 28 }, regions);
+    assert.ok(result.best, JSON.stringify(result.attempts?.map(attempt => attempt.reasons)));
+    assert.ok(result.best.saving > .2);
+    assert.equal(result.best.after.overlaps, 0);
+    assert.equal(result.best.after.clearanceViolations, 0);
+    assert.ok(result.best.distortion < 1e-6);
+    assert.equal(result.best.next.edgeNode, 0);
+    assert.equal(result.best.next.edgeLabel, 0);
+    for (const { members: [a, b] } of regions) {
+        assert.equal(result.best.positions[b].x - result.best.positions[a].x, positions[b].x - positions[a].x);
+        assert.ok(Math.abs(result.best.positions[b].y - result.best.positions[a].y - (positions[b].y - positions[a].y)) < 1e-6);
+    }
+});
+
+test('V4 rejects compacting already conflicting segment envelopes and measures routed foreign crossings', () => {
+    const topology = graph([node('a', 0, 0), node('b', 220, 0), node('f', 110, 0), node('g', 110, 70)], [['a', 'b'], ['f', 'g']]);
+    const g = normalize(topology), regions = [{ members: ['a', 'b'] }, { members: ['f', 'g'] }];
+    const positions = Object.fromEntries(topology.nodes.map(({ id, x, y }) => [id, { x, y }]));
+    const direct = segmentGeometry(g, topology, regions, positions, {}, 28);
+    const routed = segmentGeometry(g, topology, regions, positions, { '0': [{ x: 0, y: 0 }, { x: 0, y: -150 }, { x: 220, y: -150 }, { x: 220, y: 0 }] }, 28);
+    assert.ok(direct.foreignSegmentCrossings > routed.foreignSegmentCrossings);
+    const baseline = { positions, roles: {}, diagnostics: { segments: regions }, metrics: { after: score(g, new Map(Object.entries(positions))) } };
+    assert.equal(compactSegments(g, topology, baseline, { gap: 28 }, regions).reason, 'engineering-segments-already-close');
+});
+
+for (const spokes of [8, 24, 48, 96]) test(`V4 preserves a readable ${spokes}-neighbor star`, async () => {
+    const nodes = Array.from({ length: spokes + 1 }, (_, index) => node(String(index), 0, 0, { label: { x: 0, y: 38, w: 110, h: 24 } }));
+    const topology = graph(nodes, nodes.slice(1).map(item => ['0', item.id]));
+    const result = await generateCandidates({ topology, mode: 'full', seed: 42 }, true, { hierarchy, mesh });
+    const best = result.candidates[result.preferred];
+    assert.ok(best.applicable);
+    assert.equal(best.metrics.after.overlaps, 0);
+    assert.equal(best.metrics.after.labelOverlaps, 0);
+    assert.equal(best.metrics.after.edgeNode, 0);
+    assert.equal(best.metrics.after.physicalLinks, spokes);
+});
 
 test('anonymized exported topology preserves its redundant tier and all physical links across both adapters', async () => {
     const topology = JSON.parse(readFileSync(new URL('./fixtures/realTopology132.json', import.meta.url)));
@@ -38,6 +82,14 @@ test('anonymized exported topology preserves its redundant tier and all physical
     assert.equal(selected.metrics.after.edgeNode, 0);
     assert.equal(selected.metrics.after.physicalLinks, 73);
     assert.ok(selected.metrics.after.physicalLength >= selected.metrics.after.length);
+    if (selected.variant === 'compact') {
+        const packing = selected.diagnostics.compactPacking;
+        const engineering = result.candidates.find(candidate => candidate.variant === packing.reference);
+        assert.ok(packing.internalGeometryDistortion < 1e-6);
+        assert.equal(packing.after.overlaps, 0);
+        assert.equal(packing.after.clearanceViolations, 0);
+        for (const key of ['crossings', 'edgeNode', 'edgeLabel']) assert.ok(selected.metrics.after[key] <= engineering.metrics.after[key]);
+    }
     assert.ok(selected.metrics.after.crossings < result.candidates[0].metrics.after.crossings);
     assert.ok(selected.quality.cost < result.candidates[0].quality.cost);
     assert.ok(result.diagnostics.redundantTiers.some(tier => tier.shared.length === 11));

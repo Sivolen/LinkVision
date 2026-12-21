@@ -1,9 +1,10 @@
 import { analyzeUnorganized, communities, components, groupGateways, networkRoles, normalize, structuralStats } from './topology.js';
 import { arrange, detectProfile } from './strategies.js';
-import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, score } from './packing.js';
+import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, score, throughRectangle } from './packing.js';
 import { extractBackbone, orientGroups, placeBackbone, planBackbone } from './backbone.js';
 import { placeIncremental, refineCorridors, refineCrossings } from './refinement.js';
 import { routeDiagram } from './routing.js';
+import { segmentRoutingObstacles } from './segments.js';
 import { engineeringProfile, arrangeEngineering, measureEngineering, assignEngineeringRoles, redundantTier, compactRedundant } from './engineering.js';
 
 const profiles = ['auto', 'leaf-spine', 'hierarchy', 'ring', 'hub', 'mesh', 'cluster', 'grid', 'circle'];
@@ -26,8 +27,9 @@ function optionsFrom(settings, seed, mode) {
         strategy: permitted.includes(settings.strategy) ? settings.strategy : mode === 'hybrid' ? 'structure' : 'backbone-first',
         audit: settings.audit === true,
         engineering: settings.engineering !== false && ['hybrid', 'full'].includes(mode),
-        compact: settings.compact === true,
+        redundantGeometry: settings.redundantGeometry === true,
         compactStyle: settings.compactStyle,
+        segmented: settings.segmented === true,
     };
 }
 
@@ -199,7 +201,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         const profile = isolates.has(part[0]) ? 'grid' : options.profile === 'auto' || options.profile === 'cluster'
             ? detectProfile(members, local, roles) : options.profile;
         let engineering = !isolates.has(part[0]) && inferEngineering(members, local, profile);
-        const redundant = options.compact && !parent && options.engineering && members.length <= 120
+        const redundant = (options.redundantGeometry || options.segmented) && !parent && options.engineering && members.length <= 120
             && profile !== 'leaf-spine' && !members.some(item => item.fixed || item.group)
             ? redundantTier(members, local) : null;
         // A tree of access switches can contain large local stars. Reserve
@@ -237,14 +239,14 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 communitiesInPart = rings;
             }
         }
-        if (!redundant && !engineering && !communitiesInPart.length && cluster && !zero) {
+        if ((!redundant || options.segmented) && !engineering && !communitiesInPart.length && cluster && !zero) {
             communitiesInPart = communities(communityIds, local, roles).filter(group => group.length >= 3);
         }
         options.timings.clusteringMs += performance.now() - clusteringStarted;
         const claimed = new Set(communitiesInPart.flat());
         let units = communitiesInPart.length
             ? [...communitiesInPart, ...part.filter(id => !claimed.has(id)).map(id => [id])] : [part];
-        if (!redundant && !engineering && profile !== 'grid' && zero && (options.engineering || !communitiesInPart.length)) {
+        if ((!redundant || options.segmented) && !engineering && profile !== 'grid' && zero && (options.engineering || !communitiesInPart.length)) {
             const aligned = new Map();
             // Access switches with several terminal neighbors must keep
             // their fanout as a local geometric block. A transit switch may
@@ -258,7 +260,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 const neighbors = [...local.get(id).keys()];
                 const terminals = neighbors.filter(peer => !fanMembers.has(peer) && !byId.get(peer).fixed && !byId.get(peer).group
                     && local.get(peer).size === 1);
-                if (terminals.length < 3 || neighbors.length - terminals.length > 3
+                if (terminals.length < 3 || !options.segmented && neighbors.length - terminals.length > 3
                     && terminals.length < neighbors.length * 0.6) continue;
                 const fan = [id, ...terminals];
                 fans.push(fan);
@@ -266,7 +268,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             }
             for (const id of part) {
                 const index = options.zeroMembership.get(id);
-                if (index == null || byId.get(id).fixed || fanMembers.has(id)) continue;
+                if (index == null || redundant && options.segmented || byId.get(id).fixed || fanMembers.has(id)) continue;
                 if (!aligned.has(index)) aligned.set(index, []);
                 aligned.get(index).push(id);
             }
@@ -298,7 +300,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 const { x, y, w, h } = item.label;
                 return { ...item, w: Math.max(item.w, 2 * Math.abs(x) + w), h: Math.max(item.h, 2 * Math.abs(y) + h) };
             });
-            const compactPoints = redundant && units.length === 1 && compactRedundant(group, subgraph, redundant, options);
+            const compactPoints = redundant && !options.segmented && units.length === 1 && compactRedundant(group, subgraph, redundant, options);
             const isolateGrid = isolates.has(part[0]);
             const gridPoints = isolateGrid && (() => {
                 const width = Math.max(...footprint.map(item => item.w)) + options.gap;
@@ -307,7 +309,11 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 return new Map(footprint.map((item, index) => [item.id, { x: index % columns * width,
                     y: Math.floor(index / columns) * height }]));
             })();
-            let points = compactPoints || gridPoints || specification && arrangeEngineering(footprint, subgraph, specification, options);
+            const gateway = options.segmented && units.length > 1 && specification?.profile === 'hub'
+                && specification.roots.length === 1 && group.some(item => item.id === specification.roots[0]
+                    && [...local.get(item.id).keys()].some(peer => !subgraph.get(item.id).has(peer))) ? specification.roots[0] : null;
+            let points = compactPoints || gridPoints || specification && arrangeEngineering(footprint, subgraph, specification,
+                gateway ? { ...options, openFan: true } : options);
             if (specification) options.engineeringPlans.push({ scope: parent?.id ?? null, items: footprint, adjacency: subgraph, specification, options: {
                 gap: options.gap, orientation: options.orientation,
             } });
@@ -349,6 +355,13 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             const block = { ...geometry, ...center, id: `block:${blocks.length}`, points, geometry, group, fixed: !!anchored.length,
                 backbone: group.some(item => item.backboneNodes?.length || ['Core', 'Spine', 'Border'].includes(roles[item.id]?.role)
                     && roles[item.id].confidence >= 0.65 || zero && zero.backbone.has(item.id)) };
+            if (gateway && !anchored.length) {
+                // Reserve a square covering every quarter-turn of the
+                // fan. Artwork and labels remain upright after rotation.
+                const size = Math.max(geometry.w, geometry.h) + options.gap;
+                block.w = block.h = size;
+                block.gateway = gateway;
+            }
             if (!anchored.length && !engineRun.fallback && (compactPoints || specification || profile === 'grid' && isolates.has(part[0])
                 || options.strategy === 'backbone-first' && ['ring', 'leaf-spine'].includes(strategy))) {
                 for (const item of group) structural.add(item.id);
@@ -357,6 +370,9 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             for (const item of group) owners.set(item.id, block.id);
         }
     }
+    if (!parent && !graph.groups.size) options.segments = blocks.map(block => ({
+        members: block.group.map(item => item.id), profile: block.group.every(item => isolates.has(item.id)) ? 'isolated' : 'engineering',
+    }));
     const byBlock = new Map(blocks.map(block => [block.id, block]));
     const portOffset = (block, memberId, portId) => {
         const member = block.points.get(memberId);
@@ -403,6 +419,40 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         && blocks.every(block => !block.fixed)) {
         placement.points = packComponents(blocks, blockGraph, placement.points, options.groupGap * 2, isolates);
     }
+    const fanOrientations = [];
+    if (placement && options.segmented) for (const block of blocks.filter(item => item.gateway)) {
+        const center = placement.points.get(block.id);
+        const external = relations.filter(edge => edge.source === block.id || edge.target === block.id);
+        const local = [...block.points].map(([id, point]) => [id, { x: point.x - block.geometry.x, y: point.y - block.geometry.y }]);
+        const rotate = (point, turn) => [{ x: point.x, y: point.y }, { x: -point.y, y: point.x },
+            { x: -point.x, y: -point.y }, { x: point.y, y: -point.x }][turn];
+        const trials = [0, 1, 2, 3].map(turn => {
+            const points = new Map(local.map(([id, point]) => [id, rotate(point, turn)]));
+            let cost = 0;
+            for (const edge of external) {
+                const forward = edge.source === block.id, peer = placement.points.get(forward ? edge.target : edge.source);
+                const other = forward ? edge.to : edge.from;
+                const target = { x: peer.x + other.x, y: peer.y + other.y };
+                const port = points.get(forward ? edge.sourcePort : edge.targetPort) || points.get(block.gateway);
+                const at = { x: center.x + port.x, y: center.y + port.y };
+                cost += Math.hypot(at.x - target.x, at.y - target.y);
+                for (const item of block.group) if (item.id !== block.gateway) {
+                    const point = points.get(item.id), position = { x: center.x + point.x, y: center.y + point.y };
+                    if (throughRectangle(at, target, bodyRectangle(item, position))) cost += 10000;
+                    if (item.label && throughRectangle(at, target, rectangle(item.label,
+                        { x: position.x + item.label.x, y: position.y + item.label.y }))) cost += 5000;
+                }
+            }
+            return { turn, points, cost };
+        }).sort((a, b) => a.cost - b.cost);
+        const choice = trials[0];
+        for (const [id, point] of choice.points) block.points.set(id, { x: point.x + block.geometry.x, y: point.y + block.geometry.y });
+        for (const edge of external) {
+            if (edge.source === block.id) edge.from = choice.points.get(edge.sourcePort) || choice.points.get(block.gateway);
+            else edge.to = choice.points.get(edge.targetPort) || choice.points.get(block.gateway);
+        }
+        fanOrientations.push({ gateway: block.gateway, turn: choice.turn * 90 });
+    }
     if (placement && relations.length) {
         const ports = new Set(relations.flatMap(edge => [edge.sourcePort, edge.targetPort]));
         const backbone = blocks.filter(block => rank.get(block.id).core).flatMap(block => block.group
@@ -411,7 +461,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         options.global.push({ scope: parent?.id ?? null, blocks: blocks.length, links: relations.length,
             ports: [...ports], backbone, method: placement.method, strategy: regionalOptions.strategy,
             trials: placement.trials, accepted: placement.accepted, metrics: placement.metrics,
-            relaxedAxis: Boolean(placement.relaxedAxis), elapsedMs: performance.now() - packStarted,
+            relaxedAxis: Boolean(placement.relaxedAxis), fanOrientations, elapsedMs: performance.now() - packStarted,
             ...(options.audit && {
                 compounds: blocks.map(({ id, w, h, group, fixed }) => ({ id, w, h, members: group.map(item => item.id), fixed })),
                 routes: relations, skeleton: planned.diagnostics, initial: Object.fromEntries(planned.points),
@@ -453,6 +503,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     options.relaxedStructure = [];
     options.localPacking = [];
     options.engineeringPlans = [];
+    options.segments = [];
     if (!modes.includes(mode)) throw new Error('invalid-mode');
     const graph = normalize(topology, { prepared: mode === 'full' || mode === 'incremental' });
     const selected = scope?.ids ? new Set(scope.ids.map(String)) : null;
@@ -730,7 +781,10 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     onProgress(0.86);
     const routingStarted = performance.now();
     const routing = applicable && settings.routing === 'orthogonal' && mode !== 'preserve'
-        ? routeDiagram(topology, graph, positions, groupBounds, roles, { local: mode === 'incremental' || Boolean(scope?.ids) }) : null;
+        ? routeDiagram(topology, graph, positions, groupBounds, roles, { local: mode === 'incremental' || Boolean(scope?.ids),
+            segmentBounds: !scope?.ids && !graph.groups.size && mode === 'full'
+                ? segmentRoutingObstacles(graph, topology, options.segments,
+                    Object.fromEntries([...graph.nodes].map(([id, node]) => [id, positions.get(id) || node])), options.gap) : [] }) : null;
     const scopeItems = selected && new Set([...selectedGroups, ...[...graph.nodes.values()]
         .filter(item => selected.has(item.id) || selectedGroups.has(item.parent)).map(item => item.id)]);
     const scoped = scopeItems && {
@@ -761,7 +815,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
             after: measureEngineering(options.engineeringPlans, positions) }, ...(scoped && { scoped }), ...(geometry && { geometry }), moved: positions.size, fixed: graph.nodes.size - positions.size,
             pinned: explicitlyPinned.size, groups: [...graph.groups.values()].filter(item => item.visible !== false).length },
         detectedTopology: [...new Set(strategies.map(item => item.profile))], strategies, warnings,
-        diagnostics: { ...diagnostics, protectedBackbone: { nodes: [...protectedNodes], groups: [...protectedGroups], relaxedSections: options.relaxedStructure }, fallbacks, global: options.global, orientation, orientationMs, refinement, refinementMs, fixedGroups, groupGeometry, strategy: options.strategy,
+        diagnostics: { ...diagnostics, segments: options.segments, protectedBackbone: { nodes: [...protectedNodes], groups: [...protectedGroups], relaxedSections: options.relaxedStructure }, fallbacks, global: options.global, orientation, orientationMs, refinement, refinementMs, fixedGroups, groupGeometry, strategy: options.strategy,
             ...(routing && { routing: { ...routing.metrics, failures: routing.failures, preservedRoutes: routing.preserved, elapsedMs: performance.now() - routingStarted } }),
             gateways: groupGateways(graph, roles, positions, groupBounds),
             ...(options.zeroTopology && { virtualTopology: { ...options.zeroTopology, backbone: [...options.zeroTopology.backbone] } }),

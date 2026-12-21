@@ -191,7 +191,7 @@ export function routeSegments(p, q, route) {
     return points.slice(1).map((point, index) => [points[index], point]);
 }
 
-export function score(graph, positions, groupBounds = new Map(), violations, scope, physical) {
+export function score(graph, positions, groupBounds = new Map(), violations, scope, physical, conflicts) {
     const affects = (a, b) => !scope || scope.has(a) || scope.has(b);
     const current = item => positions.get(item.id) || item;
     const occupied = boxIndex(), labels = boxIndex(), groups = boxIndex();
@@ -278,7 +278,7 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
                 }
             }
         }
-        return { source, target, segments, external, distance, affected, multiplicity: physical ? 1 : multiplicity || 1 };
+        return { source, target, key: id ?? JSON.stringify([source, target]), segments, external, distance, affected, multiplicity: physical ? 1 : multiplicity || 1 };
     });
     const visibleIds = new Set(visible.map(item => item.id));
     const visibleAdj = new Map(visible.map(item => [item.id,
@@ -325,8 +325,14 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
                 x2: Math.max(...boxes.map(p => p.x)) + 0.001, y2: Math.max(...boxes.map(p => p.y)) + 0.001 };
             const hit = object => a.segments.some(([p, q]) => throughRectangle(p, q, object));
             const foreign = item => item.id !== a.source && item.id !== a.target && hit(item);
-            const nodeHits = occupied.overlaps(box).filter(foreign).length;
-            const labelHits = labels.overlaps(box).filter(foreign).length;
+            const nodeIntersections = occupied.overlaps(box).filter(foreign);
+            const labelIntersections = labels.overlaps(box).filter(foreign);
+            const nodeHits = nodeIntersections.length;
+            const labelHits = labelIntersections.length;
+            if (conflicts) {
+                for (const item of nodeIntersections) conflicts.add(JSON.stringify(['node', a.key, item.id]));
+                for (const item of labelIntersections) conflicts.add(JSON.stringify(['label', a.key, item.id]));
+            }
             const groupHits = groups.overlaps(box).filter(group => !ancestry.get(a.source).has(group.id)
                 && !ancestry.get(a.target).has(group.id) && hit(group)).length;
             edgeNode += nodeHits; edgeLabel += labelHits; edgeForeignGroup += groupHits;

@@ -3,6 +3,7 @@ import { canonicalRequest, layoutDiagnostic, layoutSettings } from './input.js';
 import { normalize, components } from './topology.js';
 import { score } from './packing.js';
 import { redundantTier } from './engineering.js';
+import { comparisonSegments, compactSegments, segmentGeometry } from './segments.js';
 
 function qualityDelta(result, mode) {
     const { fixed, moved, scoped } = result.metrics;
@@ -61,7 +62,7 @@ function preparedQualityDelta(reference, result) {
 // Absolute dimensionless quality for a complete ungrouped map. Compute the
 // connected part independently; a large isolate grid cannot dilute bad links.
 // All candidates, including the original, use the same structural evidence.
-function engineeringQuality(result, graph, tiers) {
+function engineeringQuality(result, graph, tiers, topology, segments, gap) {
     const metrics = result.metrics.geometry?.after || result.metrics.after;
     const visible = [...graph.nodes.values()].filter(item => item.visible !== false && !item.shape);
     const size = item => Math.hypot(Math.max(item.w, item.label?.w || 0), item.h + (item.label?.h || 0));
@@ -96,15 +97,23 @@ function engineeringQuality(result, graph, tiers) {
             + Math.hypot(center.x - (a.x + b.x) / 2, center.y - (a.y + b.y) / 2) / distance);
     });
     const global = costs(metrics, true);
+    const positions = Object.fromEntries(visible.map(item => [item.id, result.positions[item.id] || item]));
+    const regions = segmentGeometry(graph, topology, segments, positions, result.routes, gap);
+    const actual = result.diagnostics.segments?.length && result.diagnostics.segments.length <= 180
+        ? segmentGeometry(graph, topology, result.diagnostics.segments, positions, result.routes, gap) : null;
+    const segmentPenalty = bounded((3 * regions.overlaps + regions.clearanceViolations) / Math.max(1, regions.segmentCount))
+        + bounded(regions.foreignSegmentCrossings / Math.max(1, graph.pairs.length));
+    const symmetry = structure.reduce((sum, value) => sum + value, 0) / Math.max(1, structure.length);
     const breakdown = {
-        obstacles: 0.26 * linkQuality('obstacles'),
-        labels: 0.12 * linkQuality('labels') + 0.03 * global.labels,
-        length: 0.22 * linkQuality('length'),
-        compactness: 0.16 * linkQuality('compactness') + 0.08 * global.compactness,
-        proportions: 0.03 * linkQuality('proportions') + 0.07 * global.proportions,
-        structure: 0.03 * structure.reduce((sum, value) => sum + value, 0) / Math.max(1, structure.length),
+        obstacles: 0.30 * linkQuality('obstacles'),
+        structure: 0.25 * segmentPenalty / 2,
+        labels: 0.16 * linkQuality('labels') + 0.04 * global.labels,
+        alignment: 0.07 * symmetry + 0.03 * regions.backboneDiagonal / Math.max(1, regions.backboneLength),
+        length: 0.10 * linkQuality('length'),
+        compactness: 0.02 * linkQuality('compactness') + 0.02 * global.compactness + 0.01 * global.proportions,
     };
-    return { cost: Object.values(breakdown).reduce((sum, value) => sum + value, 0), breakdown, components };
+    return { cost: Object.values(breakdown).reduce((sum, value) => sum + value, 0), breakdown, components, segments: regions,
+        ...(actual && { packingSegments: actual }) };
 }
 
 function composition(request, result) {
@@ -158,6 +167,7 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
     const preserving = intelligent && request.mode === 'hybrid';
     const adj = normalize(solverTopology, { prepared: full || request.mode === 'incremental' });
     const parts = components([...adj.nodes.values()].filter(item => !item.shape && item.visible !== false).map(item => item.id), adj.adjacency);
+    const segments = unrestricted ? comparisonSegments(adj, parts) : [];
     const tiers = unrestricted && request.settings?.profile === 'auto' ? parts.filter(part => part.length >= 8 && part.length <= 120)
         .flatMap(part => {
             const tier = redundantTier(part.map(id => adj.nodes.get(id)), adj.adjacency);
@@ -169,9 +179,11 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
     if (preserving || (alternatives && plans[0][0] === 'multi-center')) plans.push(['backbone-first', 'backbone']);
     if (intelligent && (alternatives || full)) {
         if (compactEligible) {
-            plans.push(['backbone-first', 'compact']);
-            plans.push(['backbone-first', 'compactAlternate', request.settings.orientation === 'horizontal' ? 'vertical' : 'horizontal']);
-            plans.push(['backbone-first', 'compactRows']);
+            plans.push(['backbone-first', 'segmented']);
+            plans.push(['backbone-first', 'segmentedAlternate', request.settings.orientation === 'horizontal' ? 'vertical' : 'horizontal']);
+            plans.push(['backbone-first', 'redundant']);
+            plans.push(['backbone-first', 'redundantAlternate', request.settings.orientation === 'horizontal' ? 'vertical' : 'horizontal']);
+            plans.push(['backbone-first', 'redundantRows']);
         }
         if (!request.topology.groups?.length && !['grid', 'circle'].includes(request.settings?.profile))
             plans.push(['backbone-first', 'multiCenter', request.settings?.orientation === 'horizontal' ? 'vertical' : 'horizontal']);
@@ -199,12 +211,13 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
             break;
         }
         const settings = { ...request.settings, ...(orientation && { orientation }), strategy, ...(engineering === false && { engineering }),
-            ...(variant.startsWith('compact') && { compact: true, ...(variant === 'compactRows' && { compactStyle: 'rows' }) }),
+            ...(variant.startsWith('segmented') && { segmented: true }),
+            ...(variant.startsWith('redundant') && { redundantGeometry: true, ...(variant === 'redundantRows' && { compactStyle: 'rows' }) }),
             intent: strategy === 'compound-layered' ? 'crossings' : 'balanced' };
         const result = await calculateLayout({ ...request, topology: solverTopology, settings,
             referencePositions: original && Object.fromEntries([...original.nodes].map(([id, node]) => [id, { x: node.x, y: node.y }])),
 
-            onProgress: fraction => onProgress((index + fraction) / plans.length) }, engines);
+            onProgress: fraction => onProgress((index + fraction) / (plans.length + 1)) }, engines);
         if (original) {
             result.metrics.before = originalMetrics;
             if (result.metrics.geometry) {
@@ -239,10 +252,14 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
                     ...(engineering && { engineering: { before: engineering.before, after: engineering.before } }), moved: 0, fixed: moved + fixed, groups, pinned: result.metrics.pinned },
                 strategies: [], detectedTopology: [], warnings: [], diagnostics: { totalMs: 0 } });
             if (!full) preferred = 0;
-            if (unrestricted) candidates[0].quality = engineeringQuality(candidates[0], original || adj, tiers);
+            if (unrestricted) candidates[0].quality = engineeringQuality(candidates[0], original || adj, tiers, topology, segments, request.settings.gap);
         }
         const run = { variant, strategy, orientation: settings.orientation, elapsedMs: result.diagnostics.totalMs, warnings: result.warnings };
-        if (!result.applicable && candidates.length > 1 && !variant.startsWith('compact')) {
+        if (unrestricted && (result.metrics.after.overlaps || Object.keys(result.positions).length !== adj.nodes.size)) {
+            result.applicable = false;
+            result.warnings.push({ code: 'invalid-position' });
+        }
+        if (!result.applicable && candidates.length > 1 && !variant.startsWith('redundant')) {
             evaluated.push({ ...run, reason: 'invalid-geometry' });
             continue;
         }
@@ -255,7 +272,7 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
         if ((full || !hasOriginal) && result.applicable && !preparedReference) preparedReference = result;
         const gain = (full || !hasOriginal) && preparedReference && result.applicable
             ? preparedQualityDelta(preparedReference, result) : qualityDelta(result, request.mode);
-        const quality = unrestricted ? engineeringQuality(result, adj, tiers) : null;
+        const quality = unrestricted && result.applicable ? engineeringQuality(result, adj, tiers, solverTopology, segments, request.settings.gap) : null;
         candidates.push({ ...result, variant, gain, ...(quality && { quality }) });
         evaluated.push({ ...run, candidateIndex: candidates.length - 1 });
         const { before, after } = result.metrics.geometry || result.metrics.scoped || result.metrics;
@@ -270,11 +287,43 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
             preferred = candidates.length - 1;
         }
     }
-    const diagnostics = { engineVersion: '3.0', source: request.source || 'api', mode: request.mode,
+    let compactPacking;
+    if (unrestricted && intelligent && request.settings.profile === 'auto' && preferred >= 0) {
+        const baseline = candidates[preferred];
+        const began = performance.now();
+        compactPacking = compactSegments(adj, solverTopology, baseline, request.settings, segments);
+        const { best, ...audit } = compactPacking;
+        compactPacking = { ...audit, reference: baseline.variant, elapsedMs: performance.now() - began };
+        if (best) {
+            const after = best.next;
+            const moved = Object.entries(best.positions).filter(([id, point]) => !original || original.nodes.get(id).unplaced
+                || Math.hypot(point.x - original.nodes.get(id).x, point.y - original.nodes.get(id).y) > 1e-6).length;
+            if (original) {
+                after.displacement = Object.entries(best.positions).reduce((sum, [id, point]) =>
+                    sum + Math.hypot(point.x - original.nodes.get(id).x, point.y - original.nodes.get(id).y), 0);
+                if (best.geometry) best.geometry.displacement = after.displacement;
+            }
+            const compact = { ...baseline, variant: 'compact', positions: best.positions, routes: best.routes,
+                clearRoutes: topology.edges.filter(edge => edge.manual?.origin === 'layout' && !best.routes[edge.id]).map(edge => edge.id),
+                metrics: { ...baseline.metrics, after, moved, fixed: adj.nodes.size - moved,
+                    ...(best.geometry && { geometry: { before: baseline.metrics.geometry.before, after: best.geometry } }) },
+                diagnostics: { ...baseline.diagnostics, compactPacking: { reference: baseline.variant, saving: best.saving,
+                    internalGeometryDistortion: best.distortion, before: compactPacking.before, after: best.after },
+                    ...(best.routing && { routing: { ...best.routing, routed: Object.keys(best.routes).length } }),
+                    totalMs: baseline.diagnostics.totalMs + compactPacking.elapsedMs } };
+            compact.quality = engineeringQuality(compact, adj, tiers, solverTopology, segments, request.settings.gap);
+            compact.gain = preparedQualityDelta(preparedReference, compact);
+            candidates.push(compact);
+            if (compact.quality.cost < baseline.quality.cost - .0001) preferred = candidates.length - 1;
+        }
+    }
+    onProgress(1);
+    const diagnostics = { engineVersion: '4.0', source: request.source || 'api', mode: request.mode,
         nodes: topology.nodes.filter(item => !item.shape && item.visible !== false).length, physicalLinks: topology.edges?.length || 0,
         connectedComponents: parts.filter(part => part.length > 1).length, isolated: parts.filter(part => part.length === 1).length,
         selectionReason: preferred < 0 ? 'no-applicable-candidate' : full ? 'best-valid-engineered-candidate' : 'quality-and-preservation',
         options: request.settings || {}, redundantTiers: tiers, evaluated,
+        ...(compactPacking && { compactPacking }),
         ...(tiers.length && !compactEligible && { compactSkipped: 'redundant-component-size-budget' }),
         candidates: candidates.map((candidate, index) => ({ variant: candidate.variant, applicable: candidate.applicable,
             quality: candidate.quality, gain: candidate.gain,

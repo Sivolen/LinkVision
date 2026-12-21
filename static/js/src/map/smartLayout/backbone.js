@@ -1,7 +1,7 @@
 import { bodyRectangle, bounds, boxIndex, contains, crosses, rectangle, pack, score, spatialBalance, throughRectangle } from './packing.js';
 import { components, coreNumbers, structuralStats, transitScores } from './topology.js';
 import { arrange, detectProfile } from './strategies.js';
-import { arrangeEngineering } from './engineering.js';
+import { arrangeEngineering, compactRedundant, redundantTier } from './engineering.js';
 
 const weight = edge => 1 + Math.log2(Math.max(1, edge.physical || 1)) + (edge.speed >= 1e10 ? 1 : 0);
 
@@ -107,6 +107,23 @@ export async function planBackbone(blocks, adjacency, routes, rank, options, eng
         const roles = Object.fromEntries(members.filter(item => item.backbone)
             .map(item => [item.id, { role: 'Core', confidence: rank.get(item.id).confidence }]));
         const profile = detectProfile(members, graph, roles);
+        const tier = options.segmented && members.length <= 120 && members.some(item => item.gateway)
+            ? redundantTier(members.map(item => ({ ...item, group: false })), graph) : null;
+        if (tier) {
+            const began = performance.now();
+            const local = compactRedundant(members, graph, tier, { ...options, macro: true, gap: options.groupGap });
+            if (local) {
+                const area = bounds(members.map(block => rectangle(block, local.get(block.id))));
+                if (shelfX && shelfX + area.w > rowWidth) { shelfX = 0; shelfY += shelfHeight + options.groupGap * 2; shelfHeight = 0; }
+                const shift = { x: anchor.x + shelfX - rowWidth / 2 + area.w / 2 - area.x,
+                    y: anchor.y + shelfY + area.h / 2 - area.y };
+                for (const [id, point] of local) points.set(id, translate(point, shift));
+                shelfX += area.w + options.groupGap * 2; shelfHeight = Math.max(shelfHeight, area.h);
+                diagnostics.push({ profile: 'hierarchy', planned: 'segmented redundant tier', actual: 'segmented redundant tier', backbone: true,
+                    members: part, skeleton: tier.roots, placement: 'layered-segments', elapsedMs: performance.now() - began });
+                continue;
+            }
+        }
         const core = members.filter(item => rank.get(item.id).core || item.fixed);
         if (profile === 'ring' || profile === 'leaf-spine') core.splice(0, core.length, ...members);
         const skeleton = new Set(core.map(item => item.id));

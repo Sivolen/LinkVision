@@ -53,8 +53,16 @@ with app.app_context():
         db.session.add(baseline)
         db.session.flush()
         baseline_id = baseline.id
+        groups = {item['id']: Group(map_id=baseline_id, name=item['name'], color=item.get('color') or '#3498db')
+                  for item in real_fixture.get('groups', [])}
+        db.session.add_all(groups.values())
+        db.session.flush()
+        for item in real_fixture.get('groups', []):
+            if item.get('parent') in groups:
+                groups[item['id']].parent = groups[item['parent']]
         nodes = {item['id']: Device(map_id=baseline_id, type_id=dtype.id, name=item['name'],
                  pos_x=item['x'], pos_y=item['y'], monitoring_enabled=False,
+                 group=groups.get(item.get('parent')),
                  ips=[DeviceIP(ip_address=ip_for(index))]) for index, item in enumerate(real_fixture['nodes'], 1)}
         db.session.add_all(nodes.values())
         db.session.flush()

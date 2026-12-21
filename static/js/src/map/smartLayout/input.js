@@ -94,7 +94,7 @@ export function layoutDiagnostic(request, result) {
         const { id, source, target, speed, manual, curve, visible, enabled, service, collapsedProxy } = item;
         return { id, source, target, speed, manual, curve, visible, enabled, service, collapsedProxy };
     };
-    return { version: '3.0', request: { topology: { nodes: request.topology.nodes.map(node),
+    return { version: '4.0', request: { topology: { nodes: request.topology.nodes.map(node),
         groups: (request.topology.groups || []).map(node), edges: request.topology.edges.map(edge) },
         mode: request.mode, source: request.source, scope: request.scope, constraints: request.constraints,
         settings: request.settings, seed: request.seed ?? 42, alternatives: request.alternatives }, result };

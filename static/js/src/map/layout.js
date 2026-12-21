@@ -167,6 +167,13 @@ export function initLayout(cy, prepareState) {
             add(strings.engineIsolated, number.format(d.isolated));
             add(strings.enginePhysicalLinks, number.format(d.physicalLinks));
             if (result.quality) add(strings.engineQuality, number.format(result.quality.cost));
+            if (result.quality?.segments) {
+                const geometry = result.quality.segments;
+                const packing = result.quality.packingSegments || geometry;
+                add(strings.segmentOverlaps, number.format(packing.overlaps));
+                add(strings.segmentClearance, packing.minimumClearance == null ? '—' : number.format(packing.minimumClearance));
+                add(strings.foreignSegments, number.format(geometry.foreignSegmentCrossings));
+            }
             if (d.redundantTiers?.length) add(strings.engineRedundant, number.format(d.redundantTiers.length));
         }
         add(strings.elapsed, `${number.format(result.diagnostics.totalMs)} ms`);
@@ -197,6 +204,9 @@ export function initLayout(cy, prepareState) {
             || metrics.after.edgeNode > metrics.before.edgeNode || metrics.after.edgeLabel > metrics.before.edgeLabel
             || metrics.after.labelOverlaps > metrics.before.labelOverlaps) status = strings.tradeoff;
         const routing = result.diagnostics.routing;
+        if (result.variant === 'compact') status = [status, strings.compactSafe].filter(Boolean).join(' · ');
+        else if (state.engineDiagnostics?.compactPacking && state.engineDiagnostics.compactPacking.reason !== 'accepted'
+            && state.candidates[state.preferred] === result) status = [status, strings.compactRejected].filter(Boolean).join(' · ');
         if (routing && !before && result.applicable) {
             const retained = routing.fallback + (routing.preserved || 0) + routing.manual;
             const summary = `${strings.routingPreview} ${strings.routingCreated} ${routing.routed} · ${strings.routingFallback} ${retained}`;
