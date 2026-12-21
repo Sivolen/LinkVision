@@ -82,7 +82,7 @@ export function canonicalRequest(request) {
 
 /** A replayable diagnostic containing geometry and role hints, without addresses or names. */
 export function layoutDiagnostic(request, result) {
-    const hints = value => String(value || '').match(/(?:^|[^a-zа-я])(core|spine|ядро|border|gateway|router|leaf)(?=[^a-zа-я]|$)/gi)
+    const hints = value => String(value || '').match(/(?:^|[^a-zа-я])(core|spine|ядро|border|gateway|router|leaf|distribution|dist|aggregation|management|mgmt|oob|access)(?=[^a-zа-я]|$)/gi)
         ?.map(token => token.replace(/^[^a-zа-я]+/i, '').toLowerCase()).join(' ') || '';
     const node = item => {
         const { id, parent, x, y, w, h, iconW, iconH, visible, fixed, shape, portal, collapsed, unplaced, coordinateTrusted, group, label, labelW, titleWidth, role } = item;
@@ -94,7 +94,7 @@ export function layoutDiagnostic(request, result) {
         const { id, source, target, speed, manual, curve, visible, enabled, service, collapsedProxy } = item;
         return { id, source, target, speed, manual, curve, visible, enabled, service, collapsedProxy };
     };
-    return { version: '2.0', request: { topology: { nodes: request.topology.nodes.map(node),
+    return { version: '3.0', request: { topology: { nodes: request.topology.nodes.map(node),
         groups: (request.topology.groups || []).map(node), edges: request.topology.edges.map(edge) },
         mode: request.mode, source: request.source, scope: request.scope, constraints: request.constraints,
         settings: request.settings, seed: request.seed ?? 42, alternatives: request.alternatives }, result };

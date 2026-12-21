@@ -1,5 +1,153 @@
-import { bounds, rectangle } from './packing.js';
+import { bounds, rectangle, bodyRectangle, crosses, throughRectangle } from './packing.js';
 import { components } from './topology.js';
+
+// A redundant tier with a sizeable common downstream population can be
+// embedded between its two aligned roots. Keep the attached branches available
+// for subsequent placement instead of turning their gateways into leaf nodes.
+export function redundantTier(items, adjacency) {
+    const ids = items.filter(item => !item.fixed && !item.group && adjacency.get(item.id).size >= 4).map(item => item.id);
+    let best = null;
+    for (const [index, a] of ids.entries()) for (const b of ids.slice(index + 1)) {
+        const neighbors = adjacency.get(a), others = adjacency.get(b);
+        const shared = [...neighbors.keys()].filter(id => others.has(id));
+        const aTransit = [...neighbors.keys()].filter(id => adjacency.get(id).size > 1).length;
+        const bTransit = [...others.keys()].filter(id => adjacency.get(id).size > 1).length;
+        if (shared.length < 4 || shared.length < 0.65 * Math.max(aTransit, bTransit)
+            || !neighbors.has(b) && shared.length < 0.8 * Math.max(neighbors.size, others.size)) continue;
+        if (Math.min(aTransit, bTransit) < 4) continue;
+        const strength = shared.length / Math.max(aTransit, bTransit) * shared.length;
+        if (!best || strength > best.strength) best = { roots: [a, b], shared, strength };
+    }
+    return best;
+}
+
+// Geometry for a mixed redundant component. The pair is aligned and shared
+// descendants share the bisector of the pair, reducing K2,n crossings.
+// Remaining neighbors are placed in measured free angular slots.
+export function compactRedundant(items, adjacency, tier, options) {
+    if (options.orientation === 'horizontal') {
+        const transposed = items.map(item => ({ ...item, w: item.h, h: item.w, iconW: item.iconH, iconH: item.iconW,
+            ...(item.label && { label: { x: item.label.y, y: item.label.x, w: item.label.h, h: item.label.w } }) }));
+        const points = compactRedundant(transposed, adjacency, tier, { ...options, orientation: 'vertical' });
+        return points && new Map([...points].map(([id, at]) => [id, { x: at.y, y: at.x }]));
+    }
+    const byId = new Map(items.map(item => [item.id, item]));
+    const { roots, shared } = tier;
+    const obstacles = (item, point) => [bodyRectangle(item, point), ...(item.label ? [rectangle(item.label,
+        { x: point.x + item.label.x, y: point.y + item.label.y })] : [])];
+    const envelope = (item, point) => rectangle(bounds(obstacles(item, point)), undefined, options.gap / 4);
+    const dimensions = shared.map(id => bounds(obstacles(byId.get(id), { x: 0, y: 0 })));
+    const maxW = Math.max(...dimensions.map(box => box.w));
+    const maxH = Math.max(...dimensions.map(box => box.h));
+    const spacingX = maxW + options.gap;
+    const spacingY = maxH + options.gap;
+    const tierRows = options.compactStyle === 'rows';
+    const pairGap = tierRows ? spacingX * 1.3 : Math.max(spacingX * 2.2, (shared.length - 1) * spacingY * 0.45);
+    const points = new Map([[roots[0], { x: -pairGap / 2, y: 0 }], [roots[1], { x: pairGap / 2, y: 0 }]]);
+    const boxes = new Map(roots.map(id => [id, envelope(byId.get(id), points.get(id))]));
+    const links = [];
+    function add(id, point) {
+        for (const peer of adjacency.get(id).keys()) if (points.has(peer)) links.push([id, peer]);
+        points.set(id, point);
+        boxes.set(id, envelope(byId.get(id), point));
+    }
+    if (adjacency.get(roots[0]).has(roots[1])) links.push(roots);
+    const sorted = shared.slice().sort((a, b) => adjacency.get(b).size - adjacency.get(a).size);
+    // Draw K2,n with its common neighbors on the bisector between the two
+    // roots. The two fans occupy separate half-planes. Busier descendants
+    // occupy the open ends so their own branches can face outwards.
+    if (tierRows) {
+        const rows = [[], []];
+        sorted.forEach((id, index) => rows[index % 2].push(id));
+        rows.forEach((row, side) => row.forEach((id, index) => add(id, {
+            x: (index - (row.length - 1) / 2) * spacingX, y: (side ? 1 : -1) * (maxH + options.levelGap),
+        })));
+    } else {
+        const slots = Array.from({ length: shared.length }, (_, i) => i)
+            .sort((a, b) => Math.abs(b - (shared.length - 1) / 2) - Math.abs(a - (shared.length - 1) / 2));
+        sorted.forEach((id, index) => {
+            let y = (slots[index] - (shared.length - 1) / 2) * spacingY;
+            // Keep the direct peer-to-peer link free of the middle descendant.
+            if (adjacency.get(roots[0]).has(roots[1])) y += (y >= 0 ? 1 : -1) * spacingY / 2;
+            add(id, { x: 0, y });
+        });
+    }
+    const intersects = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+    const scale = Math.max(spacingX, spacingY);
+    function place(item, previous, sharedSlot = false) {
+        const neighbors = [...adjacency.get(item.id).keys()].filter(id => points.has(id));
+        if (!neighbors.length) return false;
+        const center = neighbors.reduce((sum, id) => ({ x: sum.x + points.get(id).x / neighbors.length,
+            y: sum.y + points.get(id).y / neighbors.length }), { x: 0, y: 0 });
+        const currentBounds = bounds([...boxes.values()]);
+        let best = null, cost = Infinity;
+        const test = point => {
+            const box = envelope(item, point);
+            if ([...boxes.values()].some(other => intersects(box, other))) return;
+            let value = 0;
+            const obstruction = (p, q, item, at) => obstacles(item, at).reduce((sum, obstacle, index) =>
+                sum + (throughRectangle(p, q, obstacle) ? index ? 20 : 100 : 0), 0);
+            for (const [a, b] of links) value += obstruction(points.get(a), points.get(b), item, point);
+            for (const id of neighbors) {
+                const at = points.get(id);
+                value += Math.hypot(point.x - at.x, point.y - at.y) / scale;
+                for (const peer of boxes.keys()) if (peer !== id) value += obstruction(point, at, byId.get(peer), points.get(peer));
+                for (const [a, b] of links) if (a !== id && b !== id && crosses(point, at, points.get(a), points.get(b))) value += 6;
+            }
+            const area = bounds([...boxes.values(), box]);
+            value += 1.3 * (area.w * area.h - currentBounds.w * currentBounds.h) / (scale * scale * Math.sqrt(items.length));
+            if (sharedSlot) value += 2 * Math.hypot(point.x - previous.x, point.y - previous.y) / scale;
+            if (value < cost) { best = point; cost = value; }
+        };
+        const fan = adjacency.get(item.id).size === 1 ? [...adjacency.get(neighbors[0]).keys()]
+            .filter(id => adjacency.get(id).size === 1) : [];
+        // A large fan needs angular capacity before its first terminal is
+        // placed. Near-centre placements would block subsequent spokes.
+        const circumference = fan.reduce((sum, id) => {
+            const box = bounds(obstacles(byId.get(id), { x: 0, y: 0 }));
+            return sum + Math.hypot(box.w, box.h) + options.gap;
+        }, 0);
+        const firstRing = fan.length >= 6 ? Math.max(1, Math.ceil(circumference / (2 * Math.PI * scale * 0.4))) : 1;
+        if (previous) test(previous);
+        if (sharedSlot) {
+            for (let x = -3; x <= 3; x++) for (let y = -2; y <= 2; y++) {
+                test({ x: previous.x + x * spacingX / 8, y: previous.y + y * spacingY / 8 });
+            }
+        } else {
+            for (let ring = firstRing; ring <= Math.max(13, firstRing + 6); ring++) {
+                const radius = ring * scale * 0.4;
+                for (let slot = 0; slot < 48; slot++) {
+                    const angle = slot * Math.PI / 24;
+                    test({ x: center.x + radius * Math.cos(angle), y: center.y + radius * Math.sin(angle) });
+                }
+            }
+        }
+        if (!best) return false;
+        add(item.id, best);
+        return true;
+    }
+    const remaining = items.filter(item => !points.has(item.id));
+    while (remaining.length) {
+        remaining.sort((a, b) => {
+            const placed = item => [...adjacency.get(item.id).keys()].filter(peer => points.has(peer)).length;
+            const aPlaced = placed(a), bPlaced = placed(b);
+            return Number(bPlaced > 0) - Number(aPlaced > 0) || adjacency.get(b.id).size - adjacency.get(a.id).size || bPlaced - aPlaced
+                || b.w * b.h - a.w * a.h;
+        });
+        if (!place(remaining.shift())) return null;
+    }
+    // Later branches may have consumed the angular corridor of an earlier
+    // terminal. Revisit terminals with the completed graph as obstacles.
+    const movable = items.filter(item => adjacency.get(item.id).size === 1 || shared.includes(item.id) && adjacency.get(item.id).size === 2);
+    for (const item of movable) {
+        const previous = points.get(item.id);
+        points.delete(item.id);
+        boxes.delete(item.id);
+        for (let i = links.length - 1; i >= 0; i--) if (links[i].includes(item.id)) links.splice(i, 1);
+        if (!place(item, previous, shared.includes(item.id))) add(item.id, previous);
+    }
+    return points;
+}
 
 // Geometry operates on measured footprints (including cards), with the
 // orientation changing the axes rather than rotating the artwork.

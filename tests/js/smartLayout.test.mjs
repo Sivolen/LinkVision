@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { calculateLayout, layoutPreparedTopology } from '../../static/js/src/map/smartLayout/calculate.js';
 import { components, coreNumbers, networkRoles, normalize, structuralStats } from '../../static/js/src/map/smartLayout/topology.js';
 import { detectProfile } from '../../static/js/src/map/smartLayout/strategies.js';
@@ -15,6 +16,51 @@ const hierarchy = createHierarchy(new ELK());
 const node = (id, x = 0, y = 0, props = {}) => ({ id, x, y, w: 40, h: 36, ...props });
 const graph = (nodes, pairs, groups = []) => ({ nodes, groups, edges: pairs.map(([source, target], id) => ({ id, source, target })) });
 const run = (topology, request = {}) => calculateLayout({ topology, mode: 'full', ...request }, { hierarchy, mesh });
+
+test('anonymized exported topology preserves its redundant tier and all physical links across both adapters', async () => {
+    const topology = JSON.parse(readFileSync(new URL('./fixtures/realTopology132.json', import.meta.url)));
+    const before = JSON.stringify(topology);
+    const normalized = normalize(topology);
+    const parts = components([...normalized.nodes.keys()], normalized.adjacency).sort((a, b) => b.length - a.length);
+    assert.deepEqual(parts.filter(part => part.length > 1).map(part => part.length), [49, 4, 2, 2]);
+    assert.equal(parts.filter(part => part.length === 1).length, 75);
+    assert.equal(normalized.pairs.length, 65);
+    assert.equal(topology.edges.length, 73);
+    const request = { topology, mode: 'full', settings: {}, seed: 42, source: 'map', diagnostic: true };
+    const result = await generateCandidates(request, true, { hierarchy, mesh });
+    const selected = result.candidates[result.preferred];
+    assert.notEqual(selected.variant, 'original');
+    assert.ok(selected.applicable);
+    assert.equal(Object.keys(selected.positions).length, 132);
+    assert.equal(selected.metrics.after.overlaps, 0);
+    assert.equal(selected.metrics.after.labelOverlaps, 0);
+    assert.equal(selected.metrics.after.deviceLabelOverlaps, 0);
+    assert.equal(selected.metrics.after.edgeNode, 0);
+    assert.equal(selected.metrics.after.physicalLinks, 73);
+    assert.ok(selected.metrics.after.physicalLength >= selected.metrics.after.length);
+    assert.ok(selected.metrics.after.crossings < result.candidates[0].metrics.after.crossings);
+    assert.ok(selected.quality.cost < result.candidates[0].quality.cost);
+    assert.ok(result.diagnostics.redundantTiers.some(tier => tier.shared.length === 11));
+    const geometry = part => {
+        const boxes = part.map(id => {
+            const item = normalized.nodes.get(id), point = selected.positions[id];
+            return rectangle({ w: Math.max(item.w, item.label.w), h: item.h + item.label.h }, point);
+        });
+        return { x1: Math.min(...boxes.map(box => box.x1)), x2: Math.max(...boxes.map(box => box.x2)),
+            y1: Math.min(...boxes.map(box => box.y1)), y2: Math.max(...boxes.map(box => box.y2)) };
+    };
+    const blocks = [...parts.filter(part => part.length > 1), parts.filter(part => part.length === 1).flat()].map(geometry);
+    for (const [index, a] of blocks.entries()) for (const b of blocks.slice(index + 1)) {
+        assert.ok(a.x2 <= b.x1 || b.x2 <= a.x1 || a.y2 <= b.y1 || b.y2 <= a.y1, 'independent components overlap');
+    }
+    const draft = { ...topology, nodes: topology.nodes.map(({ x, y, ...item }) => item) };
+    const discovery = await generateCandidates({ ...request, topology: draft, source: 'discovery' }, true, { hierarchy, mesh });
+    const candidate = discovery.candidates[discovery.preferred];
+    assert.equal(candidate.variant, selected.variant);
+    assert.deepEqual(candidate.positions, selected.positions);
+    assert.deepEqual(candidate.routes || {}, selected.routes || {});
+    assert.equal(JSON.stringify(topology), before);
+});
 
 test('orthogonal preview detours around an unrelated group and preserves hand-routed links', () => {
     const topology = graph([node('a', 0, 0), node('b', 280, 0)],

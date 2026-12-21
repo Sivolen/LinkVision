@@ -22,8 +22,9 @@ const synthetic = { nodes: Array.from({ length: 125 }, (_, i) => layoutDevice({
 })), groups: [], edges: [{ source: 'n0', target: 'n1' }] };
 for (let i = 2; i < 28; i++) synthetic.edges.push({ source: i < 22 ? 'n0' : 'n1', target: 'n' + i });
 for (let i = 28; i < 38; i += 2) synthetic.edges.push({ source: 'n' + i, target: 'n' + (i + 1) });
-const cases = [['synthetic-125', synthetic], ['reference', referenceData], ['reference-ungrouped', ungrouped],
-    ...[100, 400, 1000].map(size => ['prepared-' + size, { ...zeroStateTopology(size), groups: [] }])];
+const cases = [['synthetic-125', synthetic], ['reference', referenceData],
+    ...(referenceData.groups?.length ? [['reference-ungrouped', ungrouped]] : []),
+    ...[50, 100, 400, 1000].map(size => ['prepared-' + size, { ...zeroStateTopology(size), groups: [] }])];
 const dense = { ...zeroStateTopology(1000), groups: [] };
 for (let i = 0; i < 1000; i++) for (const span of [7, 13]) dense.edges.push({ source: 'node-' + i, target: 'node-' + ((i + span) % 1000) });
 cases.push(['dense-1000', dense]);
@@ -38,7 +39,7 @@ for (const [name, raw] of cases) {
     const afterStarted = performance.now();
     const after = await generateCandidates(request, true, engines);
     const afterMs = Math.round(performance.now() - afterStarted);
-    const previous = before.candidates.find(candidate => candidate.variant !== 'original' && candidate.applicable);
+    const previous = before.candidates[before.preferred];
     const engineering = after.candidates[after.preferred];
     const summarize = result => {
         if (!result) return null;

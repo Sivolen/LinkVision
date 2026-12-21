@@ -4,13 +4,18 @@ import { resolve, join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 const [browser, output, python = '../../.venv/Scripts/python.exe'] = process.argv.slice(2);
 if (!browser || !output) throw Error('Provide Chromium browser executable and output directory');
-const size = Number(process.argv[5] || 8), probes = size === 8 ? 9 : size, expectedLinks = size === 8 ? 7 : size * 2;
+const fixtureArg = process.argv.find(arg => arg.startsWith('--fixture='));
+const workerArg = process.argv.find(arg => arg.startsWith('--worker='));
+const fixture = fixtureArg ? JSON.parse(await readFile(fixtureArg.slice('--fixture='.length), 'utf8')) : null;
+const size = fixture?.nodes.length || Number(process.argv[5] || 8), probes = size === 8 ? 9 : size,
+    expectedLinks = fixture?.edges.length || (size === 8 ? 7 : size * 2);
 const dense = process.argv.includes('--dense-map');
 const measurements = {};
 const out = resolve(output); await mkdir(out, { recursive: true });
 const lab = await mkdtemp(join(out, 'lab-'));
 const profile = await mkdtemp(join(tmpdir(), 'linkvision-discovery-test-'));
-const server = spawn(python, ['scripts/network_discovery_lab.py', lab, String(size), ...(dense ? ['--dense-map'] : [])], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+const server = spawn(python, ['scripts/network_discovery_lab.py', lab, String(size), ...(dense ? ['--dense-map'] : []),
+    ...[fixtureArg, workerArg].filter(Boolean)], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 let serverErrors = ''; server.stderr.on('data', chunk => { serverErrors = (serverErrors + chunk).slice(-20000); });
 let child, socket;
 const deadline = setTimeout(() => { child?.kill(); server.kill(); socket?.close(); console.error('Browser deadline exceeded'); process.exit(1); }, 300000);
@@ -26,7 +31,7 @@ try {
     socket = new WebSocket(target.webSocketDebuggerUrl.replace('localhost', '127.0.0.1'));
     await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(Error('CDP connection timeout')), 10000); socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true }); socket.addEventListener('error', () => reject(Error('CDP connection failed')), { once: true }); });
     let next = 0; const pending = new Map();
-    socket.addEventListener('message', event => { const data = JSON.parse(event.data); if (data.id) { const p = pending.get(data.id); pending.delete(data.id); data.error ? p.reject(Error(data.error.message)) : p.resolve(data.result); } else if (data.method === 'Runtime.exceptionThrown') errors.push(data.params.exceptionDetails.text + ': ' + data.params.exceptionDetails.exception?.description); });
+    socket.addEventListener('message', event => { const data = JSON.parse(event.data); if (data.id) { const p = pending.get(data.id); if (!p) return; pending.delete(data.id); data.error ? p.reject(Error(data.error.message)) : p.resolve(data.result); } else if (data.method === 'Runtime.exceptionThrown') errors.push(data.params.exceptionDetails.text + ': ' + data.params.exceptionDetails.exception?.description); });
     const cdp = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; setTimeout(() => { if (pending.delete(id)) reject(Error('CDP timeout: ' + method)); }, 15000).unref(); pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
     const evaluate = async expression => { const result = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description); return result.result.value; };
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
@@ -40,7 +45,11 @@ try {
             postMessage(data, ...rest) {
                 if (data.source === 'map' || data.source === 'discovery') {
                     this.addEventListener('message', ({ data: result }) => {
-                        if (result.report) sessionStorage.setItem('ule-test-' + data.source, JSON.stringify(result.report));
+                        if (result.report) {
+                            sessionStorage.setItem('ule-test-' + data.source, JSON.stringify(result.report));
+                            sessionStorage.setItem('ule-test-positions-' + data.source,
+                                JSON.stringify(result.candidates.map(candidate => candidate.positions)));
+                        }
                     });
                 }
                 return super.postMessage(data, ...rest);
@@ -241,7 +250,7 @@ try {
         const sizes = await evaluate(`Promise.all(['', '?view=review'].map(async query =>
             (await (await fetch('/api/network-discovery/jobs/' + ${JSON.stringify(jobs[0].id)} + query)).text()).length))`);
         [measurements.fullResultSize, measurements.reviewResultSize] = sizes;
-        if (sizes[1] > sizes[0] / 2) throw Error('Review response retained bulk discovery data');
+        if (sizes[1] > sizes[0] / (fixture ? 1 : 2)) throw Error('Review response retained bulk discovery data');
         checks.push('review loads a compact result without full interface walks or raw evidence');
         await click('[data-network-pages="devices"] button:last-child');
         const page = await evaluate("document.querySelector('[data-network-pages=devices] span').textContent");
@@ -387,10 +396,77 @@ try {
         throw Error('Unified layout graph differs after import');
     if (JSON.stringify(geometry(first)) !== JSON.stringify(geometry(second)))
         throw Error('Unified layout geometry differs after import');
+    if (!mapReport.request.topology.nodes.every(node => {
+        const at = first.positions[node.id];
+        return at && Math.hypot(node.x - at.x, node.y - at.y) < 1e-6;
+    })) throw Error('Imported coordinates differ from the Discovery preview');
     checks.push('actual Discovery and editor full-layout graph, algorithms, positions, routes and quality are equivalent');
     await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 0"));
     await bothThemes('ule-existing-preview');
     await click('#smartLayoutDialog [data-layout=close]');
+    if (fixture) {
+        // The saved baseline map uses the exported coordinates. Exercise the
+        // real editor, persistence and undo/redo on an isolated lab database.
+        await cdp('Page.navigate', { url: `http://127.0.0.1:${ready.port}/map/${ready.baseline_id}` });
+        await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes().length === ${size}`));
+        const positions = () => evaluate("JSON.stringify(cy.nodes().map(n => [n.id(), n.position().x, n.position().y]).sort((a,b)=>a[0].localeCompare(b[0])))");
+        const original = await positions();
+        await evaluate('void cy.fit(undefined,70)');
+        await bothThemes('real-baseline');
+        await evaluate('void cy.zoom(0.18); void cy.center()');
+        await image('real-baseline-equal');
+        await evaluate(observeLayout);
+        await evaluate("sessionStorage.removeItem('ule-test-positions-map')");
+        await click('#smartLayoutOpen');
+        await until(() => evaluate("document.querySelector('#smartLayoutDialog').open"));
+        await evaluate(`(() => {
+            const dialog = document.querySelector('#smartLayoutDialog');
+            dialog.querySelector('[data-layout="mode"]').value = 'full';
+            dialog.querySelector('[data-layout="alternatives"]').checked = true;
+            dialog.querySelector('[data-layout="mode"]').dispatchEvent(new Event('change', { bubbles: true }));
+            dialog.querySelector('[data-layout="calculate"]').click();
+        })()`);
+        await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 1"), 60000);
+        await until(() => evaluate("!!sessionStorage.getItem('ule-test-positions-map')"), 60000);
+        await bothThemes('real-layout-preview');
+        if (await positions() !== original) throw Error('Real preview changed the baseline');
+        const advertised = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-positions-map'))[Number(document.querySelector('[data-layout=variants]').value)]");
+        await click('#smartLayoutDialog [data-layout=apply]');
+        await until(() => evaluate("!document.querySelector('#smartLayoutDialog').open"));
+        const applied = await positions();
+        if (applied === original) throw Error('Real layout did not move devices');
+        await writeFile(join(out, 'geometry-apply.json'), JSON.stringify({ advertised, applied: JSON.parse(applied) }, null, 2));
+        for (const [id, x, y] of JSON.parse(applied)) {
+            const at = advertised[id];
+            if (!at || Math.hypot(at.x - x, at.y - y) > 1e-6) throw Error(`Applied coordinates differ from Smart Layout preview for ${id}`);
+        }
+        await evaluate('void cy.fit(undefined,70)');
+        await bothThemes('real-applied');
+        await evaluate('void cy.zoom(0.18); void cy.center()');
+        await image('real-applied-equal');
+        await evaluate(`(() => {
+            const main = cy.elements().components().sort((a,b) => b.nodes().length - a.nodes().length)[0];
+            cy.fit(main, 70);
+        })()`);
+        await bothThemes('real-main');
+        await evaluate(`(() => {
+            const hub = cy.nodes().sort((a,b) => b.neighborhood('node').length - a.neighborhood('node').length)[0];
+            cy.zoom(0.65); cy.center(hub);
+        })()`);
+        await bothThemes('real-star-detail');
+        await evaluate('window.undo()');
+        if (await positions() !== original) throw Error('Undo did not restore exported coordinates');
+        await evaluate('window.redo()');
+        if (await positions() !== applied) throw Error('Redo did not restore calculated coordinates');
+        await cdp('Page.reload');
+        await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes().length === ${size}`));
+        if (await positions() !== applied) throw Error('Reloaded map differs from applied coordinates');
+        const exported = await evaluate(`fetch('/api/map/${ready.baseline_id}/export').then(r=>r.json())`);
+        if (exported.devices?.length !== size || exported.links?.length !== expectedLinks) throw Error('Real map export lost devices or links');
+        await evaluate('void cy.fit(undefined,70)');
+        await bothThemes('real-reopened');
+        checks.push('exported real topology preview, apply, undo, redo, reload and map export preserve devices and all physical links');
+    }
 
     if (size === 8) {
         await evaluate("window.dispatchEvent(new CustomEvent('linkvision:inspect-device', {detail:{node:cy.nodes().filter(n=>n.data('name')==='CORE').first()}}))");

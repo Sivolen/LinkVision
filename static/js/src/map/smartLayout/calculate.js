@@ -4,7 +4,7 @@ import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, sc
 import { extractBackbone, orientGroups, placeBackbone, planBackbone } from './backbone.js';
 import { placeIncremental, refineCorridors, refineCrossings } from './refinement.js';
 import { routeDiagram } from './routing.js';
-import { engineeringProfile, arrangeEngineering, measureEngineering, assignEngineeringRoles } from './engineering.js';
+import { engineeringProfile, arrangeEngineering, measureEngineering, assignEngineeringRoles, redundantTier, compactRedundant } from './engineering.js';
 
 const profiles = ['auto', 'leaf-spine', 'hierarchy', 'ring', 'hub', 'mesh', 'cluster', 'grid', 'circle'];
 const modes = ['preserve', 'hybrid', 'full', 'incremental'];
@@ -26,6 +26,8 @@ function optionsFrom(settings, seed, mode) {
         strategy: permitted.includes(settings.strategy) ? settings.strategy : mode === 'hybrid' ? 'structure' : 'backbone-first',
         audit: settings.audit === true,
         engineering: settings.engineering !== false && ['hybrid', 'full'].includes(mode),
+        compact: settings.compact === true,
+        compactStyle: settings.compactStyle,
     };
 }
 
@@ -100,6 +102,14 @@ function packComponents(blocks, adjacency, points, gap, isolates) {
     const maxWidth = Math.max(...parts.map(part => part.area.w));
     const total = parts.reduce((sum, part) => sum + (part.area.w + gap) * (part.area.h + gap), 0);
     let best, bestCost = Infinity;
+    const evaluate = (result, boxes) => {
+        const area = bounds(boxes);
+        const ratio = area.w / area.h;
+        // Prefer balanced landscape maps for a viewport, while allowing a
+        // portrait map when its actual area is substantially smaller.
+        const cost = area.w * area.h * (1 + 0.65 * Math.abs(Math.log(ratio / 1.35)));
+        if (cost < bestCost) { bestCost = cost; best = result; }
+    };
     for (const target of [maxWidth, ...[0.85, 1.1, 1.4, 1.8].map(ratio => Math.max(maxWidth, Math.sqrt(total) * ratio))]) {
         const result = new Map(), boxes = [];
         let x = 0, y = 0, rowHeight = 0;
@@ -112,10 +122,33 @@ function packComponents(blocks, adjacency, points, gap, isolates) {
             boxes.push(rectangle(area, { x: x + area.w / 2, y: y + area.h / 2 }));
             x += area.w + gap; rowHeight = Math.max(rowHeight, area.h);
         }
-        const area = bounds(boxes);
-        const aspect = Math.max(area.w / area.h, area.h / area.w);
-        const cost = area.w * area.h * (1 + Math.max(0, Math.log(aspect / 1.6)));
-        if (cost < bestCost) { bestCost = cost; best = result; }
+        evaluate(result, boxes);
+    }
+    // Main component and its smaller neighbors form one region. Try putting
+    // the separate isolate grid to the right or below that entire region.
+    const connected = parts.filter(part => !part.isolated), disconnected = parts.filter(part => part.isolated);
+    if (connected.length && disconnected.length === 1) {
+        const [main, ...minor] = connected;
+        for (const minorBelow of [true, false]) for (const isolatesBelow of [true, false]) {
+            const result = new Map(), boxes = [];
+            const place = (part, x, y) => {
+                const { area, members } = part;
+                for (const block of members) {
+                    const at = points.get(block.id);
+                    result.set(block.id, { x: at.x + x + area.w / 2 - area.x, y: at.y + y + area.h / 2 - area.y });
+                }
+                boxes.push(rectangle(area, { x: x + area.w / 2, y: y + area.h / 2 }));
+            };
+            place(main, 0, 0);
+            let offset = 0;
+            for (const part of minor) {
+                place(part, minorBelow ? offset : main.area.w + gap, minorBelow ? main.area.h + gap : offset);
+                offset += (minorBelow ? part.area.w : part.area.h) + gap;
+            }
+            const connectedArea = bounds(boxes);
+            place(disconnected[0], isolatesBelow ? 0 : connectedArea.w + gap, isolatesBelow ? connectedArea.h + gap : 0);
+            evaluate(result, boxes);
+        }
     }
     return best;
 }
@@ -166,6 +199,9 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         const profile = isolates.has(part[0]) ? 'grid' : options.profile === 'auto' || options.profile === 'cluster'
             ? detectProfile(members, local, roles) : options.profile;
         let engineering = !isolates.has(part[0]) && inferEngineering(members, local, profile);
+        const redundant = options.compact && !parent && options.engineering && members.length <= 120
+            && profile !== 'leaf-spine' && !members.some(item => item.fixed || item.group)
+            ? redundantTier(members, local) : null;
         // A tree of access switches can contain large local stars. Reserve
         // those fanout footprints as blocks rather than creating a single
         // exceptionally wide terminal tier.
@@ -201,14 +237,14 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 communitiesInPart = rings;
             }
         }
-        if (!engineering && !communitiesInPart.length && cluster && !zero) {
+        if (!redundant && !engineering && !communitiesInPart.length && cluster && !zero) {
             communitiesInPart = communities(communityIds, local, roles).filter(group => group.length >= 3);
         }
         options.timings.clusteringMs += performance.now() - clusteringStarted;
         const claimed = new Set(communitiesInPart.flat());
         let units = communitiesInPart.length
             ? [...communitiesInPart, ...part.filter(id => !claimed.has(id)).map(id => [id])] : [part];
-        if (!engineering && profile !== 'grid' && zero && (options.engineering || !communitiesInPart.length)) {
+        if (!redundant && !engineering && profile !== 'grid' && zero && (options.engineering || !communitiesInPart.length)) {
             const aligned = new Map();
             // Access switches with several terminal neighbors must keep
             // their fanout as a local geometric block. A transit switch may
@@ -262,13 +298,29 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 const { x, y, w, h } = item.label;
                 return { ...item, w: Math.max(item.w, 2 * Math.abs(x) + w), h: Math.max(item.h, 2 * Math.abs(y) + h) };
             });
-            let points = specification && arrangeEngineering(footprint, subgraph, specification, options);
+            const compactPoints = redundant && units.length === 1 && compactRedundant(group, subgraph, redundant, options);
+            const isolateGrid = isolates.has(part[0]);
+            const gridPoints = isolateGrid && (() => {
+                const width = Math.max(...footprint.map(item => item.w)) + options.gap;
+                const height = Math.max(...footprint.map(item => item.h)) + options.levelGap;
+                const columns = Math.max(1, Math.ceil(Math.sqrt(footprint.length * height / width)));
+                return new Map(footprint.map((item, index) => [item.id, { x: index % columns * width,
+                    y: Math.floor(index / columns) * height }]));
+            })();
+            let points = compactPoints || gridPoints || specification && arrangeEngineering(footprint, subgraph, specification, options);
             if (specification) options.engineeringPlans.push({ scope: parent?.id ?? null, items: footprint, adjacency: subgraph, specification, options: {
                 gap: options.gap, orientation: options.orientation,
             } });
             if (points) {
-                engineRun.actual = specification.profile;
+                engineRun.actual = compactPoints ? 'compact-redundant' : gridPoints ? 'grid' : specification.profile;
                 engineRun.engineering = true;
+                if (compactPoints) {
+                    engineRun.redundantTier = redundant;
+                    for (const id of redundant.roots) {
+                        if (!byId.get(id).role && !['Core', 'Spine', 'Border'].includes(roles[id]?.role))
+                            roles[id] = { role: 'Distribution', confidence: 0.85 };
+                    }
+                }
             } else {
                 points = await arrange(footprint, subgraph, chosenProfile, roles, { ...options, engineRun }, engines);
                 if (specification) engineRun.engineering = true;
@@ -297,7 +349,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             const block = { ...geometry, ...center, id: `block:${blocks.length}`, points, geometry, group, fixed: !!anchored.length,
                 backbone: group.some(item => item.backboneNodes?.length || ['Core', 'Spine', 'Border'].includes(roles[item.id]?.role)
                     && roles[item.id].confidence >= 0.65 || zero && zero.backbone.has(item.id)) };
-            if (!anchored.length && !engineRun.fallback && (specification || profile === 'grid' && isolates.has(part[0])
+            if (!anchored.length && !engineRun.fallback && (compactPoints || specification || profile === 'grid' && isolates.has(part[0])
                 || options.strategy === 'backbone-first' && ['ring', 'leaf-spine'].includes(strategy))) {
                 for (const item of group) structural.add(item.id);
             }

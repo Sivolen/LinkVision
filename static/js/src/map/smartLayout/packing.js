@@ -247,7 +247,7 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
     let length = 0, maxLength = 0, bends = 0, externalLength = 0, externalDiagonal = 0, externalCount = 0, gatewayDepth = 0, gatewayCount = 0;
     const edges = (physical?.edges || graph.pairs).filter(edge => graph.nodes.has(edge.source) && graph.nodes.has(edge.target)
         && graph.nodes.get(edge.source).visible !== false && graph.nodes.get(edge.target).visible !== false);
-    const lines = edges.map(({ id, source, target, route }) => {
+    const lines = edges.map(({ id, source, target, route, physical: multiplicity }) => {
         const a = graph.nodes.get(source), b = graph.nodes.get(target);
         const p = current(a), q = current(b);
         const path = physical?.routes?.[id];
@@ -278,7 +278,7 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
                 }
             }
         }
-        return { source, target, segments, external, distance, affected };
+        return { source, target, segments, external, distance, affected, multiplicity: physical ? 1 : multiplicity || 1 };
     });
     const visibleIds = new Set(visible.map(item => item.id));
     const visibleAdj = new Map(visible.map(item => [item.id,
@@ -293,7 +293,7 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
         componentArea += box.w * box.h;
         connectedCount += ids.length;
         const record = { devices: ids.length, aspect, area: box.w * box.h, crossings: 0, edgeNode: 0, edgeLabel: 0,
-            edgeForeignGroup: 0, length: 0, maxLength: 0, bends: 0 };
+            edgeForeignGroup: 0, length: 0, maxLength: 0, bends: 0, links: 0, lengths: [] };
         for (const id of ids) componentFor.set(id, record);
         return record;
     });
@@ -301,15 +301,20 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
     let crossings = 0, tested = 0, externalCrossings = 0, externalTested = 0, localCrossings = 0;
     let edgeNode = 0, edgeLabel = 0, edgeForeignGroup = 0, inspectedEdges = 0, lengthVariance = 0;
     const affectedCount = lines.filter(line => line.affected).length;
+    let physicalLinks = 0, physicalLength = 0;
     const mean = length / Math.max(1, affectedCount);
     const inspectStride = Math.max(1, Math.ceil(lines.length / 900));
     for (let i = 0; i < lines.length; i++) {
         const a = lines[i];
         const component = componentFor.get(a.source);
         if (a.affected) {
+            physicalLinks += a.multiplicity;
+            physicalLength += a.distance * a.multiplicity;
             lengthVariance += (a.distance - mean) ** 2;
             if (component) {
+                component.links++;
                 component.length += a.distance;
+                component.lengths.push(a.distance);
                 component.maxLength = Math.max(component.maxLength, a.distance);
                 component.bends += Math.max(0, a.segments.length - 1);
             }
@@ -360,12 +365,21 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
     }, 0) / Math.max(1, activeGroups.length);
     const occupiedArea = layoutBoxes.reduce((sum, box) => sum + (box.x2 - box.x1) * (box.y2 - box.y1), 0);
     const emptySpace = Math.max(0, 1 - occupiedArea / Math.max(1, area.w * area.h));
+    const percentile = values => {
+        const ordered = values.sort((a, b) => a - b);
+        return ordered.length ? ordered[Math.ceil(ordered.length * 0.95) - 1] : 0;
+    };
+    for (const component of componentGeometry) {
+        component.p95Length = percentile(component.lengths);
+        delete component.lengths;
+    }
+    const p95Length = percentile(lines.filter(line => line.affected).map(line => line.distance));
     return { overlaps, fixedOverlaps, labelOverlaps, deviceLabelOverlaps, groupOverlaps, boundary,
         crossings, localCrossings, crossingRate: tested ? crossings / tested : 0, tested, exact,
         externalCrossings, externalTested, edgeNode, edgeLabel, edgeForeignGroup, inspectedEdges, externalDiagonal,
         externalAverage: externalLength / Math.max(1, externalCount), gatewayDepth: gatewayDepth / Math.max(1, gatewayCount), groupAspect,
         balance: spatialBalance(layoutBoxes, area),
-        length, maxLength, bends, connectedAspect, connectedCount, componentArea, componentGeometry, emptySpace, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,
+        length, maxLength, p95Length, physicalLinks, physicalLength, bends, connectedAspect, connectedCount, componentArea, componentGeometry, emptySpace, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,
         aspect: Math.max(area.w / area.h, area.h / area.w),
         spread: mean > 0 ? Math.sqrt(lengthVariance / affectedCount) / mean : 0 };
 }

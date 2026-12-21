@@ -126,6 +126,7 @@ export function coreNumbers(adjacency) {
 
 export function networkRoles(graph, zones = new Map()) {
     const transit = transitScores(graph.adjacency);
+    const cores = coreNumbers(graph.adjacency);
     const max = Math.max(1, ...transit.values());
     const roles = Object.create(null);
     for (const [id, item] of graph.nodes) {
@@ -135,12 +136,17 @@ export function networkRoles(graph, zones = new Map()) {
         const degree = neighbors.size, through = transit.get(id) / max;
         const hint = [item.type, item.name, item.hostname].filter(Boolean).join(' ').toLowerCase();
         const speed = Math.max(0, ...[...neighbors.values()].map(edge => edge.speed));
+        const infrastructure = [...neighbors.keys()].filter(peer => graph.adjacency.get(peer).size > 1).length;
         let role = 'Unknown', confidence = 0.25;
-        if (degree <= 1) [role, confidence] = ['Endpoint', degree ? 0.85 : 0.5];
+        if (/\b(management|mgmt|oob)\b/.test(hint) && degree <= 2) [role, confidence] = ['Management', 0.7];
+        else if (degree <= 1) [role, confidence] = ['Endpoint', degree ? 0.85 : 0.5];
+        else if (infrastructure >= 2 && /\bcore\b/.test(hint) && (cores.get(id) >= 2 || through > 0.15))
+            [role, confidence] = ['Core', 0.83];
         else if (outside >= 2 && through > 0.2) [role, confidence] = ['Core', speed >= 1e10 ? 0.9 : 0.78];
         else if (degree >= 3 && /\bspine\b/.test(hint)) [role, confidence] = ['Spine', 0.67];
         else if (/\b(border|gateway|router)\b/.test(hint)) [role, confidence] = [outside ? 'Border' : 'Gateway', 0.62];
         else if (degree >= 2 && /\bleaf\b/.test(hint)) [role, confidence] = ['Leaf', 0.67];
+        else if (infrastructure >= 2 && /\b(distribution|dist|aggregation)\b/.test(hint)) [role, confidence] = ['Distribution', 0.72];
         else if (outside && through > 0.08) [role, confidence] = ['Distribution', 0.65];
         else if (degree >= 8 && [...neighbors.keys()].filter(peer => graph.adjacency.get(peer).size === 1).length >= degree / 2) {
             [role, confidence] = ['Hub', 0.83];

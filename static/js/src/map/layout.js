@@ -153,7 +153,7 @@ export function initLayout(cy, prepareState) {
                 add(strings[label], number.format(engineering.before[key]) + ' → ' + number.format(engineering.after[key]));
             }
         }
-        for (const metric of ['maxLength', 'bends', 'connectedAspect', 'emptySpace']) {
+        for (const metric of ['maxLength', 'p95Length', 'physicalLength', 'bends', 'connectedAspect', 'emptySpace']) {
             if (Number.isFinite(metrics.after[metric])) add(strings[metric], number.format(metrics.before[metric]) + ' → ' + number.format(metrics.after[metric]));
         }
         const dimensions = part => `${number.format(part.width)} × ${number.format(part.height)}`;
@@ -166,6 +166,8 @@ export function initLayout(cy, prepareState) {
             add(strings.engineComponents, number.format(d.connectedComponents));
             add(strings.engineIsolated, number.format(d.isolated));
             add(strings.enginePhysicalLinks, number.format(d.physicalLinks));
+            if (result.quality) add(strings.engineQuality, number.format(result.quality.cost));
+            if (d.redundantTiers?.length) add(strings.engineRedundant, number.format(d.redundantTiers.length));
         }
         add(strings.elapsed, `${number.format(result.diagnostics.totalMs)} ms`);
         add(strings.profiles, result.detectedTopology.map(profile =>
@@ -187,6 +189,8 @@ export function initLayout(cy, prepareState) {
         else if (result.variant === 'original' && state.preferred === 0) status = strings.originalRecommended;
         else if (!result.metrics.moved) status = strings.noMovement;
         else if (state.mode === 'incremental') status = strings.incrementalRecommendation;
+        else if (state.mode === 'full' && result.quality && state.candidates[0].variant === 'original'
+            && result.quality.cost > state.candidates[0].quality.cost) status = strings.originalBetter;
         else if (metrics.after.edgeForeignGroup > metrics.before.edgeForeignGroup)
             status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
         else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate

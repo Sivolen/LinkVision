@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cryptography.fernet import Fernet
-from flask import redirect, jsonify, Response, render_template
+from flask import redirect, jsonify, Response, render_template, send_file
 from flask_login import login_user
 from werkzeug.serving import make_server
 from tests.conftest import app as app_fixture, TestConfig
@@ -19,6 +19,17 @@ from models import Device, DeviceIP, DeviceType, Group, Link, Map, User, db
 from services import network_discovery as engine, snmp_configuration
 
 size = int(sys.argv[2]) if len(sys.argv) > 2 else 8
+fixture_arg = next((arg.split('=', 1)[1] for arg in sys.argv[3:] if arg.startswith('--fixture=')), None)
+worker_arg = next((arg.split('=', 1)[1] for arg in sys.argv[3:] if arg.startswith('--worker=')), None)
+real_fixture = json.loads(Path(fixture_arg).read_text(encoding='utf-8')) if fixture_arg else None
+if real_fixture:
+    size = len(real_fixture['nodes'])
+    fixture_indexes = {node['id']: i for i, node in enumerate(real_fixture['nodes'], 1)}
+    fixture_neighbors = {i: [] for i in fixture_indexes.values()}
+    for port, edge in enumerate(real_fixture['edges'], 1):
+        a, b = fixture_indexes[edge['source']], fixture_indexes[edge['target']]
+        fixture_neighbors[a].append((b, port, port))
+        fixture_neighbors[b].append((a, port, port))
 base_ip = ipaddress.ip_address('10.99.0.1') if size > 8 else ipaddress.ip_address('192.0.2.1')
 def ip_for(i): return str(base_ip + i - 1)
 out = Path(sys.argv[1]).resolve()
@@ -35,6 +46,21 @@ with app.app_context():
     target_id = target.id
     dtype = DeviceType.query.first(); dtype.name = 'Switch'; dtype.icon_filename = 'network-lab.svg'; dtype.width = 48; dtype.height = 48
     Device.query.filter_by(map_id=target_id).delete()
+    baseline_id = None
+    if real_fixture:
+        dtype.width = 54; dtype.height = 54
+        baseline = Map(name='Anonymized exported topology', owner_id=owner.id)
+        db.session.add(baseline)
+        db.session.flush()
+        baseline_id = baseline.id
+        nodes = {item['id']: Device(map_id=baseline_id, type_id=dtype.id, name=item['name'],
+                 pos_x=item['x'], pos_y=item['y'], monitoring_enabled=False,
+                 ips=[DeviceIP(ip_address=ip_for(index))]) for index, item in enumerate(real_fixture['nodes'], 1)}
+        db.session.add_all(nodes.values())
+        db.session.flush()
+        db.session.add_all(Link(map_id=baseline_id, source_device_id=nodes[edge['source']].id,
+            target_device_id=nodes[edge['target']].id, source_interface=f'Gi0/{port}', target_interface=f'Gi0/{port}')
+            for port, edge in enumerate(real_fixture['edges'], 1))
     if "--dense-map" in sys.argv:
         nodes = [Device(map_id=target_id, type_id=dtype.id, name=f"Existing device {i:03d}",
                         pos_x=150 * (i % 22), pos_y=120 * (i // 22), monitoring_enabled=False)
@@ -75,6 +101,8 @@ async def collect(ip, *args):
     canonical = 1 if size == 8 and i == 9 else i
     row = observed(ip, 'serial-' + str(canonical), 'engine-' + str(canonical), 'chassis-' + str(canonical))
     row.update(profile='global', system={'sysName': 'CORE' if canonical == 1 else 'ACCESS-' + str(canonical), 'sysDescr': 'synthetic switch'}, vendor='Fixture', model='Lab', discovered_at=time.time())
+    if real_fixture:
+        row['system']['sysName'] = real_fixture['nodes'][canonical - 1]['name']
     return row
 
 async def enrich(row, *args):
@@ -86,6 +114,10 @@ async def enrich(row, *args):
     if size == 8 and i == 1:
         row['addresses'].append(dict(address=ip_for(9), virtual=False, interface='Loopback0'))
     endpoints = [((i % size)+1,1,2), ((i-2) % size+1,2,1), ((i % size)+1,3,4), ((i-2) % size+1,4,3)] if size > 8 else [(n,n if i==1 else i,n if i==1 else i) for n in (list(range(2,9)) if i==1 else [1])]
+    if real_fixture:
+        endpoints = fixture_neighbors[i]
+        row['interfaces'] = [dict(if_index=p, name='Gi0/' + str(p), description='', alias='', mac='', if_type=6,
+            oper_status=1, admin_status=1, speed_bps=1000000000) for _, p, _ in endpoints]
     row['neighbors'] = [dict(local_port='Gi0/'+str(local), remote_port='Gi0/'+str(remote),
         management_ips=[ip_for(n)], protocols=['LLDP'], chassis_id='chassis-'+str(n)) for n,local,remote in endpoints]
     if size == 8:
@@ -103,6 +135,11 @@ async def enrich(row, *args):
     return row
 
 engine.collect, engine.enrich = collect, enrich
+
+if worker_arg:
+    @app.get('/static/js/dist/layout-worker.min.js')
+    def lab_worker():
+        return send_file(Path(worker_arg).resolve(), mimetype='text/javascript')
 
 @app.get('/static/uploads/icons/network-lab.svg')
 def lab_icon():
@@ -132,7 +169,7 @@ def lab_segment():
 server = make_server('127.0.0.1', 0, app, threaded=True)
 (out / 'ready.json').write_text(json.dumps({'port': server.server_port, 'map_id': target_id,
                                           'segment_id': segment_id, 'segment_core': segment_core,
-                                          'locked_id': locked_id}), encoding='utf-8')
+                                          'locked_id': locked_id, 'baseline_id': baseline_id}), encoding='utf-8')
 def dispatch():
     while True:
         engine.dispatch(app)
