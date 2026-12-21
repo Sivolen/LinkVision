@@ -201,6 +201,25 @@
             </div>
             </div></div><p class="small text-muted" id="network-default-type-help">{{ 'You can change a type on any row. Untyped devices use this default.' if current_locale == 'en' else 'Тип можно изменить в любой строке. Для остальных устройств будет использован этот тип.' }}</p>
             <p class="small text-muted">{{ 'On an existing map, these layout modes apply to new devices only. Existing positions and manual routes remain authoritative.' if current_locale == 'en' else 'На существующей карте режим применяется только к новым устройствам. Координаты существующих устройств и ручные маршруты сохраняются.' }}</p>
+            <details class="mb-2">
+                <summary>{{ 'Layout parameters' if current_locale == 'en' else 'Параметры раскладки' }}</summary>
+                <label class="small d-block">{{ 'Topology profile' if current_locale == 'en' else 'Профиль топологии' }}
+                    <select class="form-select form-select-sm" data-network-layout-profile>
+                        <option value="auto">{{ 'Automatic' if current_locale == 'en' else 'Автоматически' }}</option>
+                        <option value="hierarchy">Core–Distribution–Access</option><option value="leaf-spine">Leaf-Spine</option>
+                        <option value="ring">{{ 'Ring' if current_locale == 'en' else 'Кольцо' }}</option>
+                        <option value="hub">{{ 'Hub and spoke' if current_locale == 'en' else 'Звезда' }}</option>
+                        <option value="mesh">Mesh</option><option value="cluster">{{ 'Clusters' if current_locale == 'en' else 'Кластеры' }}</option>
+                    </select>
+                </label>
+                <label class="small d-block">{{ 'Preferred orientation' if current_locale == 'en' else 'Предпочтительная ориентация' }}
+                    <select class="form-select form-select-sm" data-network-layout-orientation>
+                        <option value="vertical">{{ 'Vertical' if current_locale == 'en' else 'Вертикально' }}</option>
+                        <option value="horizontal">{{ 'Horizontal' if current_locale == 'en' else 'Горизонтально' }}</option>
+                    </select>
+                </label>
+                <label class="small"><input type="checkbox" class="form-check-input" checked data-network-layout-cards> {{ 'Include device cards' if current_locale == 'en' else 'Учитывать карточки устройств' }}</label>
+            </details>
             <select class="form-select form-select-sm mb-2" data-network-routing aria-label="{{ 'New link geometry' if current_locale == 'en' else 'Геометрия новых связей' }}"><option value="preserve">{{ 'Standard geometry for new links' if current_locale == 'en' else 'Стандартная геометрия новых связей' }}</option><option value="orthogonal">{{ 'Orthogonal routing with layout' if current_locale == 'en' else 'Ортогональные маршруты при расстановке' }}</option></select>
             <div class="small text-muted" data-network-selection-summary></div>
             <p class="small text-muted mt-2" data-network-no-links hidden>{{ 'No links are selected for import. Check the Links tab for LLDP/CDP observations and port matches.' if current_locale == 'en' else 'Для импорта не выбрано ни одной связи. На вкладке «Связи» видны данные LLDP/CDP и результаты сопоставления портов.' }}</p>
@@ -210,6 +229,7 @@
                 <p class="discovery-preview-empty" data-network-preview-empty>{{ 'Build a preview to see the devices and links that will be added.' if current_locale == 'en' else 'Постройте предпросмотр, чтобы увидеть добавляемые устройства и связи.' }}</p>
                 <canvas hidden tabindex="0" data-network-canvas aria-label="{{ 'Topology preview' if current_locale == 'en' else 'Предпросмотр топологии' }}"></canvas>
                 <div class="discovery-preview-fit" data-network-preview-fit hidden>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-network-layout-export>{{ 'Export layout diagnostics' if current_locale == 'en' else 'Экспорт диагностики раскладки' }}</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" data-network-zoom-out aria-label="{{ 'Zoom out' if current_locale == 'en' else 'Уменьшить' }}">−</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" data-network-zoom-in aria-label="{{ 'Zoom in' if current_locale == 'en' else 'Увеличить' }}">+</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm" data-network-fit>{{ 'Fit to view' if current_locale == 'en' else 'Вписать' }}</button>

@@ -30,10 +30,13 @@ from models import (
     DeviceHistory,
     DeviceQualityHistory,
     DeviceIP,
+    NetworkDeviceIdentity,
+    SnmpInterface,
 )
 from utils.logger import api_logger, main_logger
 from services.db.map_repository import map_repo
 from services.permissions import can_view_map
+from services.network_identity import port_key
 from services import (
     link_service,
     group_service,
@@ -600,6 +603,19 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
             parent_id = parent_by_group_id.get(parent_id)
 
     # Формирование узлов
+    # Layout metadata is already persisted by Discovery. Load it in batches.
+    identities = {row.device_id: (row.evidence or {}).get("sys_name")
+                  for row in NetworkDeviceIdentity.query.join(Device).filter(Device.map_id == map_id)}
+    interface_speeds = {}
+    for row in SnmpInterface.query.join(Device).filter(Device.map_id == map_id, SnmpInterface.active.is_(True)):
+        key = (row.device_id, port_key(row.name))
+        speed = (row.details or {}).get("speed_bps")
+        interface_speeds.setdefault(key, []).append(speed if isinstance(speed, (int, float)) else 0)
+
+    def port_speed(device_id, name):
+        values = interface_speeds.get((device_id, port_key(name)), [])
+        return values[0] if len(values) == 1 and values[0] > 0 else 0
+
     nodes = []
     for dev in devices:
         icon_url = None
@@ -625,6 +641,8 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
                 "data": {
                     "id": str(dev.id),
                     "primary_ip": ip_label,
+                    "ips": [ip.ip_address for ip in dev.ips],
+                    "hostname": identities.get(dev.id) or dev.name,
                     "label": f"{dev.name}\n{ip_label}",
                     "status": dev.status,
                     "monitoring_enabled": "true" if dev.monitoring_enabled else "false",
@@ -673,6 +691,10 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
                     "id": str(link.id),
                     "source": src_id,
                     "target": tgt_id,
+                    "source_interface": link.source_interface,
+                    "target_interface": link.target_interface,
+                    "layout_speed_bps": max(port_speed(link.source_device_id, link.source_interface),
+                                            port_speed(link.target_device_id, link.target_interface)),
                     "display_name": link.display_name,
                     "source_display_name": link.source_display_name,
                     "target_display_name": link.target_display_name,

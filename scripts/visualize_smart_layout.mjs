@@ -148,13 +148,13 @@ const server = createServer((request, response) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const profile = await mkdtemp(join(tmpdir(), 'linkvision-diagram-'));
-const child = spawn(browser, ['--headless=new', '--no-first-run', '--disable-background-networking',
-    '--remote-debugging-port=0', `--user-data-dir=${profile}`, url], { windowsHide: true, stdio: 'ignore' });
+const child = spawn(browser, ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking',
+    '--remote-debugging-port=0', '--window-size=1440,1000', '--force-device-scale-factor=1', `--user-data-dir=${profile}`, url], { windowsHide: true, stdio: 'ignore' });
 let socket;
 try {
     const waitFor = async (callback) => {
         for (let attempt = 0; attempt < 160; attempt++) {
-            if (child.exitCode != null) throw new Error(`Browser exited (${child.exitCode})`);
+            if (child.exitCode != null && child.exitCode !== 0) throw new Error(`Browser exited (${child.exitCode})`);
             const value = await callback();
             if (value) return value;
             await sleep(100);
@@ -166,7 +166,7 @@ try {
         const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json()).catch(() => []);
         return targets.find(target => target.url === url)?.webSocketDebuggerUrl;
     });
-    socket = new WebSocket(endpoint);
+    socket = new WebSocket(endpoint.replace('localhost', '127.0.0.1'));
     await new Promise((resolve, reject) => {
         socket.addEventListener('open', resolve, { once: true });
         socket.addEventListener('error', reject, { once: true });
@@ -207,8 +207,13 @@ try {
     }
     await writeFile(join(output, 'render-report.json'), JSON.stringify(report, null, 2));
 } finally {
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ id: 999999999, method: 'Browser.close' }));
+        await sleep(200);
+    }
     socket?.close();
     child.kill();
     server.close();
+    server.closeAllConnections();
     await rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
 }

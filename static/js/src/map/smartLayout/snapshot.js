@@ -1,8 +1,9 @@
 import { getSnmpEdgeView } from '../snmpEdgeView.js';
 import { relativeControl } from '../linkGeometry.js';
 import { bounds, rectangle } from './packing.js';
+import { layoutDevice } from './input.js';
 
-export function captureTopology(cy, pins, includeCards, membership = {}) {
+export function captureTopology(cy, pins, includeCards, membership = {}, engineering = false) {
     const groups = [], nodes = [], signature = [];
     const container = cy.container(), viewport = container.getBoundingClientRect();
     const cards = new Map(includeCards ? [...container.querySelectorAll('.lv-dev-label[data-node-id]:not([hidden])')]
@@ -18,13 +19,15 @@ export function captureTopology(cy, pins, includeCards, membership = {}) {
         const item = { id, ...pos, w: iconW, h: iconH, iconW, iconH, group, shape, visible, fixed,
             collapsed: Boolean(data.collapsed), portal: data.shape_type === 'map_link',
             parent: node.parent()[0]?.id() ?? null, name: String(data.name || data.label || ''), type: data.type,
-            role: data.role, icon: data.iconUrl, color: data.color, layers: membership.nodes?.get(Number(id)) || [],
-            unplaced: data.unplaced === true };
+            role: data.role, hostname: data.hostname || data.name, primaryIp: data.primary_ip || data.ip, ips: data.ips || [], icon: data.iconUrl, color: data.color, layers: membership.nodes?.get(Number(id)) || [],
+            unplaced: data.unplaced === true, coordinateTrusted: data.unplaced !== true && Number.isFinite(pos.x) && Number.isFinite(pos.y) };
         if (group) {
             item.titleWidth = Math.max(1, item.name.length * 6 + 24);
             groups.push(item);
         } else {
-            if (includeCards && !shape && visible) {
+            if (engineering && !shape) {
+                Object.assign(item, layoutDevice({ ...item, width: data.width, height: data.height, fontSize: data.fontSize }, includeCards));
+            } else if (includeCards && !shape && visible) {
                 const card = cards.get(id);
                 const rect = card && !card.closest('[hidden], .lv-labels--off') && card.getBoundingClientRect();
                 if (rect?.width > 0 && rect.height > 0 && getComputedStyle(card).visibility === 'visible') {
@@ -37,7 +40,7 @@ export function captureTopology(cy, pins, includeCards, membership = {}) {
             }
             nodes.push(item);
         }
-        signature.push([id, item.parent, pos.x, pos.y, iconW, iconH, visible, fixed, item.collapsed, item.unplaced, item.name, item.role, item.type, item.layers]);
+        signature.push([id, item.parent, pos.x, pos.y, iconW, iconH, visible, fixed, item.collapsed, item.unplaced, data.name || data.label || '', data.role, data.type, data.hostname, data.primary_ip, item.layers]);
     }
     const edges = cy.edges().sort((a, b) => a.id().localeCompare(b.id(), 'en')).map(edge => {
         const d = edge.data(), snmp = getSnmpEdgeView(edge);
@@ -48,11 +51,12 @@ export function captureTopology(cy, pins, includeCards, membership = {}) {
             id: edge.id(), source: edge.source().id(), target: edge.target().id(),
             visible: edge.visible(), collapsedProxy: Boolean(d.isCollapseProxy), manual: d.manual_route || null,
             curve: controls?.map(point => relativeControl(source, target, point)),
-            speed: d.speed_bps ?? Math.max(0, ...(snmp?.sides?.map(side => Number(side.speed_bps) || 0) || [])),
+            sourceInterface: d.source_interface || d.srcIface || '', targetInterface: d.target_interface || d.tgtIface || '',
+            speed: d.layout_speed_bps || d.speed_bps || Math.max(0, ...(snmp?.sides?.map(side => Number(side.speed_bps) || 0) || [])),
             enabled: d.enabled !== false, style: d.style, color: d.color, width: d.width,
             label: d.label, layers: membership.edges?.get(Number(edge.id().replace(/^link_/, ''))) || [],
         };
-        signature.push([details.id, details.source, details.target, details.visible, details.manual, details.enabled, details.layers]);
+        signature.push([details.id, details.source, details.target, details.visible, details.manual, details.enabled, details.sourceInterface, details.targetInterface, d.layout_speed_bps, details.layers]);
         return details;
     }).filter(edge => edge.visible);
     return { topology: { groups, nodes, edges, labelScale: zoom }, signature: JSON.stringify(signature) };

@@ -1,3 +1,4 @@
+import { components } from './topology.js';
 import { controlPosition } from '../linkGeometry.js';
 
 export function rectangle(item, point = item, pad = 0) {
@@ -243,7 +244,7 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
     const layoutBoxes = [...(scope ? graph.groups.values() : graph.children.get(null))].filter(item => (!scope || scope.has(item.id)) && item.visible !== false && (!item.shape || item.portal))
         .map(item => item.group ? rectangle(groupBounds.get(item.id) || item) : bodyRectangle(item, current(item)));
     const area = bounds([...layoutBoxes, ...visible.filter(item => !scope || scope.has(item.id)).map(item => bodyRectangle(item, current(item)))]);
-    let length = 0, externalLength = 0, externalDiagonal = 0, externalCount = 0, gatewayDepth = 0, gatewayCount = 0;
+    let length = 0, maxLength = 0, bends = 0, externalLength = 0, externalDiagonal = 0, externalCount = 0, gatewayDepth = 0, gatewayCount = 0;
     const edges = (physical?.edges || graph.pairs).filter(edge => graph.nodes.has(edge.source) && graph.nodes.has(edge.target)
         && graph.nodes.get(edge.source).visible !== false && graph.nodes.get(edge.target).visible !== false);
     const lines = edges.map(({ id, source, target, route }) => {
@@ -254,7 +255,11 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
             ? path.slice(1).map((point, index) => [path[index], point]) : routeSegments(p, q, route);
         const distance = segments.reduce((sum, [a, b]) => sum + Math.hypot(a.x - b.x, a.y - b.y), 0);
         const affected = affects(source, target);
-        if (affected) length += distance;
+        if (affected) {
+            length += distance;
+            maxLength = Math.max(maxLength, distance);
+            bends += Math.max(0, segments.length - 1);
+        }
         const external = a.parent !== b.parent;
         if (external && affected) {
             externalLength += distance;
@@ -275,6 +280,23 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
         }
         return { source, target, segments, external, distance, affected };
     });
+    const visibleIds = new Set(visible.map(item => item.id));
+    const visibleAdj = new Map(visible.map(item => [item.id,
+        new Map([...graph.adjacency.get(item.id)].filter(([peer]) => visibleIds.has(peer)))]));
+    const connected = components([...visibleIds], visibleAdj).filter(ids => ids.length > 1 && (!scope || ids.some(id => scope.has(id))));
+    let connectedAspect = 1, componentArea = 0, connectedCount = 0;
+    const componentFor = new Map();
+    const componentGeometry = connected.map(ids => {
+        const box = bounds(ids.map(id => bodyRectangle(graph.nodes.get(id), current(graph.nodes.get(id)))));
+        const aspect = Math.max(box.w / box.h, box.h / box.w);
+        connectedAspect = Math.max(connectedAspect, aspect);
+        componentArea += box.w * box.h;
+        connectedCount += ids.length;
+        const record = { devices: ids.length, aspect, area: box.w * box.h, crossings: 0, edgeNode: 0, edgeLabel: 0,
+            edgeForeignGroup: 0, length: 0, maxLength: 0, bends: 0 };
+        for (const id of ids) componentFor.set(id, record);
+        return record;
+    });
     const exact = lines.length <= 700;
     let crossings = 0, tested = 0, externalCrossings = 0, externalTested = 0, localCrossings = 0;
     let edgeNode = 0, edgeLabel = 0, edgeForeignGroup = 0, inspectedEdges = 0, lengthVariance = 0;
@@ -283,17 +305,29 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
     const inspectStride = Math.max(1, Math.ceil(lines.length / 900));
     for (let i = 0; i < lines.length; i++) {
         const a = lines[i];
-        if (a.affected) lengthVariance += (a.distance - mean) ** 2;
+        const component = componentFor.get(a.source);
+        if (a.affected) {
+            lengthVariance += (a.distance - mean) ** 2;
+            if (component) {
+                component.length += a.distance;
+                component.maxLength = Math.max(component.maxLength, a.distance);
+                component.bends += Math.max(0, a.segments.length - 1);
+            }
+        }
         if (a.affected && (scope || i % inspectStride === 0)) {
             const boxes = a.segments.flat();
             const box = { x1: Math.min(...boxes.map(p => p.x)) - 0.001, y1: Math.min(...boxes.map(p => p.y)) - 0.001,
                 x2: Math.max(...boxes.map(p => p.x)) + 0.001, y2: Math.max(...boxes.map(p => p.y)) + 0.001 };
             const hit = object => a.segments.some(([p, q]) => throughRectangle(p, q, object));
             const foreign = item => item.id !== a.source && item.id !== a.target && hit(item);
-            edgeNode += occupied.overlaps(box).filter(foreign).length;
-            edgeLabel += labels.overlaps(box).filter(foreign).length;
-            edgeForeignGroup += groups.overlaps(box).filter(group => !ancestry.get(a.source).has(group.id)
+            const nodeHits = occupied.overlaps(box).filter(foreign).length;
+            const labelHits = labels.overlaps(box).filter(foreign).length;
+            const groupHits = groups.overlaps(box).filter(group => !ancestry.get(a.source).has(group.id)
                 && !ancestry.get(a.target).has(group.id) && hit(group)).length;
+            edgeNode += nodeHits; edgeLabel += labelHits; edgeForeignGroup += groupHits;
+            if (component) {
+                component.edgeNode += nodeHits; component.edgeLabel += labelHits; component.edgeForeignGroup += groupHits;
+            }
             inspectedEdges++;
         }
         const first = exact ? i + 1 : 0;
@@ -313,6 +347,7 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
                 : a.segments.some(([p, q]) => b.segments.some(([r, s]) => crosses(p, q, r, s)));
             if (hit) {
                 crossings++;
+                if (component && component === componentFor.get(b.source)) component.crossings++;
                 if (a.external && b.external) externalCrossings++;
                 if (!a.external && !b.external) localCrossings++;
             }
@@ -323,12 +358,14 @@ export function score(graph, positions, groupBounds = new Map(), violations, sco
         const { w, h } = groupBounds.get(item.id) || item;
         return sum + Math.max(0, Math.log(Math.max(w / h, h / w) / 2));
     }, 0) / Math.max(1, activeGroups.length);
+    const occupiedArea = layoutBoxes.reduce((sum, box) => sum + (box.x2 - box.x1) * (box.y2 - box.y1), 0);
+    const emptySpace = Math.max(0, 1 - occupiedArea / Math.max(1, area.w * area.h));
     return { overlaps, fixedOverlaps, labelOverlaps, deviceLabelOverlaps, groupOverlaps, boundary,
         crossings, localCrossings, crossingRate: tested ? crossings / tested : 0, tested, exact,
         externalCrossings, externalTested, edgeNode, edgeLabel, edgeForeignGroup, inspectedEdges, externalDiagonal,
         externalAverage: externalLength / Math.max(1, externalCount), gatewayDepth: gatewayDepth / Math.max(1, gatewayCount), groupAspect,
         balance: spatialBalance(layoutBoxes, area),
-        length, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,
+        length, maxLength, bends, connectedAspect, connectedCount, componentArea, componentGeometry, emptySpace, externalLength, area: area.w * area.h, width: area.w, height: area.h, displacement,
         aspect: Math.max(area.w / area.h, area.h / area.w),
         spread: mean > 0 ? Math.sqrt(lengthVariance / affectedCount) / mean : 0 };
 }

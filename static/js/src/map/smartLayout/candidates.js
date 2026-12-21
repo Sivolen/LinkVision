@@ -1,4 +1,7 @@
 import { calculateLayout } from './calculate.js';
+import { canonicalRequest, layoutDiagnostic, layoutSettings } from './input.js';
+import { normalize, components } from './topology.js';
+import { score } from './packing.js';
 
 function qualityDelta(result, mode) {
     const { fixed, moved, scoped } = result.metrics;
@@ -32,12 +35,26 @@ function qualityDelta(result, mode) {
 function preparedQualityDelta(reference, result) {
     const base = reference.metrics.geometry?.after || reference.metrics.after;
     const next = result.metrics.geometry?.after || result.metrics.after;
-    const relative = (key, floor = 1) => (base[key] - next[key]) / Math.max(floor, base[key], next[key]);
-    return 0.16 * relative('overlaps', 4) + 0.10 * relative('labelOverlaps', 4)
+    const relative = (key, floor = 1) => {
+        const a = Number(base[key]) || 0, b = Number(next[key]) || 0;
+        return (a - b) / Math.max(floor, a, b);
+    };
+    const largest = metrics => [...(metrics.componentGeometry || [])].sort((a, b) => b.devices - a.devices)[0];
+    const mainBefore = largest(base), mainAfter = largest(next);
+    const mainDelta = mainBefore && mainAfter
+        ? ['crossings', 'edgeNode', 'length', 'aspect'].reduce((sum, key) =>
+            sum + (mainBefore[key] - mainAfter[key]) / Math.max(1, mainBefore[key], mainAfter[key]), 0) / 4 : 0;
+    const structuralBefore = reference.metrics.engineering?.after, structuralAfter = result.metrics.engineering?.after;
+    const structureDelta = structuralBefore?.measuredDevices && structuralBefore.measuredDevices === structuralAfter?.measuredDevices
+        ? ['alignment', 'symmetry', 'intervalIrregularity'].reduce((sum, key) =>
+            sum + (structuralBefore[key] - structuralAfter[key]) / Math.max(1, structuralBefore[key], structuralAfter[key]), 0) / 3 : 0;
+    return 0.14 * relative('overlaps', 4) + 0.10 * relative('labelOverlaps', 4)
         + 0.08 * relative('deviceLabelOverlaps', 4) + 0.20 * relative('crossings', 12)
         + 0.15 * relative('edgeNode', 8) + 0.08 * relative('edgeLabel', 8)
         + 0.08 * relative('edgeForeignGroup', 4) + 0.07 * relative('length')
-        + 0.05 * relative('area') + 0.03 * relative('aspect', 2);
+        + 0.04 * relative('area') + 0.12 * relative('aspect', 1.5)
+        + 0.07 * relative('connectedAspect', 1.5) + 0.04 * relative('maxLength')
+        + 0.04 * relative('emptySpace', 1) + 0.03 * relative('bends', 4) + 0.18 * mainDelta + 0.08 * structureDelta;
 }
 
 function composition(request, result) {
@@ -62,41 +79,81 @@ function equivalent(a, b, scoped) {
     if (a.length !== b.length) return false;
     if (scoped) return a.every((point, index) => Math.hypot(point.x - b[index].x, point.y - b[index].y) <= 1);
     const scale = Math.max(50, Math.sqrt(a.reduce((sum, point) => sum + point.x ** 2 + point.y ** 2, 0) / Math.max(1, a.length)));
-    for (const swap of [false, true]) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-        const error = b.reduce((sum, point, index) => sum + (a[index].x - (swap ? point.y : point.x) * sx) ** 2
-            + (a[index].y - (swap ? point.x : point.y) * sy) ** 2, 0);
-        if (error <= a.length * (scale * 0.028) ** 2) return true;
-    }
-    return !a.length;
+    const error = b.reduce((sum, point, index) => sum + (a[index].x - point.x) ** 2 + (a[index].y - point.y) ** 2, 0);
+    return error <= a.length * (scale * 0.028) ** 2;
 }
 
 export async function generateCandidates(request, alternatives, engines, onProgress = () => {}) {
+    // Keep caller IDs at the adapters. The solver uses deterministic semantic
+    // ordering so changing temporary IDs cannot change the layout.
+    const { request: canonical, restore } = canonicalRequest({ ...request, settings: layoutSettings(request.settings) });
+    const result = await generateCanonicalCandidates(canonical, alternatives, engines, onProgress);
+    return { ...restore(result), ...(request.diagnostic && { report: layoutDiagnostic({ ...canonical, alternatives }, result) }) };
+}
+
+async function generateCanonicalCandidates(request, alternatives, engines, onProgress) {
     const started = performance.now();
     const hasOriginal = [...(request.topology.groups || []), ...request.topology.nodes].every(item =>
         item.visible === false || Number.isFinite(item.x) && Number.isFinite(item.y));
+    const full = ['full', 'backbone'].includes(request.mode);
+    const topology = request.topology;
+    const unrestricted = full && !request.scope?.ids && !request.constraints?.bounds && !request.constraints?.pinned?.length
+        && !topology.groups?.length && topology.nodes.every(node => !node.fixed && !node.shape && node.visible !== false);
+    const original = unrestricted && hasOriginal ? normalize(topology, { prepared: true }) : null;
+    const originalMetrics = original && score(original, new Map());
+    const solverTopology = unrestricted ? { ...topology, nodes: topology.nodes.map(({ x, y, ...node }) => node),
+        edges: topology.edges.map(({ curve, ...edge }) => edge.manual?.origin === 'layout'
+            ? { ...edge, manual: null } : edge) } : topology;
     const intelligent = ['hybrid', 'full'].includes(request.mode) && !['grid', 'circle'].includes(request.settings?.profile);
     const preserving = intelligent && request.mode === 'hybrid';
     const plans = [[preserving ? 'structure' : intelligent && request.topology.groups?.length > 1
         ? 'multi-center' : 'backbone-first', request.mode]];
     if (preserving || (alternatives && plans[0][0] === 'multi-center')) plans.push(['backbone-first', 'backbone']);
-    if (intelligent && alternatives) {
+    if (intelligent && (alternatives || full)) {
+        if (!request.topology.groups?.length && !['grid', 'circle'].includes(request.settings?.profile))
+            plans.push(['backbone-first', 'multiCenter', request.settings?.orientation === 'horizontal' ? 'vertical' : 'horizontal']);
         if (request.topology.groups?.length > 1) plans.push(['multi-center', 'crossings', undefined, false]);
         plans.push(['compound-layered', 'layered']);
         const { nodes, edges = [], groups = [] } = request.topology;
         if (groups.length > 1) plans.push(['multi-center', 'multiCenter', plans[0][0] === 'multi-center'
             ? request.settings?.orientation === 'horizontal' ? 'vertical' : 'horizontal' : undefined]);
-        else if (edges.length > 1.5 * nodes.length) plans.push(['compound-force', 'force']);
+        else {
+            if (full && nodes.length >= 100 && edges.length >= nodes.length)
+                plans.push(['multi-center', 'regional', request.settings?.orientation === 'horizontal' ? 'vertical' : 'horizontal']);
+            if (edges.length > 1.5 * nodes.length) plans.push(['compound-force', 'force']);
+        }
     }
     const candidates = [], seen = [];
     let preferred = -1;
     let protectTopology = false, preparedReference;
     for (const [index, [strategy, variant, orientation, engineering]] of plans.entries()) {
-        if (protectTopology && ['compound-force', 'compound-layered'].includes(strategy)) continue;
-        if (candidates.length && performance.now() - started > 9000) break;
+        if (protectTopology && ['compound-force', 'compound-layered', 'multi-center'].includes(strategy)) continue;
+        if (!full && candidates.length && performance.now() - started > 9000) break;
         const settings = { ...request.settings, ...(orientation && { orientation }), strategy, ...(engineering === false && { engineering }),
             intent: strategy === 'compound-layered' ? 'crossings' : 'balanced' };
-        const result = await calculateLayout({ ...request, settings,
+        const result = await calculateLayout({ ...request, topology: solverTopology, settings,
+            referencePositions: original && Object.fromEntries([...original.nodes].map(([id, node]) => [id, { x: node.x, y: node.y }])),
+
             onProgress: fraction => onProgress((index + fraction) / plans.length) }, engines);
+        if (original) {
+            result.metrics.before = originalMetrics;
+            if (result.metrics.geometry) {
+                const edges = topology.edges.map(edge => ({ ...edge,
+                    route: edge.manual?.points?.length ? edge.manual : edge.curve?.length ? { mode: 'bezier', points: edge.curve } : undefined }));
+                result.metrics.geometry.before = score(original, new Map(), undefined, undefined, undefined, { edges });
+            }
+            const entries = Object.entries(result.positions);
+            result.metrics.moved = entries.filter(([id, p]) => original.nodes.get(id).unplaced
+                || Math.hypot(p.x - original.nodes.get(id).x, p.y - original.nodes.get(id).y) > 1e-6).length;
+            result.metrics.fixed = original.nodes.size - result.metrics.moved;
+            const displacement = entries.reduce((sum, [id, p]) => sum + Math.hypot(p.x - original.nodes.get(id).x, p.y - original.nodes.get(id).y), 0);
+            result.metrics.after.displacement = displacement;
+            if (result.metrics.geometry) result.metrics.geometry.after.displacement = displacement;
+            if (result.applicable) {
+                result.clearRoutes = topology.edges.filter(edge => edge.manual?.origin === 'layout' && !result.routes?.[edge.id])
+                    .map(edge => edge.id);
+            }
+        }
         if (variant === 'full' && !request.scope?.ids && !request.topology.groups?.length) {
             const skeleton = result.strategies.find(run => run.scope === null && run.backbone
                 && run.members?.length === request.topology.nodes.length - request.topology.nodes.filter(node => node.shape).length);
@@ -111,14 +168,14 @@ export async function generateCandidates(request, alternatives, engines, onProgr
                     ...(geometry && { geometry: { before: geometry.before, after: geometry.before } }),
                     ...(engineering && { engineering: { before: engineering.before, after: engineering.before } }), moved: 0, fixed: moved + fixed, groups, pinned: result.metrics.pinned },
                 strategies: [], detectedTopology: [], warnings: [], diagnostics: { totalMs: 0 } });
-            preferred = 0;
+            if (!full) preferred = 0;
         }
         if (!result.applicable && candidates.length > 1) continue;
         const fingerprint = result.applicable && composition(request, result);
         if (result.applicable && seen.some(previous => equivalent(previous, fingerprint, result.metrics.scoped))) continue;
         if (result.applicable) seen.push(fingerprint);
-        if (!hasOriginal && result.applicable && !preparedReference) preparedReference = result;
-        const gain = !hasOriginal && preparedReference && result.applicable
+        if ((full || !hasOriginal) && result.applicable && !preparedReference) preparedReference = result;
+        const gain = (full || !hasOriginal) && preparedReference && result.applicable
             ? preparedQualityDelta(preparedReference, result) : qualityDelta(result, request.mode);
         candidates.push({ ...result, variant, gain });
         const { before, after } = result.metrics.geometry || result.metrics.scoped || result.metrics;
@@ -127,10 +184,17 @@ export async function generateCandidates(request, alternatives, engines, onProgr
             || after.edgeForeignGroup > before.edgeForeignGroup + Math.max(3, before.edgeForeignGroup * 0.35)
             || after.crossingRate > before.crossingRate * 1.18
                 && after.crossings > before.crossings + Math.max(12, before.crossings * 0.18);
-        if (result.applicable && result.metrics.moved && (request.mode === 'incremental' || preferred < 0
-            || (!hasOriginal || !degradesRoutes) && gain > candidates[preferred].gain + 0.002)) {
+        if (result.applicable && (full || result.metrics.moved) && (request.mode === 'incremental' || preferred < 0
+            || (full || !hasOriginal || !degradesRoutes) && gain > candidates[preferred].gain + 0.002)) {
             preferred = candidates.length - 1;
         }
     }
-    return { candidates, preferred: Math.max(0, preferred), elapsedMs: performance.now() - started };
+    const adj = normalize(solverTopology, { prepared: full || request.mode === 'incremental' });
+    const parts = components([...adj.nodes.values()].filter(item => !item.shape && item.visible !== false).map(item => item.id), adj.adjacency);
+    const diagnostics = { engineVersion: '2.0', source: request.source || 'api', mode: request.mode,
+        nodes: topology.nodes.filter(item => !item.shape && item.visible !== false).length, physicalLinks: topology.edges?.length || 0,
+        connectedComponents: parts.filter(part => part.length > 1).length, isolated: parts.filter(part => part.length === 1).length,
+        selectionReason: preferred < 0 ? 'no-applicable-candidate' : full ? 'best-valid-engineered-candidate' : 'quality-and-preservation',
+        options: request.settings || {} };
+    return { candidates, preferred: Math.max(0, preferred), noApplicable: full && preferred < 0, diagnostics, elapsedMs: performance.now() - started };
 }

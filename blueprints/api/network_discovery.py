@@ -14,7 +14,7 @@ from services.map_service import invalidate_map_elements_cache
 from services.notifications import notify_map_updated
 from services import log_map_action
 from services import snmp_configuration
-from services.network_identity import logical_interface, neighbor_record
+from services.network_identity import logical_interface, neighbor_record, port_key
 
 network_discovery_bp = Blueprint("network_discovery", __name__)
 
@@ -27,16 +27,29 @@ def authorized(job=None):
 
 def review_view(result):
     """Keep walks, raw observations and evidence out of the results screen."""
+    speeds = {}
+    for device in result.get("devices", []):
+        for port in device.get("interfaces", []) if device.get("snmp") else []:
+            value = port.get("speed_bps")
+            speeds.setdefault((device["id"], port_key(port.get("name"))), []).append(
+                value if isinstance(value, (int, float)) else 0)
+
+    def speed(device, port):
+        values = speeds.get((device, port_key(port)), [])
+        return values[0] if len(values) == 1 and values[0] > 0 else 0
+
     devices = [dict(
         (key, device.get(key)) for key in ("id", "name", "primary_ip", "type_id", "selected",
                                            "vendor", "model", "snmp", "snmp_state", "lldp_only", "match", "existing_id",
                                            "monitoring_ip", "snmp_ip", "discovery_snmp_ip")
-    ) | dict(ips=[{key: ip[key] for key in ("address", "virtual", "ambiguous", "selected") if key in ip}
+    ) | dict(hostname=device.get("system", {}).get("sysName") or device.get("name"), ips=[{key: ip[key] for key in ("address", "virtual", "ambiguous", "selected") if key in ip}
                    for ip in device["ips"]], interface_count=len(device["interfaces"]),
              icmp=device.get("icmp", any(ip.get("icmp") for ip in device["ips"])),
              neighbor_count=len(device["neighbors"])) for device in result.get("devices", [])]
     return dict(revision=result.get("revision"), devices=devices,
                 links=[{key: value for key, value in link.items() if key != "evidence"} | {
+                    "layout_speed_bps": max(speed(link.get("source"), link.get("source_interface")),
+                                            speed(link.get("target"), link.get("target_interface"))),
                     "kind": "logical" if link.get("kind") == "logical" or logical_interface(link.get("source_interface"))
                         or logical_interface(link.get("target_interface")) else "physical"}
                        for link in result.get("links", [])],

@@ -85,6 +85,41 @@ function packingSummary(items, edges, points) {
     return { area: area.w * area.h, width: area.w, height: area.h, length, crossings };
 }
 
+// Independent components retain their internal geometry. Try compact shelf
+// arrangements using the measured component rectangles, with the main
+// component first and the standalone-device grid last.
+function packComponents(blocks, adjacency, points, gap, isolates) {
+    const byId = new Map(blocks.map(block => [block.id, block]));
+    const parts = components(blocks.map(block => block.id), adjacency).map(ids => {
+        const members = ids.map(id => byId.get(id));
+        const area = bounds(members.map(block => rectangle(block, points.get(block.id))));
+        const isolated = members.every(block => block.group.every(item => isolates.has(item.id)));
+        return { members, area, isolated, devices: members.reduce((sum, block) => sum + block.group.length, 0) };
+    }).sort((a, b) => Number(a.isolated) - Number(b.isolated) || b.devices - a.devices);
+    if (parts.length < 2) return points;
+    const maxWidth = Math.max(...parts.map(part => part.area.w));
+    const total = parts.reduce((sum, part) => sum + (part.area.w + gap) * (part.area.h + gap), 0);
+    let best, bestCost = Infinity;
+    for (const target of [maxWidth, ...[0.85, 1.1, 1.4, 1.8].map(ratio => Math.max(maxWidth, Math.sqrt(total) * ratio))]) {
+        const result = new Map(), boxes = [];
+        let x = 0, y = 0, rowHeight = 0;
+        for (const { members, area } of parts) {
+            if (x && x + area.w > target) { x = 0; y += rowHeight + gap; rowHeight = 0; }
+            for (const block of members) {
+                const point = points.get(block.id);
+                result.set(block.id, { x: point.x + x + area.w / 2 - area.x, y: point.y + y + area.h / 2 - area.y });
+            }
+            boxes.push(rectangle(area, { x: x + area.w / 2, y: y + area.h / 2 }));
+            x += area.w + gap; rowHeight = Math.max(rowHeight, area.h);
+        }
+        const area = bounds(boxes);
+        const aspect = Math.max(area.w / area.h, area.h / area.w);
+        const cost = area.w * area.h * (1 + Math.max(0, Math.log(aspect / 1.6)));
+        if (cost < bestCost) { bestCost = cost; best = result; }
+    }
+    return best;
+}
+
 async function proposedPositions(items, edges, graph, roles, options, mode, parent, engines, strategies, plans, limit) {
     const byId = new Map(items.map(item => [item.id, item]));
     const adjacency = connect(items, edges);
@@ -130,7 +165,16 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         const local = connect(members, [...new Set(members.flatMap(item => [...adjacency.get(item.id).values()]))]);
         const profile = isolates.has(part[0]) ? 'grid' : options.profile === 'auto' || options.profile === 'cluster'
             ? detectProfile(members, local, roles) : options.profile;
-        const engineering = !isolates.has(part[0]) && inferEngineering(members, local, profile);
+        let engineering = !isolates.has(part[0]) && inferEngineering(members, local, profile);
+        // A tree of access switches can contain large local stars. Reserve
+        // those fanout footprints as blocks rather than creating a single
+        // exceptionally wide terminal tier.
+        if (!parent && options.zeroTopology && engineering?.profile === 'hierarchy'
+            && members.some(item => {
+                const peers = [...local.get(item.id).keys()];
+                const terminals = peers.filter(peer => local.get(peer).size === 1).length;
+                return terminals >= 12 && terminals < peers.length && terminals >= peers.length * 0.6;
+            })) engineering = null;
         const cluster = (options.profile === 'cluster' || options.profile === 'auto' && mode !== 'preserve'
             || options.profile === 'mesh' && members.length > 110)
             && members.length > 24 && ['mesh', 'hierarchy'].includes(profile);
@@ -303,6 +347,10 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
     const packStarted = performance.now();
     const obstacles = items.filter(item => item.shape && item.fixed);
     const placement = planned && placeBackbone(blocks, planned.points, relations, rank, regionalOptions, limit, obstacles, planned.diagnostics);
+    if (placement && mode === 'full' && options.engineering && !limit && !obstacles.length
+        && blocks.every(block => !block.fixed)) {
+        placement.points = packComponents(blocks, blockGraph, placement.points, options.groupGap * 2, isolates);
+    }
     if (placement && relations.length) {
         const ports = new Set(relations.flatMap(edge => [edge.sourcePort, edge.targetPort]));
         const backbone = blocks.filter(block => rank.get(block.id).core).flatMap(block => block.group
@@ -339,7 +387,7 @@ export function layoutPreparedTopology(topology, engines, { constraints, setting
     return calculateLayout({ topology, mode: 'full', constraints, settings: { ...settings, zeroState: true }, seed }, engines);
 }
 
-export async function calculateLayout({ topology, mode = 'preserve', scope, constraints = {}, settings = {}, seed, onProgress = () => {} }, engines) {
+export async function calculateLayout({ topology, mode = 'preserve', scope, constraints = {}, settings = {}, seed, referencePositions, onProgress = () => {} }, engines) {
     if (mode === 'backbone') {
         mode = 'full';
         settings = { ...settings, strategy: 'backbone-first' };
@@ -657,7 +705,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     return {
         positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds), roles, applicable,
         ...(routing && { routes: routing.routes }),
-        metrics: { before: old, after: next, engineering: { before: measureEngineering(options.engineeringPlans, new Map()),
+        metrics: { before: old, after: next, engineering: { before: measureEngineering(options.engineeringPlans, new Map(Object.entries(referencePositions || {}))),
             after: measureEngineering(options.engineeringPlans, positions) }, ...(scoped && { scoped }), ...(geometry && { geometry }), moved: positions.size, fixed: graph.nodes.size - positions.size,
             pinned: explicitlyPinned.size, groups: [...graph.groups.values()].filter(item => item.visible !== false).length },
         detectedTopology: [...new Set(strategies.map(item => item.profile))], strategies, warnings,

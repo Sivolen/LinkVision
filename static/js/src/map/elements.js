@@ -318,6 +318,8 @@ export async function addDeviceToGraph(device) {
                 primary_ip: ipLabel,
                 ips: device.ips || [],
                 type_id: device.type_id,
+                type: device.type_name || device.type || "Unknown",
+                hostname: device.hostname || device.name,
                 group_id: device.group_id,
                 unplaced: device.unplaced === true,
                 parent: groupParent, // Теперь это строка или undefined
@@ -392,6 +394,8 @@ export function updateDevice(device) {
     node.data({
         name: device.name,
         type_id: device.type_id,
+        ...(has("type_name") || has("type") ? { type: device.type_name || device.type || "Unknown" } : {}),
+        ...(has("hostname") ? { hostname: device.hostname || device.name } : {}),
         group_id: device.group_id,
         monitoring_enabled: monitoringOn ? 'true' : 'false',
         ...(has('acknowledged') ? { acknowledged: device.acknowledged === true } : {}),

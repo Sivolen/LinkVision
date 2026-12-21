@@ -32,6 +32,24 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
     await cdp('Runtime.enable');
     await until(() => evaluate("!!document.querySelector('[data-network-options] input')"));
+    const observeLayout = `(() => {
+        if (window.__uleObserved) return;
+        window.__uleObserved = true;
+        const NativeWorker = window.Worker;
+        window.Worker = class extends NativeWorker {
+            postMessage(data, ...rest) {
+                if (data.source === 'map' || data.source === 'discovery') {
+                    this.addEventListener('message', ({ data: result }) => {
+                        if (result.report) sessionStorage.setItem('ule-test-' + data.source, JSON.stringify(result.report));
+                    });
+                }
+                return super.postMessage(data, ...rest);
+            }
+        };
+    })()`;
+    await cdp('Page.addScriptToEvaluateOnNewDocument', { source: observeLayout });
+    await evaluate(observeLayout);
+
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     const input = (selector, value) => evaluate(`{ const e=document.querySelector(${JSON.stringify(selector)}); e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('input',{bubbles:true})); }`);
     const image = async name => { await pause(250); const { data } = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false }); await writeFile(join(out, name + '.png'), Buffer.from(data, 'base64')); };
@@ -311,6 +329,7 @@ try {
     await click('[data-network-new-map]'); await input('[data-network-map-name]', 'Discovered lab topology');
     await evaluate("document.querySelector('[data-network-preview]').scrollIntoView({block:'center'})");
     await evaluate("document.querySelector('[data-network-layout]').value = 'incremental'");
+    if (size === 8) await evaluate("document.querySelector('[data-network-routing]').value = 'orthogonal'");
     const previewStarted = Date.now();
     await click('[data-network-preview]');
     await until(() => evaluate("!document.querySelector('[data-network-import]').disabled"), 60000); measurements.previewMs = Date.now()-previewStarted; checks.push('existing Smart Layout Worker calculates zero-state preview');
@@ -330,6 +349,49 @@ try {
     const topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
     if (size === 8) await evaluate('void cy.fit(undefined,70)');
     await image('04-imported-map');
+    // The actual application UI must send equivalent graphs after the
+    // Discovery transaction changes the temporary IDs to database IDs.
+    const discoveryReport = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-discovery'))");
+    if (!discoveryReport) throw Error('Discovery layout diagnostic missing');
+    await evaluate(observeLayout);
+    await evaluate("sessionStorage.removeItem('ule-test-map')");
+    await click('#smartLayoutOpen');
+    await until(() => evaluate("document.querySelector('#smartLayoutDialog').open"));
+    await evaluate(`(() => {
+        const dialog = document.querySelector('#smartLayoutDialog');
+        dialog.querySelector('[data-layout="mode"]').value = 'full';
+        dialog.querySelector('[data-layout="alternatives"]').checked = true;
+        dialog.querySelector('[data-layout="orthogonal"]').checked = ${size === 8};
+        dialog.querySelector('[data-layout="mode"]').dispatchEvent(new Event('change', { bubbles: true }));
+        dialog.querySelector('[data-layout="calculate"]').click();
+    })()`);
+    await until(() => evaluate("!!sessionStorage.getItem('ule-test-map')"), 60000);
+    const mapReport = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map'))");
+    const normalized = report => ({
+        nodes: report.request.topology.nodes.map(({ id, hostname, type, w, h, label, role }) =>
+            ({ id, hostname, type, w, h, label, role })),
+        edges: report.request.topology.edges.map(({ source, target, speed }) => ({ source, target, speed })),
+    });
+    const first = discoveryReport.result.candidates[discoveryReport.result.preferred];
+    const second = mapReport.result.candidates[mapReport.result.preferred];
+    const geometry = result => ({ positions: result.positions, routes: result.routes || {},
+        strategies: result.strategies.map(({ profile, actual, nodes, groups }) => ({ profile, actual, nodes, groups })),
+        quality: Object.fromEntries(Object.entries(result.metrics.geometry?.after || result.metrics.after)
+            .filter(([key]) => key !== 'displacement')) });
+    await writeFile(join(out, 'ule-equivalence.json'), JSON.stringify({
+        discovery: discoveryReport, map: mapReport,
+        inputEqual: JSON.stringify(normalized(discoveryReport)) === JSON.stringify(normalized(mapReport)),
+        resultEqual: JSON.stringify(geometry(first)) === JSON.stringify(geometry(second)),
+    }, null, 2));
+    if (JSON.stringify(normalized(discoveryReport)) !== JSON.stringify(normalized(mapReport)))
+        throw Error('Unified layout graph differs after import');
+    if (JSON.stringify(geometry(first)) !== JSON.stringify(geometry(second)))
+        throw Error('Unified layout geometry differs after import');
+    checks.push('actual Discovery and editor full-layout graph, algorithms, positions, routes and quality are equivalent');
+    await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 0"));
+    await bothThemes('ule-existing-preview');
+    await click('#smartLayoutDialog [data-layout=close]');
+
     if (size === 8) {
         await evaluate("window.dispatchEvent(new CustomEvent('linkvision:inspect-device', {detail:{node:cy.nodes().filter(n=>n.data('name')==='CORE').first()}}))");
         await until(() => evaluate("!document.querySelector('#inspectorDiscoverySnmpIp').hidden"));
@@ -500,6 +562,11 @@ try {
     await writeFile(join(out, 'failure.json'), JSON.stringify({ error: error.stack, checks, errors, serverErrors }, null, 2));
     throw error;
 } finally {
-    clearTimeout(deadline); socket?.close(); child?.kill(); server.kill();
+    clearTimeout(deadline);
+    if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ id: 999999999, method: 'Browser.close' }));
+        await pause(200);
+    }
+    socket?.close(); child?.kill(); server.kill();
     if (resolve(profile, '..') === resolve(tmpdir()) && basename(profile).startsWith('linkvision-discovery-test-')) await rm(profile, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
 }

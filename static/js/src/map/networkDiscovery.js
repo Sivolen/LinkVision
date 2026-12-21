@@ -2,6 +2,7 @@ import { discoveryReason } from './discoveryReasons.js';
 import { createPreview } from './smartLayout/preview.js';
 import { relativeControl, controlPosition } from './linkGeometry.js';
 import { captureTopology } from './smartLayout/snapshot.js';
+import { layoutDevice, downloadLayoutReport, layoutSettings } from './smartLayout/input.js';
 import { setMapCovered } from './mapPresentation.js';
 
 export function initNetworkDiscovery(cy, mapId) {
@@ -832,25 +833,22 @@ export function initNetworkDiscovery(cy, mapId) {
                 'New devices will be available in the unplaced list. Place them after importing.'));
             return;
         }
-        const graph = newMap ? { nodes: [], groups: [], edges: [] } : captureTopology(cy, new Set(), true).topology;
+        const graph = newMap ? { nodes: [], groups: [], edges: [] } : captureTopology(cy, new Set(), field('layout-cards')?.checked !== false, {}, mode === 'full').topology;
         [...graph.nodes, ...graph.groups].forEach(node => { node.fixed = true; });
         const mapping = new Map();
         const nodeIndex = new Map(graph.nodes.map(node => [node.id, node]));
-        const measure = document.createElement('canvas').getContext('2d');
-        measure.font = 'bold 12px Arial';
         for (const row of current.results.devices.filter(row => row.selected && deviceEligible(row))) {
             const id = !newMap && row.existing_id ? String(row.existing_id) : 'discovery-' + row.id;
             mapping.set(row.id, id);
             if (!nodeIndex.has(id) && !(!newMap && row.existing_id)) {
                 const type = types.find(type => type.id === row.type_id);
-                const w = type?.width || 40, h = type?.height || 40;
-                const textWidth = measure.measureText(row.name).width;
-                const labelW = Math.min(288, Math.max(100, textWidth + 20));
-                const labelH = 10 + Math.ceil(textWidth / Math.max(1, labelW - 20)) * 15 + (row.primary_ip ? 13 : 0);
-                const node = { id, name: row.name, hostname: row.system?.sysName, type: type?.name, visible: true, w, h, iconW: w, iconH: h,
+                const ownIps = (row.ips || []).filter(ip => !ip.virtual && !ip.ambiguous).map(ip => ip.address);
+                const primaryIp = row.primary_ip || (ownIps.includes(row.monitoring_ip) ? row.monitoring_ip : ownIps[0]);
+                const node = layoutDevice({ id, name: row.name, hostname: row.hostname || row.system?.sysName, primaryIp,
+                    ips: ownIps,
+                    type: type?.name, width: type?.width, height: type?.height, visible: true,
                     icon: type?.icon ? '/static/uploads/icons/' + encodeURIComponent(type.icon) : undefined,
-                    label: { x: 0, y: h / 2 + 4 + labelH / 2, w: labelW, h: labelH }, labelW, unplaced: true,
-                    ...(mode !== 'full' && { x: 0, y: 0 }) };
+                    unplaced: true, ...(mode !== 'full' && { x: 0, y: 0 }) }, field('layout-cards')?.checked !== false);
                 graph.nodes.push(node); nodeIndex.set(id, node);
             }
         }
@@ -859,8 +857,8 @@ export function initNetworkDiscovery(cy, mapId) {
         for (const link of updateSelectionSummary()) {
             const source = mapping.get(link.source), target = mapping.get(link.target);
             if (!nodeIndex.has(source) || !nodeIndex.has(target)) continue;
-            graph.edges.push({ id: 'discovery-' + link.id, source, target, visible: true, enabled: true, width: 2,
-                speed: Math.max(portSpeeds.get(link.source)?.get(link.source_interface) || 0,
+            graph.edges.push({ id: 'discovery-' + link.id, source, target, visible: true, enabled: true, width: 2, sourceInterface: link.source_interface, targetInterface: link.target_interface,
+                speed: link.layout_speed_bps ?? Math.max(portSpeeds.get(link.source)?.get(link.source_interface) || 0,
                     portSpeeds.get(link.target)?.get(link.target_interface) || 0) });
         }
         const present = result => {
@@ -868,9 +866,7 @@ export function initNetworkDiscovery(cy, mapId) {
             field('preview-empty').hidden = true;
             preview ||= createPreview(field('canvas'));
             preview.present(graph, result);
-            if (window.matchMedia('(max-width: 800px)').matches) {
-                field('preview-frame').scrollIntoView({ block: 'nearest' });
-            }
+            field('preview-frame').scrollIntoView({ block: 'nearest' });
             field('import').disabled = false;
         };
         if (!newMap && !current.results.devices.some(row => row.selected && !row.existing_id)) {
@@ -928,7 +924,7 @@ export function initNetworkDiscovery(cy, mapId) {
                     viewport = { pan_x: width / 2 - point.x * zoom, pan_y: height / 2 - point.y * zoom, zoom };
                 }
             }
-            layout = { positions, routes, viewport, revision: current.results.revision };
+            layout = { positions, routes, viewport, report: data.report, revision: current.results.revision };
             present(result);
             status(viewport ? t('Общий вид слишком велик для минимального зума редактора. После импорта откроется участок у ключевого узла; проверьте композицию.', 'The diagram exceeds the editor overview zoom range. Import opens a key node area; review the composition.')
                 : t('Проверьте схему и подтвердите импорт.', 'Review the diagram and confirm import.'));
@@ -941,7 +937,8 @@ export function initNetworkDiscovery(cy, mapId) {
         }, 60000);
         const segment = !newMap && field('layout-scope').value === 'selected' ? selectedSegment() : [];
         const scope = segment.length ? { ids: [...segment, ...[...mapping.values()].filter(id => id.startsWith('discovery-'))] } : null;
-        worker.postMessage({ topology: graph, mode, scope, settings: { zeroState: newMap, routing: field('routing').value }, alternatives: newMap && mode === 'full', reportProgress: true });
+        worker.postMessage({ topology: graph, mode, scope, source: 'discovery', diagnostic: true, settings: layoutSettings({ routing: field('routing').value, profile: field('layout-profile')?.value || 'auto',
+                orientation: field('layout-orientation')?.value || 'vertical' }), alternatives: mode === 'full', reportProgress: true });
     }
     modal.querySelectorAll('[data-network-mode]').forEach(button => button.addEventListener('click', guarded(async () => {
         const network = button.dataset.networkMode === 'network';
@@ -1307,6 +1304,7 @@ export function initNetworkDiscovery(cy, mapId) {
         invalidate(); renderLinks();
     }, events);
     field('preview').addEventListener('click', guarded(calculate), events);
+    field('layout-export')?.addEventListener('click', () => downloadLayoutReport(layout?.report), events);
     field('include-logical').addEventListener('change', () => {
         for (const link of current?.results?.links || []) {
             if (link.kind === 'logical') link.selected = field('include-logical').checked && confirmedLink(link) && endpointsSelected(link);
@@ -1314,12 +1312,15 @@ export function initNetworkDiscovery(cy, mapId) {
         invalidate();
         if (tab === 'links') renderLinks();
     }, events);
-    field('fit').addEventListener('click', () => preview?.fit(), events);
+    field('fit').addEventListener('click', () => {
+        field('preview-frame').scrollIntoView({ block: 'nearest' });
+        preview?.fit();
+    }, events);
     field('zoom-in').addEventListener('click', () => preview?.zoomBy(1.25), events);
     field('zoom-out').addEventListener('click', () => preview?.zoomBy(0.8), events);
     field('default-type').addEventListener('change', invalidate, events);
     field('map-name').addEventListener('input', () => { field('import').disabled = !layout || !field('map-name').value.trim(); }, events);
-    for (const name of ['new-map', 'layout', 'layout-scope', 'routing']) field(name).addEventListener('change', () => {
+    for (const name of ['new-map', 'layout', 'layout-scope', 'routing', 'layout-profile', 'layout-orientation', 'layout-cards']) field(name)?.addEventListener('change', () => {
         if (name === 'new-map') updateTarget();
         invalidate();
     }, events);

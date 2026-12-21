@@ -1354,17 +1354,22 @@ def test_import_persists_parallel_links_routes_evidence_and_selective_monitors(a
     from cryptography.fernet import Fernet
     from models import NetworkLinkEvidence, SnmpLinkInterface, SnmpInterfaceMonitor
     from services.snmp_configuration import save_profile
+    from blueprints.api.network_discovery import review_view
+    from services.map_service import get_map_elements
     app.config["SNMP_ENCRYPTION_KEY"] = Fernet.generate_key()
     with app.app_context():
         save_profile({"options": {"enabled": True, "allowed_networks": ["192.0.2.0/24"]}, "secrets": {"community": "fixture"}})
         rows = [observed("192.0.2.1"), observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")]
         for i,row in enumerate(rows):
             row["profile"] = "global"
-            row["interfaces"] = [dict(if_index=p,name="Gi0/"+str(p)) for p in [1,2]]
+            row["interfaces"] = [dict(if_index=p,name="Gi0/"+str(p),speed_bps=p*10**9) for p in [1,2]]
             row["neighbors"] = [dict(local_port="Gi0/"+str(p),remote_port="Gi0/"+str(p),management_ips=[rows[1-i]["ip"]],protocols=["LLDP","CDP"]) for p in [1,2]]
         settings = validate_settings({"scope": ["192.0.2.1-192.0.2.2"]})
         result = build_results(rows,settings,None)
         for row in result["devices"]: row["type_id"] = DeviceType.query.first().id
+        compact = review_view(result)
+        assert sorted(link["layout_speed_bps"] for link in compact["links"]) == [10**9, 2*10**9]
+        assert all("interfaces" not in row for row in compact["devices"])
         owner = User.query.filter_by(username="admin").one()
         job = NetworkDiscoveryJob(id="links-job",owner_id=owner.id,settings=settings,results=result,status="completed")
         db.session.add(job);db.session.commit()
@@ -1373,6 +1378,11 @@ def test_import_persists_parallel_links_routes_evidence_and_selective_monitors(a
             positions={row["id"]:dict(x=i*300,y=0) for i,row in enumerate(result["devices"])}, routes={result["links"][0]["id"]:route})
         imported = import_results(job,payload,owner.id);db.session.commit()
         assert len(imported["links"]) == 2 and imported["monitoring_endpoints"] == 4
+        with app.test_request_context("/"):
+            elements = get_map_elements(imported["map_id"])
+            assert sorted(edge["data"]["layout_speed_bps"] for edge in elements["edges"]) == [10**9, 2*10**9]
+            assert sorted(node["data"]["hostname"] for node in elements["nodes"]) == sorted(row["hostname"] for row in compact["devices"])
+            assert len(elements["edges"]) == len(compact["links"])
         assert NetworkLinkEvidence.query.filter(NetworkLinkEvidence.link_id.in_(imported["links"])).count() == 2
         assert SnmpLinkInterface.query.filter(SnmpLinkInterface.link_id.in_(imported["links"]),SnmpLinkInterface.enabled.is_(True)).count() == 4
         assert SnmpInterfaceMonitor.query.count() == 4

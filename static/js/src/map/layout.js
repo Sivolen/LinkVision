@@ -7,6 +7,7 @@ import { registerCleanup } from './moduleRegistry.js';
 import { updateGroupsForNodes } from './groupResize.js';
 import { updateEdgeLabelsForNodes } from './edgeLabels.js';
 import { updateEdgeCurves } from './edgeBundling.js';
+import { downloadLayoutReport, layoutSettings } from './smartLayout/input.js';
 import { captureTopology, topologyBounds } from './smartLayout/snapshot.js';
 import { createPreview } from './smartLayout/preview.js';
 import { getLayoutLayerMembership } from './layers.js';
@@ -62,7 +63,7 @@ export function initLayout(cy, prepareState) {
         field('calculate').classList.toggle('btn-outline-secondary', hasResult);
         field('apply').hidden = !hasResult;
         field('apply').disabled = busy || applying || !allowed() || field('before').checked
-            || !state?.result?.applicable || !state.result.metrics.moved;
+            || !state?.result?.applicable || !(state.result.metrics.moved || Object.keys(state.result.routes || {}).length || state.result.clearRoutes?.length);
         field('cancel-job').hidden = !busy;
         field('close').disabled = applying;
         field('settings').disabled = busy || applying;
@@ -104,8 +105,8 @@ export function initLayout(cy, prepareState) {
         resetResult();
         message(`${strings.pins} ${number.format(pins.size)}`);
     }
-    function capture(includeCards) {
-        return captureTopology(cy, pins, includeCards, getLayoutLayerMembership());
+    function capture(includeCards, engineering = false) {
+        return captureTopology(cy, pins, includeCards, getLayoutLayerMembership(), engineering);
     }
     function placementBounds() {
         const { width, height } = getBgDimensions();
@@ -152,8 +153,20 @@ export function initLayout(cy, prepareState) {
                 add(strings[label], number.format(engineering.before[key]) + ' → ' + number.format(engineering.after[key]));
             }
         }
+        for (const metric of ['maxLength', 'bends', 'connectedAspect', 'emptySpace']) {
+            if (Number.isFinite(metrics.after[metric])) add(strings[metric], number.format(metrics.before[metric]) + ' → ' + number.format(metrics.after[metric]));
+        }
         const dimensions = part => `${number.format(part.width)} × ${number.format(part.height)}`;
         add(strings.area, `${dimensions(metrics.before)} → ${dimensions(metrics.after)}`);
+        if (state.engineDiagnostics) {
+            const d = state.engineDiagnostics;
+            add('ULE', d.engineVersion);
+            add(strings.engineSource, d.source);
+            add(strings.engineMode, d.mode);
+            add(strings.engineComponents, number.format(d.connectedComponents));
+            add(strings.engineIsolated, number.format(d.isolated));
+            add(strings.enginePhysicalLinks, number.format(d.physicalLinks));
+        }
         add(strings.elapsed, `${number.format(result.diagnostics.totalMs)} ms`);
         add(strings.profiles, result.detectedTopology.map(profile =>
             field('profile').querySelector(`option[value="${profile}"]`)?.textContent || strings[profile] || strings.incremental).join(', ') || '—');
@@ -170,12 +183,15 @@ export function initLayout(cy, prepareState) {
         else if (before && result.metrics.moved) status = strings.showingOriginal;
         else if (state.mode === 'incremental' && state.candidates.some(item => item.warnings.some(warning => warning.code === 'no-incremental-targets')))
             status = strings.noIncrementalTargets;
+        else if (result.variant === 'original' && state.noApplicable) status = strings.conflict;
         else if (result.variant === 'original' && state.preferred === 0) status = strings.originalRecommended;
         else if (!result.metrics.moved) status = strings.noMovement;
         else if (state.mode === 'incremental') status = strings.incrementalRecommendation;
         else if (metrics.after.edgeForeignGroup > metrics.before.edgeForeignGroup)
             status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
-        else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate) status = strings.tradeoff;
+        else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate
+            || metrics.after.edgeNode > metrics.before.edgeNode || metrics.after.edgeLabel > metrics.before.edgeLabel
+            || metrics.after.labelOverlaps > metrics.before.labelOverlaps) status = strings.tradeoff;
         const routing = result.diagnostics.routing;
         if (routing && !before && result.applicable) {
             const retained = routing.fallback + (routing.preserved || 0) + routing.manual;
@@ -254,13 +270,13 @@ export function initLayout(cy, prepareState) {
         const mode = field('mode').value;
         const ids = field('scope').value === 'selected' ? selected() : null;
         if (ids && !ids.length) return;
-        const settings = { profile: field('profile').value, orientation: field('orientation').value };
+        const settings = layoutSettings({ profile: field('profile').value, orientation: field('orientation').value });
         if (field('orthogonal').checked) settings.routing = 'orthogonal';
         for (const name of ['gap', 'levelGap', 'groupGap', 'padding']) settings[name] = Number(field(name).value);
         for (const name of ['allowGroupGrowth', 'fixCore', 'avoidShapes', 'grid', 'respectTiers']) settings[name] = field(name).checked;
         resetResult();
         const snapshotStarted = performance.now();
-        const snapshot = capture(field('cards').checked);
+        const snapshot = capture(field('cards').checked, ['full', 'backbone'].includes(mode));
         state = { ...snapshot, mode, background: placementBounds(), snapshotMs: performance.now() - snapshotStarted };
         state.area = topologyBounds(state.topology);
         preview.present(state.topology, null, state.area);
@@ -281,10 +297,13 @@ export function initLayout(cy, prepareState) {
             if (data.error || !data.candidates?.length) { message(strings.failed, true); return; }
             state.candidates = data.candidates;
             state.preferred = data.preferred;
+            state.noApplicable = data.noApplicable;
+            state.engineDiagnostics = data.diagnostics;
+            state.report = data.report;
             state.workerMs = performance.now() - workerStarted;
             for (const [index, result] of data.candidates.entries()) {
                 const title = strings['variant' + result.variant[0].toUpperCase() + result.variant.slice(1)];
-                const option = new Option(index === data.preferred ? `${title} · ${strings.recommended}` : title, String(index));
+                const option = new Option(index === data.preferred && !data.noApplicable ? `${title} · ${strings.recommended}` : title, String(index));
                 option.dataset.applicable = String(result.applicable && result.metrics.moved > 0);
                 field('variants').append(option);
             }
@@ -297,7 +316,7 @@ export function initLayout(cy, prepareState) {
             if (job?.worker !== worker) return;
             stopJob(); message(strings.failed, true);
         };
-        worker.postMessage({ topology: snapshot.topology, scope: ids ? { ids } : null, mode, settings, alternatives: field('alternatives').checked, reportProgress: true,
+        worker.postMessage({ topology: snapshot.topology, scope: ids ? { ids } : null, source: 'map', diagnostic: true, mode, settings, alternatives: field('alternatives').checked, reportProgress: true,
             constraints: { bounds: state.background } });
     }
     async function apply() {
@@ -319,13 +338,13 @@ export function initLayout(cy, prepareState) {
                     movement.push({ id, before: { x: item.x, y: item.y, unplaced: item.unplaced },
                         after: { ...after, unplaced: false } });
                 }
-                if (!movement.length) return;
+                if (!movement.length && !Object.keys(plan.result.routes || {}).length && !plan.result.clearRoutes?.length) return;
                 const operationId = window.crypto?.randomUUID?.() || `layout-${Date.now()}-${Math.random().toString(36).slice(2)}`;
                 const routes = [];
                 for (const [id, path] of Object.entries(plan.result.routes || {})) {
                     const edge = cy.getElementById(id);
                     if (!/^link_\d+$/.test(id) || !edge.length || edge.data('isCollapseProxy')
-                        || edge.data('manual_route') || path.length < 3 || path.length > 18) throw new Error(strings.conflict);
+                        || edge.data('manual_route') && edge.data('manual_route').origin !== 'layout' || path.length < 3 || path.length > 18) throw new Error(strings.conflict);
                     const [source] = path, target = path.at(-1);
                     const points = path.slice(1, -1).map(point => {
                         const control = relativeControl(source, target, point);
@@ -334,7 +353,13 @@ export function initLayout(cy, prepareState) {
                             || Math.hypot(restored.x - point.x, restored.y - point.y) > 1e-4) throw new Error(strings.conflict);
                         return control;
                     });
-                    routes.push({ id: Number(id.slice(5)), before: null, after: { mode: 'segments', origin: 'layout', points } });
+                    routes.push({ id: Number(id.slice(5)), before: edge.data('manual_route') || null, after: { mode: 'segments', origin: 'layout', points } });
+                }
+                for (const id of plan.result.clearRoutes || []) {
+                    const edge = cy.getElementById(id);
+                    const previous = edge.data('manual_route');
+                    if (!/^link_\d+$/.test(id) || !edge.length || previous?.origin !== 'layout') throw new Error(strings.conflict);
+                    routes.push({ id: Number(id.slice(5)), before: previous, after: null });
                 }
                 const record = prepareState(strings.title, movement, routes);
                 rememberLocalOperation(operationId);
@@ -434,12 +459,13 @@ export function initLayout(cy, prepareState) {
             await flushPendingDragSaves();
             if (!active || !allowed()) return;
             field('scope').value = selected().length ? 'selected' : 'map';
-            field('mode').value = 'preserve';
+            field('mode').value = 'full';
             showDialog();
         } finally { launching = false; }
     }
     opener.addEventListener('click', open, { signal });
     field('calculate').addEventListener('click', calculate, { signal });
+    field('export-diagnostics')?.addEventListener('click', () => downloadLayoutReport(state?.report), { signal });
     field('apply').addEventListener('click', apply, { signal });
     field('settings').addEventListener('change', () => { resetResult(); message(''); }, { signal });
     field('pick').addEventListener('click', startPicker, { signal });

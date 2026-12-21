@@ -439,7 +439,7 @@ const profileRoot = resolve(tmpdir());
 const profile = await mkdtemp(join(profileRoot, 'linkvision-layout-test-'));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const args = firefox ? ['--wait-for-browser', '-headless', '-no-remote', '-profile', profile, url]
-    : ['--headless=new', '--no-first-run', '--disable-background-networking', '--window-size=1280,950', `--user-data-dir=${profile}`, url];
+    : ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking', '--window-size=1280,950', `--user-data-dir=${profile}`, url];
 const child = spawn(browser, args, { windowsHide: true, stdio: 'ignore' });
 let timeout;
 try {

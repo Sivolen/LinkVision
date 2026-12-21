@@ -644,3 +644,52 @@ test('compound fallback can be calculated without engineering subplans', async (
     assert.equal(fallback.metrics.engineering.after.measuredDevices, 0);
     assert.ok(fallback.strategies.every(strategy => !strategy.engineering));
 });
+
+test('ULE full calculation is invariant to imported IDs, coordinates and automatic routes', async () => {
+    const { layoutDevice } = await import('../../static/js/src/map/smartLayout/input.js');
+    const { engineeringFixture } = await import('./fixtures/networkEngineeringTopology.mjs');
+    const { topology } = engineeringFixture();
+    const nodes = topology.nodes.map((node, i) => layoutDevice({ id: 'draft-' + i, name: node.name,
+        hostname: node.name, primaryIp: 'test-' + String(i).padStart(4, '0'), type: node.type,
+        width: node.w, height: node.h, icon: '/icon.png', visible: true }));
+    const mapping = new Map(topology.nodes.map((node, i) => [node.id, nodes[i].id]));
+    const edges = topology.edges.map((edge, i) => ({ ...edge, id: 'draft-link-' + i,
+        source: mapping.get(edge.source), target: mapping.get(edge.target), sourceInterface: 'port-' + i, targetInterface: 'uplink', speed: 1e9 }));
+    const settings = { routing: 'orthogonal', profile: 'auto', orientation: 'vertical' };
+    const draft = await generateCandidates({ topology: { nodes, edges, groups: [] }, source: 'discovery',
+        mode: 'full', settings, seed: 42, diagnostic: true }, true, { hierarchy, mesh });
+    const chosen = draft.candidates[draft.preferred];
+    assert.ok(chosen.applicable && chosen.variant !== 'original');
+    const ids = new Map(nodes.map((node, i) => [node.id, String(1000 - i)]));
+    const imported = nodes.map(node => ({ ...node, id: ids.get(node.id), ...chosen.positions[node.id], unplaced: false }));
+    const importedEdges = edges.map((edge, i) => ({ ...edge, id: 'link_' + (500 - i), source: ids.get(edge.source), target: ids.get(edge.target),
+        ...(chosen.routes?.[edge.id] && { manual: { mode: 'segments', origin: 'layout', points: [] } }) }));
+    const editor = await generateCandidates({ topology: { nodes: imported.reverse(), edges: importedEdges.reverse(), groups: [] },
+        source: 'map', mode: 'full', settings, seed: 42, diagnostic: true }, true, { hierarchy, mesh });
+    const result = editor.candidates[editor.preferred];
+    assert.equal(result.variant, chosen.variant);
+    assert.ok(editor.candidates.some(candidate => candidate.variant === 'original'));
+    for (const node of nodes) assert.deepEqual(result.positions[ids.get(node.id)], chosen.positions[node.id]);
+    for (const [i, edge] of edges.entries()) assert.deepEqual(result.routes?.['link_' + (500 - i)], chosen.routes?.[edge.id]);
+    const quality = result => Object.fromEntries(Object.entries(result.metrics.geometry.after).filter(([key]) => key !== 'displacement'));
+    assert.deepEqual(quality(result), quality(chosen));
+    assert.ok(!JSON.stringify(editor.report).includes('test-0000'));
+});
+
+
+test('full ULE keeps two large access fanouts compact and isolates independent components', async () => {
+    const nodes = Array.from({ length: 125 }, (_, i) => node('n' + i, i % 25 * 85, Math.floor(i / 25) * 100));
+    const pairs = [['n0', 'n1']];
+    for (let i = 2; i < 28; i++) pairs.push([i < 22 ? 'n0' : 'n1', 'n' + i]);
+    for (let i = 28; i < 38; i += 2) pairs.push(['n' + i, 'n' + (i + 1)]);
+    const result = await generateCandidates({ topology: graph(nodes, pairs), mode: 'full', seed: 42 }, true, { hierarchy, mesh });
+    const best = result.candidates[result.preferred];
+    assert.ok(best.applicable && best.variant !== 'original');
+    assert.equal(result.diagnostics.connectedComponents, 6);
+    assert.equal(result.diagnostics.isolated, 87);
+    assert.ok(best.strategies.some(item => item.profile === 'hub' && item.nodes === 21));
+    assert.ok(best.strategies.some(item => item.profile === 'hub' && item.nodes === 7));
+    assert.equal(best.metrics.after.overlaps, 0);
+    assert.equal(best.metrics.after.componentGeometry.length, 6);
+    assert.ok(best.metrics.after.aspect < 2.5);
+});

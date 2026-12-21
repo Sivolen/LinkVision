@@ -27,6 +27,15 @@
         data-routing-preview="{{ _('Ортогональные маршруты сохраняются вместе с расстановкой.') }}" data-routing-created="{{ _('Построено') }}" data-routing-fallback="{{ _('Текущая геометрия') }}"
         data-no-incremental-targets="{{ _('Нет новых или выбранных устройств для расстановки. Добавьте устройства либо выделите объекты, которые необходимо разместить.') }}"
         data-incremental-recommendation="{{ _('Размещены новые или выбранные устройства. Остальные устройства остаются на месте.') }}"
+        data-engine-source="{{ 'Graph source' if current_locale == 'en' else 'Источник графа' }}"
+        data-engine-mode="{{ 'Mode' if current_locale == 'en' else 'Режим расчёта' }}"
+        data-engine-components="{{ 'Connected components' if current_locale == 'en' else 'Связанные компоненты' }}"
+        data-engine-isolated="{{ 'Isolated devices' if current_locale == 'en' else 'Изолированные устройства' }}"
+        data-engine-physical-links="{{ 'Physical links' if current_locale == 'en' else 'Физические связи' }}"
+        data-max-length="{{ 'Longest link' if current_locale == 'en' else 'Максимальная длина связи' }}"
+        data-bends="{{ 'Route bends' if current_locale == 'en' else 'Изгибы маршрутов' }}"
+        data-connected-aspect="{{ 'Maximum component aspect ratio' if current_locale == 'en' else 'Максимальные пропорции компоненты' }}"
+        data-empty-space="{{ 'Empty space ratio' if current_locale == 'en' else 'Доля свободного пространства' }}"
         data-engineering-alignment="{{ _('Ошибка выравнивания уровней') }}"
         data-engineering-symmetry="{{ _('Ошибка симметрии') }}"
         data-engineering-intervals="{{ _('Неравномерность интервалов') }}"
@@ -39,6 +48,7 @@
         data-variant-full="{{ _('Полная интеллектуальная') }}" data-variant-incremental="{{ _('Инкрементальная') }}"
         data-variant-compact="{{ _('Компактный') }}"
         data-variant-backbone="{{ _('Сначала магистраль') }}" data-variant-layered="{{ _('Уровни магистрали') }}"
+        data-variant-regional="{{ 'Regional arrangement' if current_locale == 'en' else 'Региональная компоновка' }}"
         data-variant-multi-center="{{ _('Несколько центров') }}"
         data-variant-force="{{ _('Свободная группировка') }}"
         data-backbone-first="{{ _('Сначала магистраль') }}" data-compound-layered="{{ _('Уровни магистрали') }}"
@@ -134,7 +144,7 @@
                     <label><input class="form-check-input" type="checkbox" data-layout="allowGroupGrowth"> {{ _('Разрешить расширение групп') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="avoidShapes"> {{ _('Обходить декоративные фигуры') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="grid"> {{ _('Привязка к сетке') }}</label>
-                    <label><input class="form-check-input" type="checkbox" data-layout="alternatives"> {{ _('Рассчитать дополнительные варианты') }}</label>
+                    <label><input class="form-check-input" type="checkbox" checked data-layout="alternatives"> {{ _('Рассчитать дополнительные варианты') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="orthogonal"> {{ _('Рассчитать ортогональные маршруты') }}</label>
                     <div class="smart-layout-actions">
                         <button class="btn btn-sm btn-outline-secondary" type="button" data-layout="pin">{{ _('Закрепить выделенные') }}</button>
@@ -156,6 +166,7 @@
             <details class="smart-layout-details" data-layout="quality" hidden>
                 <summary>{{ _('Показатели и диагностика') }}</summary>
                 <ul class="smart-layout-summary" data-layout="metrics"></ul>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-layout="export-diagnostics">{{ 'Export layout diagnostics' if current_locale == 'en' else 'Экспорт диагностики раскладки' }}</button>
                 <details class="smart-layout-diagnostics smart-layout-details" data-layout="diagnostics" hidden>
                     <summary>{{ _('Диагностика сегментов') }}</summary>
                     <label class="form-check"><input class="form-check-input" type="checkbox" data-layout="highlight"> {{ _('Подсветить магистраль и проблемные группы') }}</label>
