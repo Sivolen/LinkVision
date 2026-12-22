@@ -298,7 +298,7 @@ export function initLayout(cy, prepareState) {
         try { worker = new Worker(dialog.dataset.worker); }
         catch { message(strings.failed, true); return; }
         const workerStarted = performance.now();
-        job = { worker, timer: setTimeout(() => { stopJob(); message(strings.timeout, true); }, 30000) };
+        job = { worker, timer: setTimeout(() => { stopJob(); message(strings.timeout, true); }, 60000) };
         toggleBusy(true);
         message(strings.working);
         worker.onmessage = ({ data }) => {

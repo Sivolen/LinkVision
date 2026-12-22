@@ -6,13 +6,14 @@ import { placeIncremental, refineCorridors, refineCrossings } from './refinement
 import { routeDiagram } from './routing.js';
 import { segmentRoutingObstacles } from './segments.js';
 import { engineeringProfile, arrangeEngineering, measureEngineering, assignEngineeringRoles, redundantTier, compactRedundant } from './engineering.js';
+import { accessRegions, arrangeAccessTree, orientSpatialBlocks, spatialPlacement } from './spatial.js';
 
 const profiles = ['auto', 'leaf-spine', 'hierarchy', 'ring', 'hub', 'mesh', 'cluster', 'grid', 'circle'];
 const modes = ['preserve', 'hybrid', 'full', 'incremental'];
 
 function optionsFrom(settings, seed, mode) {
     const distance = (key, fallback) => Math.min(300, Math.max(12, Number(settings[key]) || fallback));
-    const permitted = ['backbone-first', 'compound-layered', 'compound-force', 'multi-center'];
+    const permitted = ['backbone-first', 'compound-layered', 'compound-force', 'multi-center', 'spatial'];
     if (mode === 'hybrid') permitted.push('structure');
     return {
         profile: profiles.includes(settings.profile) ? settings.profile : 'auto',
@@ -306,6 +307,10 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
             }
             units = units.flatMap((unit, index) => absorbed.has(index) ? [] : [[...unit, ...(additions.get(index) || [])]]);
         }
+        if (options.strategy === 'spatial' && !parent && !engineering && members.length >= 25) {
+            const regions = accessRegions(members, local);
+            if (regions) units = regions;
+        }
         for (const unit of units) {
             const group = unit.map(id => byId.get(id));
             const subgraph = connect(group, [...new Set(group.flatMap(item => [...local.get(item.id).values()]))]);
@@ -330,16 +335,18 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
                 return new Map(footprint.map((item, index) => [item.id, { x: index % columns * width,
                     y: Math.floor(index / columns) * height }]));
             })();
-            const gateway = options.segmented && units.length > 1 && specification?.profile === 'hub'
+            const gateway = (options.segmented || options.strategy === 'spatial') && units.length > 1 && specification?.profile === 'hub'
                 && specification.roots.length === 1 && group.some(item => item.id === specification.roots[0]
                     && [...local.get(item.id).keys()].some(peer => !subgraph.get(item.id).has(peer))) ? specification.roots[0] : null;
-            let points = compactPoints || gridPoints || specification && arrangeEngineering(footprint, subgraph, specification,
+            const spatialTree = options.strategy === 'spatial' && specification?.profile === 'hierarchy'
+                ? await arrangeAccessTree(footprint, subgraph, options, graph, plans) : null;
+            let points = spatialTree || compactPoints || gridPoints || specification && arrangeEngineering(footprint, subgraph, specification,
                 gateway ? { ...options, openFan: true } : options);
             if (specification) options.engineeringPlans.push({ scope: parent?.id ?? null, items: footprint, adjacency: subgraph, specification, options: {
                 gap: options.gap, orientation: options.orientation,
             } });
             if (points) {
-                engineRun.actual = compactPoints ? 'compact-redundant' : gridPoints ? 'grid' : specification.profile;
+                engineRun.actual = spatialTree ? 'spatial-access-tree' : compactPoints ? 'compact-redundant' : gridPoints ? 'grid' : specification.profile;
                 engineRun.engineering = true;
                 if (compactPoints) {
                     engineRun.redundantTier = redundant;
@@ -423,7 +430,12 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
     const global = mode === 'hybrid' || mode === 'full';
     const backboneStarted = performance.now();
     const regionalOptions = parent && options.strategy !== 'structure' ? { ...options, strategy: 'backbone-first', intent: 'balanced' } : options;
-    const planned = global && blocks.length ? await planBackbone(blocks, blockGraph, relations, rank, regionalOptions, engines, limit) : null;
+    const obstacles = items.filter(item => item.shape && item.fixed);
+    const spatial = global && blocks.length && regionalOptions.strategy === 'spatial'
+        ? await spatialPlacement(blocks, blockGraph, relations, regionalOptions, engines, obstacles, limit, graph, plans) : null;
+    const planned = spatial ? { points: spatial.points, diagnostics: spatial.diagnostics }
+        : global && blocks.length ? await planBackbone(blocks, blockGraph, relations, rank,
+            regionalOptions.strategy === 'spatial' ? { ...regionalOptions, strategy: 'multi-center' } : regionalOptions, engines, limit) : null;
     if (planned) {
         options.timings.backboneMs += performance.now() - backboneStarted;
         if (blocks.length > 1) for (const [index, run] of planned.diagnostics.entries()) {
@@ -434,14 +446,13 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         }
     }
     const packStarted = performance.now();
-    const obstacles = items.filter(item => item.shape && item.fixed);
-    const placement = planned && placeBackbone(blocks, planned.points, relations, rank, regionalOptions, limit, obstacles, planned.diagnostics);
-    if (placement && mode === 'full' && options.engineering && !limit && !obstacles.length
+    const placement = spatial || planned && placeBackbone(blocks, planned.points, relations, rank, regionalOptions, limit, obstacles, planned.diagnostics);
+    if (!spatial && placement && mode === 'full' && options.engineering && !limit && !obstacles.length
         && blocks.every(block => !block.fixed)) {
         placement.points = packComponents(blocks, blockGraph, placement.points, options.groupGap * 2, isolates);
     }
     const fanOrientations = [];
-    if (placement && options.segmented) for (const block of blocks.filter(item => item.gateway)) {
+    if (placement && (options.segmented || options.strategy === 'spatial')) for (const block of blocks.filter(item => item.gateway)) {
         const center = placement.points.get(block.id);
         const external = relations.filter(edge => edge.source === block.id || edge.target === block.id);
         const local = [...block.points].map(([id, point]) => [id, { x: point.x - block.geometry.x, y: point.y - block.geometry.y }]);
@@ -474,6 +485,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         }
         fanOrientations.push({ gateway: block.gateway, turn: choice.turn * 90 });
     }
+    const spatialOrientations = spatial ? orientSpatialBlocks(blocks, relations, placement, graph) : [];
     if (placement && relations.length) {
         const ports = new Set(relations.flatMap(edge => [edge.sourcePort, edge.targetPort]));
         const backbone = blocks.filter(block => rank.get(block.id).core).flatMap(block => block.group
@@ -482,7 +494,7 @@ async function proposedPositions(items, edges, graph, roles, options, mode, pare
         options.global.push({ scope: parent?.id ?? null, blocks: blocks.length, links: relations.length,
             ports: [...ports], backbone, method: placement.method, strategy: regionalOptions.strategy,
             trials: placement.trials, accepted: placement.accepted, metrics: placement.metrics,
-            relaxedAxis: Boolean(placement.relaxedAxis), fanOrientations, elapsedMs: performance.now() - packStarted,
+            relaxedAxis: Boolean(placement.relaxedAxis), fanOrientations, spatialOrientations, elapsedMs: performance.now() - packStarted,
             ...(options.audit && {
                 compounds: blocks.map(({ id, w, h, group, fixed }) => ({ id, w, h, members: group.map(item => item.id), fixed })),
                 routes: relations, skeleton: planned.diagnostics, initial: Object.fromEntries(planned.points),
@@ -743,7 +755,8 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     for (const ids of options.structural.values()) for (const id of ids || []) protect(id);
     const orientationStarted = performance.now();
     const orientation = options.profile === 'auto' && ['hybrid', 'full'].includes(mode)
-        ? orientGroups(graph, plans, positions, groupBounds, constraints.bounds, options.intent, protectedNodes) : null;
+        ? orientGroups(graph, plans, positions, groupBounds, constraints.bounds, options.intent,
+            options.strategy === 'spatial' ? new Set() : protectedNodes) : null;
     const orientationMs = performance.now() - orientationStarted;
     const afterOrientation = options.audit && { positions: Object.fromEntries(positions), groupBounds: Object.fromEntries(groupBounds),
         metrics: score(graph, positions, groupBounds) };

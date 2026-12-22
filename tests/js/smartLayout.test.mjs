@@ -10,6 +10,7 @@ import { pack, rectangle, score, throughRectangle } from '../../static/js/src/ma
 import { generateCandidates, rankFullCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
 import { canonicalRequest } from '../../static/js/src/map/smartLayout/input.js';
 import { fitMapContent } from '../../static/js/src/map/fit.js';
+import { accessRegions } from '../../static/js/src/map/smartLayout/spatial.js';
 import { extractBackbone, orientGroups, planBackbone, placeBackbone } from '../../static/js/src/map/smartLayout/backbone.js';
 import { routeDiagram } from '../../static/js/src/map/smartLayout/routing.js';
 import { compactSegments, segmentGeometry } from '../../static/js/src/map/smartLayout/segments.js';
@@ -19,6 +20,41 @@ const hierarchy = createHierarchy(new ELK());
 const node = (id, x = 0, y = 0, props = {}) => ({ id, x, y, w: 40, h: 36, ...props });
 const graph = (nodes, pairs, groups = []) => ({ nodes, groups, edges: pairs.map(([source, target], id) => ({ id, source, target })) });
 const run = (topology, request = {}) => calculateLayout({ topology, mode: 'full', ...request }, { hierarchy, mesh });
+
+test('spatial decomposition keeps transit cycle vertices and attaches pendant trees exactly once', () => {
+    const input = graph(['a','b','c','d','e','f','g'].map(id => node(id)),
+        [['a','b'],['b','c'],['c','a'],['a','d'],['d','e'],['b','f'],['f','g']]);
+    const normalized = normalize(input);
+    const regions = accessRegions([...normalized.nodes.values()], normalized.adjacency);
+    assert.deepEqual(regions.map(region => [...region].sort()).sort((a,b)=>a[0].localeCompare(b[0])),
+        [['a','d','e'],['b','f','g'],['c']]);
+});
+
+test('spatial decomposition preserves a bridge-separated transport ring as a region', () => {
+    const input = graph(['a','b','c','d','e','f','g','h','i'].map(id => node(id)),
+        [['a','b'],['b','c'],['c','d'],['d','a'],['b','e'],['e','f'],['f','g'],['g','e'],['c','h'],['h','i']]);
+    const normalized = normalize(input);
+    const regions = accessRegions([...normalized.nodes.values()], normalized.adjacency);
+    assert.ok(regions.some(region => ['a','b','c','d','h','i'].every(id => region.includes(id))));
+    assert.equal(new Set(regions.flat()).size, input.nodes.length);
+    assert.equal(regions.flat().length, input.nodes.length);
+});
+
+test('spatial region solver preserves the physical graph and separates mixed areas deterministically', async () => {
+    const nodes = Array.from({length: 48}, (_,i) => node('area-' + i, i * 100, i % 5 * 200));
+    const pairs = [['area-0','area-12'],['area-12','area-24'],['area-24','area-36'],['area-36','area-0'],['area-0','area-24']];
+    for (let region=0; region<4; region++) for (let i=1; i<12; i++) pairs.push(['area-'+region*12,'area-'+(region*12+i)]);
+    const topology = graph(nodes, pairs), serialized = JSON.stringify(topology);
+    const settings = { strategy: 'spatial' };
+    const first = await run(topology, { settings, seed: 42 });
+    const second = await run(topology, { settings, seed: 42 });
+    assert.ok(first.applicable);
+    assert.equal(first.metrics.after.physicalLinks, pairs.length);
+    assert.equal(first.metrics.after.overlaps, 0);
+    assert.deepEqual(first.positions, second.positions);
+    assert.equal(JSON.stringify(topology), serialized);
+    assert.ok(first.diagnostics.global.some(entry => entry.method === 'multilevel-spatial'));
+});
 
 test('V5 rejects missing physical endpoints and duplicate IDs while retaining parallel links', () => {
     const topology = graph([node('a'), node('b')], [['a', 'b'], ['a', 'b']]);

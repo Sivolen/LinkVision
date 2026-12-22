@@ -1,4 +1,4 @@
-import { bodyRectangle, bounds, boxIndex, contains, crosses, rectangle, pack, score, spatialBalance, throughRectangle } from './packing.js';
+import { bodyRectangle, bounds, boxIndex, contains, crosses, rectangle, pack, score, spatialBalance, throughRectangle, visualRectangle } from './packing.js';
 import { components, coreNumbers, structuralStats, transitScores } from './topology.js';
 import { arrange, detectProfile } from './strategies.js';
 import { arrangeEngineering, compactRedundant, redundantTier } from './engineering.js';
@@ -691,7 +691,7 @@ export function orientGroups(graph, groupPlans, positions, groupBounds, limit, i
                 const center = transform(frame);
                 const members = graph.children.get(group.id).filter(item => item.visible !== false && (!item.shape || item.portal));
                 const boxes = members.map(item => item.group ? rectangle(trialGroups.get(item.id) || item)
-                    : bodyRectangle(item, trialNodes.get(item.id) || item));
+                    : visualRectangle(item, trialNodes.get(item.id) || item));
                 const w = Math.max(group.titleWidth || 1, quarter ? frame.h : frame.w,
                     ...boxes.map(box => 2 * Math.max(center.x - box.x1, box.x2 - center.x) + 2));
                 const h = Math.max(quarter ? frame.w : frame.h,

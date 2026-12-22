@@ -33,7 +33,7 @@ if (!isMainThread) {
         for (let i = 1; i <= count; i++) t.edges.push({ source: 'n0', target: 'n' + i });
         cases.push(['star-' + count, t]);
     }
-    for (const count of [50, 100, 400, 1000]) cases.push(['mixed-' + count, { ...zeroStateTopology(count), groups: [] }]);
+    for (const count of [50, 100, 400, 500, 600, 1000]) cases.push(['mixed-' + count, { ...zeroStateTopology(count), groups: [] }]);
     const dense = { ...zeroStateTopology(1000), groups: [] };
     for (let i = 0; i < 1000; i++) for (const span of [7, 13])
         dense.edges.push({ source: 'node-' + i, target: 'node-' + ((i + span) % 1000) });

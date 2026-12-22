@@ -216,6 +216,8 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
         if (request.topology.groups?.length > 1) plans.push(['multi-center', 'crossings', undefined, false]);
         plans.push(['compound-layered', 'layered']);
         const { nodes, edges = [], groups = [] } = request.topology;
+        if (full && request.settings.profile === 'auto' && !request.scope?.ids && !request.constraints?.pinned?.length
+            && !request.constraints?.bounds && parts.some(part => part.length >= 70)) plans.push(['spatial', 'spatial']);
         if (groups.length > 1) plans.push(['multi-center', 'multiCenter', plans[0][0] === 'multi-center'
             ? request.settings?.orientation === 'horizontal' ? 'vertical' : 'horizontal' : undefined]);
         else {
@@ -348,7 +350,7 @@ async function generateCanonicalCandidates(request, alternatives, engines, onPro
     onProgress(1);
     const finalRanking = ranking && rankFullCandidates(candidates);
     if (finalRanking) preferred = finalRanking.preferred;
-    const diagnostics = { engineVersion: '5.0-experimental', source: request.source || 'api', mode: request.mode,
+    const diagnostics = { engineVersion: 'spatial-experimental', source: request.source || 'api', mode: request.mode,
         nodes: topology.nodes.filter(item => !item.shape && item.visible !== false).length,
         physicalLinks: topology.edges?.filter(edge => !edge.collapsedProxy && !edge.service).length || 0,
         connectedComponents: parts.filter(part => part.length > 1).length, isolated: parts.filter(part => part.length === 1).length,

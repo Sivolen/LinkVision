@@ -13,6 +13,7 @@ const size = fixture?.nodes.length || Number(process.argv[5] || 8), probes = siz
     expectedLinks = fixture?.edges.length || (size === 8 ? 7 : size * 2);
 const dense = process.argv.includes('--dense-map');
 const editorOnly = process.argv.includes('--editor-only');
+const applyVariant = process.argv.find(arg => arg.startsWith('--variant='))?.slice('--variant='.length);
 if (editorOnly && !fixture) throw Error('Editor-only requires a fixture');
 const measurements = {};
 const out = resolve(output); await mkdir(out, { recursive: true });
@@ -441,13 +442,18 @@ try {
         await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 1"), 60000);
         await until(() => evaluate("!!sessionStorage.getItem('ule-test-positions-map')"), 60000);
         await bothThemes('real-layout-preview');
+        await writeFile(join(out, 'preview-report.json'), JSON.stringify(await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map'))"), null, 2));
         const recommendedIndex = await evaluate("document.querySelector('[data-layout=variants]').value");
         const variants = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map')).result.candidates.map((c,index)=>({index,variant:c.variant,applicable:c.applicable}))");
         for (const candidate of variants.filter(c => c.applicable && c.variant !== 'original')) {
             await evaluate(`(() => { const select=document.querySelector('[data-layout=variants]'); select.value=${JSON.stringify(String(candidate.index))}; select.dispatchEvent(new Event('change')); })()`);
+            await click('#smartLayoutDialog [data-layout=fit]');
             await bothThemes('real-candidate-' + candidate.variant);
         }
-        await evaluate(`(() => { const select=document.querySelector('[data-layout=variants]'); select.value=${JSON.stringify(recommendedIndex)}; select.dispatchEvent(new Event('change')); })()`);
+        const selectedIndex = applyVariant ? variants.find(candidate => candidate.variant === applyVariant && candidate.applicable)?.index : recommendedIndex;
+        if (selectedIndex === undefined) throw Error('Requested candidate is unavailable: ' + applyVariant);
+        await evaluate(`(() => { const select=document.querySelector('[data-layout=variants]'); select.value=${JSON.stringify(String(selectedIndex))}; select.dispatchEvent(new Event('change')); })()`);
+        await click('#smartLayoutDialog [data-layout=fit]');
         if (await positions() !== original) throw Error('Real preview changed the baseline');
         const advertised = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-positions-map'))[Number(document.querySelector('[data-layout=variants]').value)]");
         await click('#smartLayoutDialog [data-layout=apply]');
