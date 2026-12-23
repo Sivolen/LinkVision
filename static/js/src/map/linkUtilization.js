@@ -87,7 +87,8 @@ export function initLinkUtilization(cy,mapId) {
         for(const endpoints of links.values())if(Object.values(endpoints).some(side=>side.enabled))count++;
         setStatus(count?`${text('Связей с мониторингом','Monitored links')}: ${count}`:text('Нет связей с включённым SNMP-мониторингом. Включите его в карточке связи.','No links have SNMP monitoring enabled. Enable it in the link editor.'));
     };
-    const number = value => new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(value);
+    const numberFormatter = new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
+    const number = value => numberFormatter.format(value);
     const rate = value => rateLabel(value,text);
     const stateLabel = state => ({up:'UP',down:'DOWN',degraded:text('LAG деградировал','LAG degraded'),administratively_down:text('Выключен','Admin down'),
         lower_layer_down:text('Нижний уровень DOWN','Lower layer down'),stale:text('Устарело','Stale'),
@@ -113,7 +114,7 @@ export function initLinkUtilization(cy,mapId) {
             if (!previous) return;
             setSnmpEdgeView(edge, null);
             edge.updateStyle();
-            return true;
+            return {edge, previous};
         }
         const label = nativeLabel(visibleLinkName(edge), view);
         const native = !edge.hasClass('lv-html-link-label');
@@ -124,7 +125,7 @@ export function initLinkUtilization(cy,mapId) {
             && previous.utilization === view.utilization) return;
         setSnmpEdgeView(edge, { ...view, label });
         if (previous?.color !== view.color || (native && previous.label !== label)) edge.updateStyle();
-        return true;
+        return {edge, previous};
     };
     function nativeLabel(base, view) {
         const mode = labels.value;
@@ -143,17 +144,21 @@ export function initLinkUtilization(cy,mapId) {
     const drawDirty = () => {
         drawFrame = null;
         if (!enabled || disposed || cy.destroyed()) return;
-        let labelsChanged = false;
+        const changes = [];
+        const update = edge => {
+            const change = draw(edge);
+            if (change) changes.push(change);
+        };
         cy.batch(() => {
             for (const id of dirty) {
                 const edge = cy.getElementById(id);
-                if (edge.isEdge()) labelsChanged = draw(edge) || labelsChanged;
+                if (edge.isEdge()) update(edge);
             }
             // Proxies represent multiple links; compute their worst current state.
-            cy.edges('[?isCollapseProxy]').forEach(edge => { labelsChanged = draw(edge) || labelsChanged; });
+            cy.edges('[?isCollapseProxy]').forEach(update);
         });
         dirty.clear();
-        if (labelsChanged) cy.emit('snmp:display-changed');
+        if (changes.length) cy.emit('snmp:display-changed', [changes]);
     };
     const schedule = ids => {
         for (const id of ids) dirty.add(id);

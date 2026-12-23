@@ -10,7 +10,8 @@ export const stateLabel = (state, t) => ({
     no_data:t('Нет данных','No data'), mixed:t('Несколько состояний','Multiple states'),
 })[state] || t('Неизвестно','Unknown');
 
-export const formatMetric = value => value == null || !Number.isFinite(value) ? 'N/A' : new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(value);
+const metricFormatter = new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
+export const formatMetric = value => value == null || !Number.isFinite(value) ? 'N/A' : metricFormatter.format(value);
 export function rateLabel(value,t) {
     if(value == null || !Number.isFinite(value))return 'N/A';
     const power=value>=1e12?4:value>=1e9?3:value>=1e6?2:value>=1e3?1:0;

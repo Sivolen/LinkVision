@@ -34,7 +34,7 @@
 //   • тема переключается чистым CSS (переменные в style.css), граф не трогаем.
 import { registerCleanup } from './moduleRegistry.js';
 import { isCyAlive } from './labelScale.js';
-import { isMapCovered, PRESENTATION_RESUMED } from './mapPresentation.js';
+import { isMapCovered, PRESENTATION_RESUMED, labelViewportTransform } from './mapPresentation.js';
 
 export const NATIVE_LABEL_OFF_CLASS = 'lv-html-label';
 
@@ -227,9 +227,8 @@ export function initDeviceLabels(cy) {
 
     /** pan+zoom одним transform слоя; режим «идёт жест» включает GPU-слой. */
     function applyViewport() {
-        const pan = cy.pan();
         const zoom = cy.zoom();
-        const transform = `translate(${round(pan.x)}px, ${round(pan.y)}px) scale(${Math.round(zoom * 10000) / 10000})`;
+        const transform = labelViewportTransform(cy);
         if (transform !== layerTransform) {
             layerTransform = transform;
             layer.style.transform = transform;

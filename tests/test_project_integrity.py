@@ -442,7 +442,11 @@ def test_device_label_cards_share_geometry_between_themes():
     # (pan+zoom), а не пересчётом каждой карточки на каждом кадре зума.
     labels = (ROOT / "static/js/src/map/deviceLabels.js").read_text(encoding="utf-8")
     assert "layer.style.transform" in labels
-    assert "scale(${Math.round(zoom * 10000) / 10000})" in labels
+    assert "labelViewportTransform(cy)" in labels
+    link_labels = (ROOT / "static/js/src/map/linkLabels.js").read_text(encoding="utf-8")
+    assert "labelViewportTransform(cy)" in link_labels
+    presentation = (ROOT / "static/js/src/map/mapPresentation.js").read_text(encoding="utf-8")
+    assert "translate(${x}px, ${y}px) scale(${cy.zoom()})" in presentation
     card_transform = labels.split("const transform = `translate(", 1)[1].split("`;", 1)[0]
     assert "scale" not in card_transform, "у карточки не должно быть собственного scale"
     assert "offsetWidth" in labels and "sizeStale" in labels, "размеры карточек кэшируются"

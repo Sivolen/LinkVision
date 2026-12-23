@@ -370,11 +370,13 @@ async function image(name, canvas) {
             ]);
             await until(() => labels().some(label => label.textContent.startsWith('10GE1/0/1')));
             for (const [id, prefix] of [['diag1', '10GE1/0/1'], ['diag2', '10GE2/0/1']]) {
-                const mid = labelGraph.getElementById(id).midpoint();
-                const transform = labels().find(label => label.textContent.startsWith(prefix))?.style.transform;
+                const mid = labelGraph.getElementById(id).renderedMidpoint();
+                const label = labels().find(label => label.textContent.startsWith(prefix));
+                const rect = label?.getBoundingClientRect(), mapRect = labelMap.getBoundingClientRect();
                 check('rotated label stays centred on ' + id + ' when only its axis-aligned bounds overlap',
-                    transform?.startsWith('translate(' + Math.round(mid.x) + 'px, ' + Math.round(mid.y) + 'px)')
-                    && Number(transform.match(/rotate\(([^)]+)rad\)/)?.[1]) > 0.5);
+                    rect && Math.hypot(rect.left + rect.width / 2 - mapRect.left - mid.x,
+                        rect.top + rect.height / 2 - mapRect.top - mid.y) < 0.5
+                    && Number(label.style.transform.match(/rotate\(([^)]+)rad\)/)?.[1]) > 0.5);
             }
         } finally {
             orientation.remove();

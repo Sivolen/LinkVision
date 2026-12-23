@@ -37,3 +37,9 @@ export function setMapCovered(cy, covered) {
         cy.emit(PRESENTATION_RESUMED);
     }
 }
+
+/** Project model-space HTML overlays into the Cytoscape viewport. */
+export function labelViewportTransform(cy) {
+    const { x, y } = cy.pan();
+    return `translate(${x}px, ${y}px) scale(${cy.zoom()})`;
+}
