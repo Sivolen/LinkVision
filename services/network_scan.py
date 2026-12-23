@@ -275,6 +275,12 @@ async def enrich(row, config, options, gate):
                 cdp = await read(snmp_discovery.CDP, True, failures)
                 row["neighbors"] = snmp_discovery.deduplicate(row["neighbors"] + snmp_discovery.parse_cdp(cdp, []))
                 finish("CDP", cdp, failures)
+            if options.get("build_links"):
+                # Read capacity columns before the much larger counter tables.
+                for table, prefix in (("IF-X", IFX_TABLE + ".15"), ("IF-MIB", IF_TABLE + ".5")):
+                    if table in wanted:
+                        values.update(await read(prefix, repetitions=10))
+                        row["interfaces"] = parse_discovery_interfaces(values)
             for table, oid in (("IF-MIB", IF_TABLE), ("IF-X", IFX_TABLE)):
                 if table not in wanted:
                     continue

@@ -556,15 +556,9 @@
                     <label class="form-label small">{{ _('Тип линии (предустановки)') }}</label>
                     <select id="link_type" class="form-select form-select-sm" onchange="applyLinkTypePreset(this.value)">
                         <option value="">{{ _('-- Ручная настройка --') }}</option>
-                        <option value="100m">100m</option>
-                        <option value="1G">1G</option>
-                        <option value="10G">10G</option>
-                        <option value="25G">25G</option>
-                        <option value="100G">100G</option>
-                        <option value="400G">400G</option>
-                        <option value="vlan">vlan</option>
-                        <option value="radio">radio</option>
-                        <option value="tunnel">tunnel</option>
+                        {% for name, preset in link_type_presets.items() %}
+                        <option value="{{ name }}" data-color="{{ preset.line_color }}" data-width="{{ preset.line_width }}" data-style="{{ preset.line_style }}">{{ name }}</option>
+                        {% endfor %}
                     </select>
                 </div>
 

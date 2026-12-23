@@ -16,6 +16,7 @@ from flask_login import login_required, current_user
 from extensions import db
 from models import User, Map, Device, MapShape
 from services import map_service, update_last_map_id
+from services.link_types import LINK_TYPE_PRESETS
 from services.permissions import (
     can_view_map,
     can_edit_map,
@@ -197,6 +198,7 @@ def map_view(map_id):
     return render_template(
         "map_view.html",
         map=map_obj,
+        link_type_presets=LINK_TYPE_PRESETS,
         is_operator=current_user.is_operator,
         can_edit=can_edit,
         can_toggle_lock=can_toggle_map_lock(map_id),

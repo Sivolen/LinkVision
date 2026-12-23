@@ -14,7 +14,8 @@ from services.map_service import invalidate_map_elements_cache
 from services.notifications import notify_map_updated
 from services import log_map_action
 from services import snmp_configuration
-from services.network_identity import logical_interface, neighbor_record, port_key
+from services.network_identity import discovered_link_capacity, logical_interface, neighbor_record, port_key
+from services.link_types import link_preset_for_speed
 
 network_discovery_bp = Blueprint("network_discovery", __name__)
 
@@ -27,6 +28,7 @@ def authorized(job=None):
 
 def review_view(result):
     """Keep walks, raw observations and evidence out of the results screen."""
+    device_index = {device["id"]: device for device in result.get("devices", [])}
     speeds = {}
     for device in result.get("devices", []):
         for port in device.get("interfaces", []) if device.get("snmp") else []:
@@ -36,7 +38,24 @@ def review_view(result):
 
     def speed(device, port):
         values = speeds.get((device, port_key(port)), [])
-        return values[0] if len(values) == 1 and values[0] > 0 else 0
+        return values[0] if len(values) == 1 and values[0] > 0 and values[0] != 4294967295 else 0
+
+    def review_link(link):
+        capacity, source = discovered_link_capacity(link, device_index)
+        logical = (link.get("kind") == "logical" or logical_interface(link.get("source_interface"))
+                   or logical_interface(link.get("target_interface")))
+        kind = "logical" if logical else "physical"
+        endpoint_speeds = (speed(link.get("source"), link.get("source_interface")),
+                           speed(link.get("target"), link.get("target_interface")))
+        layout_speed = (min((value for value in endpoint_speeds if value), default=0)
+                        if kind == "logical" else capacity or 0)
+        return {key: value for key, value in link.items() if key != "evidence"} | {
+            "speed_bps": capacity,
+            "speed_source": source,
+            "layout_speed_bps": layout_speed,
+            "kind": kind,
+            **link_preset_for_speed(capacity),
+        }
 
     devices = [dict(
         (key, device.get(key)) for key in ("id", "name", "primary_ip", "type_id", "selected",
@@ -47,12 +66,7 @@ def review_view(result):
              icmp=device.get("icmp", any(ip.get("icmp") for ip in device["ips"])),
              neighbor_count=len(device["neighbors"])) for device in result.get("devices", [])]
     return dict(revision=result.get("revision"), devices=devices,
-                links=[{key: value for key, value in link.items() if key != "evidence"} | {
-                    "layout_speed_bps": max(speed(link.get("source"), link.get("source_interface")),
-                                            speed(link.get("target"), link.get("target_interface"))),
-                    "kind": "logical" if link.get("kind") == "logical" or logical_interface(link.get("source_interface"))
-                        or logical_interface(link.get("target_interface")) else "physical"}
-                       for link in result.get("links", [])],
+                links=[review_link(link) for link in result.get("links", [])],
                 unresolved_count=len(result.get("unresolved", [])),
                 conflict_count=len(result.get("conflicts", [])))
 

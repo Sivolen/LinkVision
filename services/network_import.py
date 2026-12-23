@@ -7,7 +7,8 @@ from uuid import uuid4
 from sqlalchemy.orm import selectinload
 
 from models import Device, DeviceIP, DeviceType, Link, Map, UserMapSettings, NetworkDeviceIdentity, NetworkLinkEvidence, SnmpConfiguration, SnmpDeviceSchedule, SnmpInterface, SnmpInterfaceMonitor, SnmpLinkInterface, db
-from services.network_identity import aggregate_name, interface_matches, is_aggregate, logical_interface, port_key
+from services.network_identity import aggregate_name, discovered_link_capacity, interface_matches, is_aggregate, logical_interface, port_key
+from services.link_types import link_preset_for_speed
 from services.network_discovery import build_results, inventory_revision, reconcile, reconcile_links
 from services import snmp_configuration, snmp_interfaces
 
@@ -303,6 +304,7 @@ def import_results(job, data, owner_id):
                 raise ValueError("Invalid initial viewport")
             db.session.add(UserMapSettings(user_id=owner_id, map_id=map_id, **viewport))
     rows = copy.deepcopy(job.results.get("devices", []))
+    discovered_devices = {row["id"]: row for row in rows}
     requested = {row["id"] for row in rows if row.get("selected")}
     reconcile(rows, map_id)
     if any(row["match"] == "conflict" and row["id"] in requested for row in rows):
@@ -429,9 +431,12 @@ def import_results(job, data, owner_id):
         route = routes.get(row["id"])
         if route is not None and (not isinstance(route, dict) or route.get("origin") != "layout" or route.get("mode") != "segments"):
             raise ValueError("Invalid automatic route")
-        link = create_link(map_id, a, b, source_port, target_port, manual_route=route, commit=False)
+        speed_bps, speed_source = discovered_link_capacity(row, discovered_devices)
+        link = create_link(map_id, a, b, source_port, target_port, manual_route=route, commit=False,
+            **link_preset_for_speed(speed_bps))
         db.session.add(NetworkLinkEvidence(link_id=link.id, job_id=job.id, confidence=row["confidence"],
-            evidence=dict(protocols=row["protocols"], observations=row["evidence"])))
+            evidence=dict(protocols=row["protocols"], observations=row["evidence"],
+                          speed_bps=speed_bps, speed_source=speed_source)))
         for side, device_id, port in (("source", a, source_port), ("target", b, target_port)):
             matches = ports.get((device_id, port_key(port)), [])
             if len(matches) != 1:

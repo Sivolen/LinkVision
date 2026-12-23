@@ -4,6 +4,7 @@ import { relativeControl, controlPosition } from './linkGeometry.js';
 import { captureTopology } from './smartLayout/snapshot.js';
 import { layoutDevice, downloadLayoutReport, layoutSettings } from './smartLayout/input.js';
 import { setMapCovered } from './mapPresentation.js';
+import { rateLabel } from '../modal/snmpPresentation.js';
 
 export function initNetworkDiscovery(cy, mapId) {
     const modal = document.getElementById('snmpBatchModal');
@@ -558,6 +559,10 @@ export function initNetworkDiscovery(cy, mapId) {
                 ? t('Подтверждено вручную', 'Manually confirmed') : link.confidence === 'bidirectional'
                 ? t('Двусторонняя', 'Bidirectional') : t('Односторонняя', 'Unidirectional');
             meta.append(textElement('strong', reason), textElement('span', link.protocols.join(' / ')));
+            if (link.kind !== 'logical' && !link.edited && link.speed_bps) {
+                const source = link.speed_source === 'snmp' ? 'SNMP' : t('по имени порта', 'by port name');
+                meta.append(textElement('span', rateLabel(link.speed_bps, t) + ' · ' + source));
+            }
             label.append(check, endpoints, meta);
             const edit = document.createElement('details'), summary = document.createElement('summary');
             summary.textContent = t('Проверить порты', 'Review ports'); edit.append(summary);
@@ -857,7 +862,8 @@ export function initNetworkDiscovery(cy, mapId) {
         for (const link of updateSelectionSummary()) {
             const source = mapping.get(link.source), target = mapping.get(link.target);
             if (!nodeIndex.has(source) || !nodeIndex.has(target)) continue;
-            graph.edges.push({ id: 'discovery-' + link.id, source, target, visible: true, enabled: true, width: 2, sourceInterface: link.source_interface, targetInterface: link.target_interface,
+            graph.edges.push({ id: 'discovery-' + link.id, source, target, visible: true, enabled: true,
+                width: link.line_width ?? 2, color: link.line_color, sourceInterface: link.source_interface, targetInterface: link.target_interface,
                 speed: link.layout_speed_bps ?? Math.max(portSpeeds.get(link.source)?.get(link.source_interface) || 0,
                     portSpeeds.get(link.target)?.get(link.target_interface) || 0) });
         }

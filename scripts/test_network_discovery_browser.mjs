@@ -363,6 +363,20 @@ try {
     await click('[data-network-open-map]');
     await until(() => evaluate("!!window.cy && cy.nodes().filter(n=>!n.data('isGroup')&&!n.data('isShape')).length").then(count=>count===size));
     topology = await evaluate("({nodes:cy.nodes().length,edges:cy.edges().length})"); if (topology.edges !== expectedLinks) throw Error('Expected '+expectedLinks+' physical links, got '+topology.edges); measurements.importAndRenderMs=Date.now()-imported; checks.push('atomic import creates '+size+' devices and '+expectedLinks+' links');
+    if (size === 8 && !fixture) {
+        if (!await evaluate("Array.from(cy.edges()).every(edge => edge.data('link_type') === '1G' && edge.data('width') === 3 && edge.data('color') === '#3b82f6')")) {
+            throw Error('Discovered links did not use their 1G appearance preset');
+        }
+        if (!await evaluate(`(() => {
+            const select = document.querySelector('#link_type');
+            select.value = '40G';
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            return document.querySelector('#link_line_width').value === '5' &&
+                document.querySelector('#link_line_color').value.toLowerCase() === '#6366f1' &&
+                document.querySelector('#link_line_style').value === 'solid';
+        })()`)) throw Error('Manual link form did not apply the shared capacity preset');
+        checks.push('imported physical links and the manual link form use capacity presets');
+    }
     if (size === 8) await evaluate('void window.resetZoom()');
     await image('04-imported-map');
     // The actual application UI must send equivalent graphs after the

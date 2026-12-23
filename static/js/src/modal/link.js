@@ -391,29 +391,20 @@ export function setLinkSaving(isSaving) {
  * Применить пресет типа связи
  */
 export function applyLinkTypePreset(type) {
-    const presets = {
-        '100m':  { color: '#d1d5db', width: 2, style: 'solid' },
-        '1G':    { color: '#3b82f6', width: 3, style: 'solid' },
-        '10G':   { color: '#2563eb', width: 4, style: 'solid' },
-        '25G':   { color: '#4f46e5', width: 5, style: 'solid' },
-        '100G':  { color: '#6b7280', width: 6, style: 'solid' },
-        '400G':  { color: '#8b5cf6', width: 8, style: 'solid' },
-        'vlan':  { color: '#94a3b8', width: 2, style: 'dashed' },
-        'radio': { color: '#84cc16', width: 2, style: 'dotted' },
-        'tunnel': { color: '#06b6d4', width: 2, style: 'dashed' }
-    };
-    
-    if (type && presets[type]) {
+    const select = document.getElementById('link_type');
+    const option = select && Array.from(select.options).find(option => option.value === type);
+    if (type && option) {
+        const preset = option.dataset;
         const colorInput = document.getElementById('link_line_color');
         const widthInput = document.getElementById('link_line_width');
         const styleSelect = document.getElementById('link_line_style');
         
         if (colorInput) {
-            if (setLinkColor) setLinkColor(presets[type].color);
-            else colorInput.value = presets[type].color;
+            if (setLinkColor) setLinkColor(preset.color);
+            else colorInput.value = preset.color;
         }
-        if (widthInput) widthInput.value = presets[type].width;
-        if (styleSelect) styleSelect.value = presets[type].style;
+        if (widthInput) widthInput.value = preset.width;
+        if (styleSelect) styleSelect.value = preset.style;
         updateLinkPreview();
     }
 }

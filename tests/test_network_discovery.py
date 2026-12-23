@@ -1047,6 +1047,7 @@ def test_huawei_port_identity_survives_optional_walk_timeout(monkeypatch, app, i
             p + f".1.4.1.1.9.0.{77 + i}.1": f"neighbor-{i}".encode(),
             p + f".1.4.2.1.3.0.{77 + i}.1.1.4.10.255.104.{162 + i}": "2",
             module.IFX_TABLE + f".1.{900 + i}": local,
+            module.IFX_TABLE + f".15.{900 + i}": "1000" if i < 5 else "10000",
             module.IF_TABLE + f".2.{900 + i}": local,
         })
     calls = []
@@ -1063,6 +1064,8 @@ def test_huawei_port_identity_survives_optional_walk_timeout(monkeypatch, app, i
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(module.enrich(row, {}, settings["options"], module.RequestLimiter(100)))
     assert len(row["interfaces"]) == len(row["neighbors"]) == 7
+    if interrupted_prefix != snmp_discovery.CDP:
+        assert sorted(port["speed_bps"] for port in row["interfaces"]) == [10**9] * 5 + [10**10] * 2
     assert all(repetitions == 2 for prefix, repetitions in calls if prefix.startswith(p))
     with app.app_context():
         results = build_results([row], settings, None)
@@ -1393,6 +1396,92 @@ def test_import_persists_parallel_links_routes_evidence_and_selective_monitors(a
         assert all(link["existing_id"] for link in second.results["links"])
         again = import_results(second,dict(revision=second.results["revision"]),owner.id);db.session.commit()
         assert not again["devices"] and not again["links"]
+
+
+@pytest.mark.parametrize(("port", "expected"), [
+    ("FastEthernet0/1", 100_000_000),
+    ("GE1/0/1", 1_000_000_000),
+    ("XGi0/0/1", 10_000_000_000),
+    ("TenGigabitEthernet1/1", 10_000_000_000),
+    ("Ten-GigabitEthernet1/1", 10_000_000_000),
+    ("xe-0/0/1", 10_000_000_000),
+    ("TwentyFiveGigabitEthernet1/1", 25_000_000_000),
+    ("40GE1/0/1", 40_000_000_000),
+    ("HundredGigE1/1", 100_000_000_000),
+    ("400GE1/0/1", 400_000_000_000),
+    ("Ethernet1", None),
+    ("Eth-Trunk1", None),
+    ("TenGigabitEthernet1/1.100", None),
+])
+def test_discovery_link_capacity_uses_explicit_port_names(port, expected):
+    from services.network_identity import discovered_link_capacity
+
+    link = dict(source="a", target="b", source_interface=port, target_interface=port)
+    assert discovered_link_capacity(link, {}) == (
+        expected, "interface-name" if expected else None
+    )
+
+
+def test_discovery_import_applies_speed_presets_and_keeps_unknown_capacity_untyped(app):
+    from blueprints.api.network_discovery import review_view
+    from models import NetworkLinkEvidence
+    from services.link_types import LINK_TYPE_PRESETS
+    from services.map_service import get_map_elements, invalidate_map_elements_cache
+
+    ports = [
+        ("Ethernet1", {"speed_bps": 25_000_000_000}, {"speed_bps": 10_000_000_000}, "10G", 10_000_000_000, "snmp"),
+        ("XGigabitEthernet0/0/2", {"speed_bps": 4294967295}, {}, "10G", 10_000_000_000, "interface-name"),
+        ("Ethernet3", {"speed": 100_000_000}, {}, "100m", 100_000_000, "snmp"),
+        ("25GE0/0/4", {"high_speed": 1000}, {}, "1G", 1_000_000_000, "snmp"),
+        ("40GE0/0/5", {}, {}, "40G", 40_000_000_000, "interface-name"),
+        ("Ethernet6", {}, {}, None, None, None),
+        ("Ethernet7", {"speed_bps": 2_000_000_000}, {}, None, 2_000_000_000, "snmp"),
+        ("Ethernet8", {"speed_bps": 4294967295}, {}, None, None, None),
+    ]
+    with app.app_context():
+        samples = [observed("192.0.2.1"), observed("192.0.2.2", "other", "other", "aa:bb:cc:dd:ee:ff")]
+        for side, sample in enumerate(samples):
+            sample["interfaces"] = [
+                dict(if_index=index, name=port[0], **port[side + 1])
+                for index, port in enumerate(ports, 1)
+            ]
+            sample["neighbors"] = [
+                dict(local_port=port[0], remote_port=port[0], management_ips=[samples[1 - side]["ip"]], protocols=["LLDP"])
+                for port in ports
+            ]
+        settings = validate_settings({"scope": ["192.0.2.1-192.0.2.2"]})
+        result = build_results(samples, settings, None)
+        for row in result["devices"]:
+            row["type_id"] = DeviceType.query.first().id
+        preview = {row["source_interface"]: row for row in review_view(result)["links"]}
+        owner = User.query.filter_by(username="admin").one()
+        job = NetworkDiscoveryJob(id="link-capacity", owner_id=owner.id, settings=settings,
+                                  results=result, status="completed")
+        db.session.add(job)
+        imported = import_results(job, dict(revision=result["revision"], map_name="Capacity",
+            positions={row["id"]: dict(x=index * 300, y=0) for index, row in enumerate(result["devices"])},
+            snmp_access=False), owner.id)
+        db.session.commit()
+        links = {link.source_interface: link for link in Link.query.filter_by(map_id=imported["map_id"])}
+        invalidate_map_elements_cache(imported["map_id"])
+        with app.test_request_context("/"):
+            map_edges = {edge["data"]["source_interface"]: edge["data"]
+                         for edge in get_map_elements(imported["map_id"])["edges"]}
+        assert len(links) == len(ports)
+        for name, _, _, link_type, capacity, source in ports:
+            link = links[name]
+            assert preview[name].get("link_type") == link.link_type == link_type
+            assert preview[name]["speed_bps"] == capacity
+            assert preview[name]["layout_speed_bps"] == map_edges[name]["layout_speed_bps"] == (capacity or 0)
+            evidence = db.session.get(NetworkLinkEvidence, link.id).evidence
+            assert (evidence["speed_bps"], evidence["speed_source"]) == (capacity, source)
+            if link_type:
+                preset = LINK_TYPE_PRESETS[link_type]
+                assert (link.line_color, link.line_width, link.line_style) == (
+                    preset["line_color"], preset["line_width"], preset["line_style"]
+                )
+            else:
+                assert (link.line_color, link.line_width, link.line_style) == ("#6c757d", 2, "solid")
 
 
 def test_discovery_creates_valid_initial_viewport_and_no_editor_page(app,client):

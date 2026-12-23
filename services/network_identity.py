@@ -300,6 +300,66 @@ def interface_matches(interfaces, port, description=None, subtype=None, index=No
     return [row for row in named if any(port_key(row.get(field)) in hints for field in ("name", "description", "alias"))]
 
 
+_PORT_SPEED_MBPS = {
+    "fa": 100, "fe": 100,
+    "gi": 1000, "ge": 1000, "gige": 1000,
+    "2.5ge": 2500, "2.5gige": 2500, "5ge": 5000, "5gige": 5000,
+    "te": 10000, "xe": 10000, "tengige": 10000,
+    "twe": 25000, "twentyfivegigabitethernet": 25000,
+    "fo": 40000, "fortygige": 40000,
+    "50ge": 50000, "fiftygige": 50000, "fiftygigabitethernet": 50000,
+    "hu": 100000,
+    "200ge": 200000, "twohundredgige": 200000, "twohundredgigabitethernet": 200000,
+    "400ge": 400000, "fourhundredgige": 400000, "fourhundredgigabitethernet": 400000,
+    "800ge": 800000, "eighthundredgige": 800000, "eighthundredgigabitethernet": 800000,
+}
+
+
+def _port_name_speed(port):
+    # Generic Ethernet/eth names and logical ports have no fixed capacity.
+    if logical_interface(port) or aggregate_name(port):
+        return None
+    name = port_key(str(port or "").replace("-", ""))
+    match = re.fullmatch(r"([a-z0-9.]+?)(\d+(?:[/:-]\d+)*)", name)
+    speed = _PORT_SPEED_MBPS.get(match[1]) if match else None
+    return speed * 1_000_000 if speed else None
+
+
+def _valid_port_speed(value):
+    # ifSpeed saturates at the maximum Gauge32 value on fast interfaces.
+    if type(value) in (int, float) and 0 < value < float("inf") and value != 4294967295:
+        return value
+    return None
+
+
+def discovered_link_capacity(link, devices):
+    """Return capacity and its source for the resolved physical endpoints."""
+    if link.get("kind") == "logical" or link.get("confidence") == "logical-aggregate":
+        return None, None
+    measured, inferred = [], []
+    for side in ("source", "target"):
+        name = link.get(side + "_interface")
+        if not name or logical_interface(name) or aggregate_name(name):
+            return None, None
+        matches = interface_matches(devices.get(link.get(side), {}).get("interfaces", []), name)
+        if any(is_aggregate(port) for port in matches):
+            return None, None
+        port = matches[0] if len(matches) == 1 else {}
+        speed = _valid_port_speed(port.get("speed_bps"))
+        if speed is None and (high_speed := _valid_port_speed(port.get("high_speed"))):
+            speed = high_speed * 1_000_000
+        speed = speed or _valid_port_speed(port.get("speed"))
+        if speed:
+            measured.append(speed)
+        elif inferred_speed := _port_name_speed(name) or _port_name_speed(port.get("description")):
+            inferred.append(inferred_speed)
+    if measured:
+        return min(measured), "snmp"
+    if inferred:
+        return min(inferred), "interface-name"
+    return None, None
+
+
 def local_interfaces(source, neighbor):
     return interface_matches(source["interfaces"], neighbor.get("local_port"), neighbor.get("local_port_description"),
                              neighbor.get("local_port_subtype"), neighbor.get("local_if_index"))

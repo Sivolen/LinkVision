@@ -37,6 +37,7 @@ from utils.logger import api_logger, main_logger
 from services.db.map_repository import map_repo
 from services.permissions import can_view_map
 from services.network_identity import port_key
+from services.link_types import LINK_TYPE_PRESETS
 from services import (
     link_service,
     group_service,
@@ -614,7 +615,15 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
 
     def port_speed(device_id, name):
         values = interface_speeds.get((device_id, port_key(name)), [])
-        return values[0] if len(values) == 1 and values[0] > 0 else 0
+        return values[0] if len(values) == 1 and values[0] > 0 and values[0] != 4294967295 else 0
+
+    def link_speed(link):
+        preset_speed = LINK_TYPE_PRESETS.get(link.link_type, {}).get("speed_bps")
+        if preset_speed:
+            return preset_speed
+        endpoint_speeds = (port_speed(link.source_device_id, link.source_interface),
+                           port_speed(link.target_device_id, link.target_interface))
+        return min((speed for speed in endpoint_speeds if speed), default=0)
 
     nodes = []
     for dev in devices:
@@ -693,8 +702,7 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
                     "target": tgt_id,
                     "source_interface": link.source_interface,
                     "target_interface": link.target_interface,
-                    "layout_speed_bps": max(port_speed(link.source_device_id, link.source_interface),
-                                            port_speed(link.target_device_id, link.target_interface)),
+                    "layout_speed_bps": link_speed(link),
                     "display_name": link.display_name,
                     "source_display_name": link.source_display_name,
                     "target_display_name": link.target_display_name,

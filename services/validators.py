@@ -10,6 +10,7 @@
 
 import ipaddress
 from typing import List, Optional, Tuple, Any
+from services.link_types import LINK_TYPE_PRESETS
 
 
 def validate_ip_address(ip: Any) -> Tuple[bool, Optional[str]]:
@@ -209,8 +210,6 @@ def validate_link_type(link_type: Any) -> Tuple[Optional[str], Optional[str]]:
     Returns:
         Tuple[Optional[str], Optional[str]]: (тип, ошибка или None)
     """
-    valid_types = {"100m", "1G", "10G", "25G", "100G", "400G", "vlan", "radio", None}
-
     if link_type is None:
         return None, None
 
@@ -219,7 +218,7 @@ def validate_link_type(link_type: Any) -> Tuple[Optional[str], Optional[str]]:
 
     link_type = link_type.strip()
 
-    if link_type in valid_types:
+    if link_type in LINK_TYPE_PRESETS:
         return link_type, None
 
     return None, f"Неверный тип соединения: {link_type}"
