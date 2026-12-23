@@ -81,7 +81,7 @@ class Config:
     BABEL_DEFAULT_LOCALE = "ru"
     BABEL_TRANSLATION_DIRECTORIES = "translations"
 
-    VERSION = "2.13.0-dev"
+    VERSION = "2.14.0-dev"
     SNMP_ENCRYPTION_KEY = os.getenv("SNMP_ENCRYPTION_KEY")
     # Хеш собранных фронтенд-файлов. Позволяет клиентам заметить обновление
     # (и обойти кэш браузера), даже если VERSION забыли поднять. Считается один
@@ -95,7 +95,7 @@ class Config:
     # Версия схемы меняется только при миграции БД. Она отделена от VERSION,
     # чтобы выпуск исправления без изменения таблиц не блокировал запуск уже
     # существующей SQLite-базы.
-    DB_SCHEMA_VERSION = "2.13.1"
+    DB_SCHEMA_VERSION = "2.13.2"
     LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
     LOG_FOLDER = os.path.join(BASE_DIR, "logs")
     LOG_MAX_BYTES = 10 * 1024 * 1024

@@ -1,8 +1,9 @@
 import hashlib
+from posixpath import normpath
 from flask import Blueprint, render_template, redirect, url_for, flash, request
 from flask_babel import gettext as _
 from flask_login import login_user, logout_user, login_required, current_user
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from forms import LoginForm, RegisterForm, ChangePasswordForm
 from services import (
@@ -28,16 +29,19 @@ def _login_rate_limit_key() -> str:
 
 
 def _is_safe_redirect_url(target: str) -> bool:
-    """Разрешаем редирект только на локальный путь (без схемы и хоста)."""
+    """Разрешаем редирект после входа только на локальный путь вне API."""
     if not target or "\\" in target or any(ord(char) < 32 for char in target):
         return False
     parsed = urlsplit(target)
+    path = normpath(unquote(parsed.path))
     return (
         target.startswith("/")
         and not target.startswith("//")
         and not target.startswith("/\\")
         and not parsed.netloc
         and not parsed.scheme
+        and path != "/api"
+        and not path.startswith("/api/")
     )
 
 

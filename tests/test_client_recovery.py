@@ -12,6 +12,32 @@ def test_app_version_endpoint_requires_authentication(client):
     assert response.headers["Location"].startswith("/auth/login")
 
 
+def test_login_after_logout_and_background_version_check_returns_to_map(client, map_ids):
+    credentials = {"username": "testuser", "password": "User123!"}
+    map_url = f"/map/{map_ids['Locked Map']}"
+    assert client.post("/auth/login", data=credentials).status_code == 302
+    assert client.get(map_url).status_code == 200
+    assert client.post("/auth/logout").location == "/auth/login"
+
+    expired = client.get("/api/app-version")
+    response = client.post(expired.location, data=credentials, follow_redirects=True)
+
+    assert response.status_code == 200
+    assert response.request.path == map_url
+    assert response.mimetype == "text/html"
+
+
+def test_login_preserves_requested_map(client, map_ids):
+    map_url = f"/map/{map_ids['Own Map']}"
+    expired = client.get(map_url)
+
+    response = client.post(
+        expired.location, data={"username": "testuser", "password": "User123!"}
+    )
+
+    assert response.location == map_url
+
+
 def test_app_version_endpoint_is_uncached_and_uses_runtime_config(client, login, app):
     login("testuser")
 

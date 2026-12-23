@@ -1326,8 +1326,10 @@ let wasDisconnected = false;
                             headers: { 'Accept': 'application/json' }
                         });
 
-                        if (response.redirected) {
-                            window.location.assign(response.url);
+                        if (response.redirected || response.status === 401) {
+                            // Фоновый API-запрос не должен становиться страницей
+                            // возврата после повторного входа.
+                            window.location.assign('/auth/login');
                             return;
                         }
                         if (!response.ok) return;

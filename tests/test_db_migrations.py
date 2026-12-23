@@ -5,7 +5,7 @@ import pytest
 
 import migrate_db
 from models import db
-from services.db.schema_service import validate_sqlite_database
+from services.db.schema_service import validate_sqlite_database, write_schema_version
 
 
 def test_link_display_name_migration_preserves_existing_interface_and_link_names(tmp_path, monkeypatch):
@@ -44,6 +44,31 @@ def test_primary_ip_migration_backfills_existing_device_once(tmp_path, monkeypat
     migrate_db.run_full_migration()
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT primary_ip FROM device WHERE id=1").fetchone()[0] == "192.0.2.10"
+
+
+def test_monitoring_ip_migration_updates_schema_marker(tmp_path, monkeypatch):
+    path = tmp_path / "monitoring-ip.db"
+    _create_legacy_database(path)
+    monkeypatch.setattr(migrate_db.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{path}")
+    migrate_db.run_full_migration()
+
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE device DROP COLUMN monitoring_ip")
+        write_schema_version(conn, "2.13.1")
+
+    migrate_db.run_full_migration()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT monitoring_ip FROM device WHERE id=1").fetchone() == (None,)
+        conn.execute("UPDATE device SET monitoring_ip='192.0.2.10' WHERE id=1")
+
+    migrate_db.run_full_migration()
+    result = validate_sqlite_database(
+        str(path), db.metadata, expected_version=migrate_db.Config.DB_SCHEMA_VERSION
+    )
+    assert result.valid, result.message
+    assert result.version != "2.13.1"
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT monitoring_ip FROM device WHERE id=1").fetchone() == ("192.0.2.10",)
 
 
 def test_existing_snmp_queue_gets_priority_without_losing_results(
