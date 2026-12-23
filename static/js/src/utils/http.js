@@ -5,6 +5,7 @@
  */
 
 import { getCsrfToken } from './csrf.js';
+import { publicErrorMessage, t } from '../i18n/i18n.js';
 
 /**
  * Базовая функция запроса
@@ -21,13 +22,14 @@ async function request(method, url, body, signal) {
     // 401 — перенаправление на логин
     if (res.status === 401) {
         window.location.href = '/auth/login';
-        throw new Error('unauthorized');
+        throw new Error(t('common.sessionExpired'));
     }
     
     // Ошибка ответа
     if (!res.ok) {
-        const text = await res.text().catch(() => res.statusText);
-        throw new Error(text || res.statusText);
+        const payload = res.headers.get('content-type')?.includes('application/json')
+            ? await res.json().catch(() => null) : null;
+        throw new Error(publicErrorMessage(payload?.error, t('toast.httpErrorShort', { status: res.status })));
     }
     
     // Парсим JSON если контент-тип соответствует

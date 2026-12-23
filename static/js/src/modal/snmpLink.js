@@ -1,4 +1,5 @@
 import { stateLabel as describeState, rateLabel, renderStateTimeline, renderLiveMetrics } from './snmpPresentation.js';
+import { publicErrorMessage } from '../i18n/i18n.js';
 import { metricHistoryItems } from './snmpHistory.js';
 import { renderMetricChart, renderTrafficChart } from './quality.js';
 
@@ -126,7 +127,7 @@ export function initLinkSnmp() {
                         for(const text of [index===0?'RX':'TX',rate(average),rate(maximum)]){const cell=document.createElement('td');cell.textContent=text;row.append(cell);}table.append(row);
                     });chart.append(table);
                 }else renderMetricChart(chart,items,series,chartTitle(),suffix,1);
-            } catch(error) {if(token===generation && historyGeneration===historyRequest) historyStatus.textContent=error.message;}
+            } catch(error) {if(token===generation && historyGeneration===historyRequest) historyStatus.textContent=publicErrorMessage(error);}
         }
     };
     const updateLive = async token => {
@@ -173,7 +174,7 @@ export function initLinkSnmp() {
             lastLiveStates=signature;
             if(root.classList?.contains('active') && period.value!=='custom'
                 && (Date.now()-lastHistoryRefresh>=60000 || (type.value==='states' && changed)))renderHistory(token);
-        } catch(error) {if(token===generation && liveToken===liveRequest) status.textContent=error.message;}
+        } catch(error) {if(token===generation && liveToken===liveRequest) status.textContent=publicErrorMessage(error);}
         if(token===generation && liveToken===liveRequest) timer=setTimeout(()=>updateLive(token),5000);
     };
     modal.addEventListener('show.bs.modal',async () => {
@@ -254,7 +255,7 @@ export function initLinkSnmp() {
                         for(const row of fresh.interfaces.filter(row=>row.active || String(row.id)===selected))select.add(new Option(row.name || row.description,String(row.id)));
                         select.value=selected;
                         status.textContent=fresh.interfaces.length?t('Интерфейсы обновлены. Выберите порт.','Interfaces refreshed. Select a port.'):t('Устройство не вернуло интерфейсы. Проверьте SNMP-доступ.','No interfaces returned. Check SNMP access.');
-                    }catch(error){if(token===generation)status.textContent=error.message;}
+                    }catch(error){if(token===generation)status.textContent=publicErrorMessage(error);}
                     finally{if(token===generation){delete refresh.dataset.busy;refresh.textContent=t('Обновить интерфейсы','Refresh interfaces');syncEndpoint(section);}}
                 });
                 label.append(select);actions.append(refresh,toggle);controls.append(label,actions);
@@ -265,7 +266,7 @@ export function initLinkSnmp() {
             }
             updateLive(token);
             if(root.classList?.contains('active')) renderHistory(token);
-        } catch(error) {if(token===generation) status.textContent=error.message;}
+        } catch(error) {if(token===generation) status.textContent=publicErrorMessage(error);}
     });
     modal.addEventListener('hidden.bs.modal',()=>{generation++;clearTimeout(timer);});
     window.addEventListener?.('linkvision:drag-lock-changed',syncAccess);
@@ -296,7 +297,7 @@ export function initLinkSnmp() {
             if(token===generation) {status.textContent=t('Мониторинг сохранён','Monitoring saved');clearTimeout(timer);updateLive(token);}
         } catch(error) {
             if(token===generation){
-                status.textContent=error.message;
+                status.textContent=publicErrorMessage(error);
                 for(const section of endpoints.querySelectorAll('[data-side]')){
                     const previous=savedEndpoints[section.dataset.side];
                     section.querySelector('select').value=String(previous?.interface_id || '');

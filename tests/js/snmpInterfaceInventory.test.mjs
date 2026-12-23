@@ -25,13 +25,13 @@ const rows=()=>[
 ];
 globalThis.fetch=async (url,options={})=>{
     if(options.method==='PUT'){writes++;
-        if(fail)return {ok:false,json:async()=>({error:'Save failed'})};
+        if(fail)return {ok:false,json:async()=>({error:'Не удалось сохранить настройки.'})};
         enabled=JSON.parse(options.body).enabled;
         return {ok:true,json:async()=>({})};
     }
     if(url.endsWith('/interfaces'))return {ok:true,json:async()=>({interfaces:inventory,can_edit:canEdit})};
     profileRequests++;
-    if(profileDenied)return {ok:false,json:async()=>({error:'Access denied'})};
+    if(profileDenied)return {ok:false,json:async()=>({error:'Доступ запрещён'})};
     return {ok:true,json:async()=>({defaults:{},options:{},configured_secrets:[]})};
 };
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
@@ -61,7 +61,7 @@ fail=true;checkbox().checked=false;checkbox().dispatchEvent(new Event('change'))
 assert.equal(checkbox().checked,true,'Failed save restores the persisted selection');
 search.dispatchEvent(new Event('input'));
 assert.equal(checkbox().checked,true);
-assert.equal(output.textContent,'Save failed');
+assert.equal(output.textContent,'Не удалось сохранить настройки.');
 const beforeLock=profileRequests;canEdit=false;profileDenied=true;
 section.dispatchEvent(new Event('snmp-device-changed'));await settle();
 assert.equal(profileRequests,beforeLock,'Viewing cached ports on a locked map does not request protected configuration');
@@ -72,7 +72,7 @@ const previousWrites=writes;checkbox().dispatchEvent(new Event('change'));await 
 assert.equal(writes,previousWrites,'Read-only controls never submit monitoring changes');
 canEdit=true;section.dispatchEvent(new Event('snmp-device-changed'));await settle();
 assert.equal(list.children.length,2,'An independent profile failure cannot hide successfully fetched ports');
-assert.equal(output.textContent,'Access denied');
+assert.equal(output.textContent,'Доступ запрещён');
 inventory=[];section.dispatchEvent(new Event('snmp-device-changed'));await settle();
 assert.equal(search.hidden,true);assert.equal(help.hidden,true);assert.equal(count.hidden,true);
 console.log('Interface inventory: labelled monitoring, alias search, aggregate ordering and persisted selection passed');

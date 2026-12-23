@@ -9,6 +9,8 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config import Config
+Config.LOG_FOLDER = str(Path(sys.argv[1]).resolve() / "logs")
 from cryptography.fernet import Fernet
 from flask import redirect, jsonify, Response, render_template, send_file
 from flask_login import login_user

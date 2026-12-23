@@ -628,7 +628,7 @@ def test_locked_map_can_start_discovery_but_cannot_receive_an_import(app, client
     response = client.post(f"{api}/before-lock/import", json={
         "revision": results["revision"], "map_id": target_id})
     assert response.status_code == 409
-    assert response.get_json()["error"] == "Target map unavailable"
+    assert "Целевая карта недоступна" in response.get_json()["error"]
     with app.app_context():
         assert Device.query.filter_by(map_id=target_id).count() == device_count
 

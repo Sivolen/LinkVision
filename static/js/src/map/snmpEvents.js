@@ -1,6 +1,9 @@
+import { publicErrorMessage } from '../i18n/i18n.js';
+import { stateLabel } from '../modal/snmpPresentation.js';
+
 export function eventDescription(row,t){
-    const state={not_present:t('Интерфейс отсутствует','Interface not present'),up:t('Интерфейс восстановлен','Interface recovered'),down:t('Интерфейс DOWN','Interface DOWN'),administratively_down:t('Выключен администратором','Administratively down'),lower_layer_down:t('Нижний уровень DOWN','Lower layer DOWN'),dormant:t('Интерфейс в ожидании','Interface dormant')};
-    if(row.kind==='state')return state[row.state] || row.state;
+    const state={not_present:t('Интерфейс отсутствует','Interface not present'),up:t('Интерфейс восстановлен','Interface recovered'),down:t('Интерфейс недоступен','Interface down'),administratively_down:t('Выключен администратором','Administratively down'),lower_layer_down:t('Нижний уровень недоступен','Lower layer down'),dormant:t('Интерфейс в ожидании','Interface dormant')};
+    if(row.kind==='state')return state[row.state] || stateLabel(row.state,t);
     if(row.kind==='availability')return row.state==='available'?t('SNMP снова доступен','SNMP reachable again'):t('SNMP длительно недоступен','SNMP unreachable');
     if(row.kind==='lag')return row.state==='normal'?t('LAG восстановлен','LAG recovered'):t('LAG деградировал','LAG degraded');
     if(row.kind==='topology')return t(`Изменение наблюдений: новых ${row.details.added}, не подтверждено ${row.details.missing}`,`Observations changed: new ${row.details.added}, unconfirmed ${row.details.missing}`);
@@ -42,7 +45,7 @@ export function initSnmpEvents(cy,mapId){
             }
             older.hidden=!next;
             if(!before){unread=0;badge.hidden=true;lastSignal=Math.max(lastSignal,...data.events.map(row=>row.id),0);}
-        }catch(error){if(visible && view===generation && token===request && error.name!=='AbortError')status.textContent=error.message;}
+        }catch(error){if(visible && view===generation && token===request && error.name!=='AbortError')status.textContent=publicErrorMessage(error);}
         finally{if(view===generation && token===request)refresh.disabled=older.disabled=false;}
     };
     const signal=data=>{

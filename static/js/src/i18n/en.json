@@ -16,7 +16,10 @@
     "loading": "Loading...",
     "save": "Save",
     "accessDenied": "Access denied",
-    "loadError": "Loading error"
+    "loadError": "Loading error",
+    "operationFailed": "The operation failed. Check your connection and try again.",
+    "sessionExpired": "Session expired. Sign in again.",
+    "passwordChangeRequired": "Change your password before continuing."
   },
   "toast": {
     "successTitle": "Success",

@@ -42,6 +42,13 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
     await cdp('Runtime.enable');
     await until(() => evaluate("!!document.querySelector('[data-network-options] input')"));
+    if (!await evaluate(`document.querySelector('[data-network-sort]').getAttribute('aria-label') === 'Сортировка'
+        && document.querySelector('.discovery-device-table thead').textContent.includes('Основной IP')
+        && document.querySelector('#smartLayoutDialog').dataset.sourceMap === 'Карта'
+        && fetch('/api/network-discovery/jobs/missing').then(r => r.json()).then(data => data.error.includes('Запуск поиска не найден'))`)) {
+        throw Error('Russian discovery labels or public error were not translated');
+    }
+    checks.push('Russian workflow labels and API errors use the selected locale');
     const observeLayout = `(() => {
         if (window.__uleObserved) return;
         window.__uleObserved = true;
@@ -657,6 +664,11 @@ try {
         await until(() => evaluate("document.documentElement.lang === 'en' && !!document.querySelector('[data-network-options] input')"));
         await click('#networkDiscoveryCreate');
         await until(() => evaluate("document.querySelector('[data-network-start]').textContent.trim() === 'Start discovery'"));
+        if (!await evaluate(`document.querySelector('[data-network-sort]').getAttribute('aria-label') === 'Sort'
+            && document.querySelector('.discovery-device-table thead').textContent.includes('Primary IP')
+            && fetch('/api/network-discovery/jobs/missing').then(r => r.json()).then(data => data.error === 'Discovery not found')`)) {
+            throw Error('English discovery labels or public error were not translated');
+        }
         await image('07-English-setup');
         checks.push('English localization renders the Discovery workspace');
         await until(() => evaluate("!document.querySelector('[data-network-repeat]').disabled"));

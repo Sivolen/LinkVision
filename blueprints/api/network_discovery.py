@@ -16,8 +16,21 @@ from services import log_map_action
 from services import snmp_configuration
 from services.network_identity import discovered_link_capacity, logical_interface, neighbor_record, port_key
 from services.link_types import link_preset_for_speed
+from services.snmp_messages import localize_errors
 
 network_discovery_bp = Blueprint("network_discovery", __name__)
+
+
+@network_discovery_bp.after_request
+def translate_discovery_errors(response):
+    # Stored results remain in their original language; translate when read so
+    # switching the interface language also changes historical job errors.
+    if response.is_json:
+        payload = response.get_json()
+        translated = localize_errors(payload)
+        if translated != payload:
+            response.set_data(jsonify(translated).get_data())
+    return response
 
 
 def authorized(job=None):

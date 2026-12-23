@@ -1,4 +1,5 @@
 import { createSnmpLayout, updateAccessVisibility } from './snmpFormLayout.js';
+import { publicErrorMessage } from './i18n/i18n.js';
 import { createManagementAddressField } from './snmpManagementAddress.js';
 import { stateLabel, rateLabel, renderConnectionResult } from './modal/snmpPresentation.js';
 import { createScheduleFields, createAlertFields, ALERT_KEYS, profileChanges, SCHEDULE_KEYS, GLOBAL_ONLY_KEYS } from './snmpScheduleForm.js';
@@ -51,7 +52,7 @@ export function initSnmpSettings(root = document) {
             }
             return body;
         };
-        const labels = {enabled:['Включить SNMP','Enable SNMP'],version:['Версия SNMP','SNMP version'],username:['Имя пользователя','Username'],security_level:['Уровень безопасности','Security level'],auth_protocol:['Аутентификация','Authentication'],priv_protocol:['Шифрование','Privacy'],context_name:['Контекст','Context name'],port:['UDP-порт','UDP port'],timeout:['Тайм-аут, с','Timeout, seconds'],retries:['Повторы','Retries'],allowed_networks:['Разрешённые сети (через запятую)','Allowed networks (comma separated)'],poll_interval:['Интервал опроса, с','Poll interval, seconds'],max_workers:['Параллельные опросы','Concurrent polls'],retention_days:['Хранение истории, дни','History retention, days'],warning_percent:['Повышенная загрузка, %','Warning utilization, %'],critical_percent:['Критическая загрузка, %','Critical utilization, %'],stale_seconds:['Данные устаревают через, с','Stale data after, seconds'],management_ip:['Management IP','Management IP'],community:['Community','Community'],auth_password:['Пароль аутентификации','Authentication passphrase'],priv_password:['Пароль шифрования','Privacy passphrase']};
+        const labels = {enabled:['Включить SNMP','Enable SNMP'],version:['Версия SNMP','SNMP version'],username:['Имя пользователя','Username'],security_level:['Уровень безопасности','Security level'],auth_protocol:['Аутентификация','Authentication'],priv_protocol:['Шифрование','Privacy'],context_name:['Контекст','Context name'],port:['UDP-порт','UDP port'],timeout:['Тайм-аут, с','Timeout, seconds'],retries:['Повторы','Retries'],allowed_networks:['Разрешённые сети (через запятую)','Allowed networks (comma separated)'],poll_interval:['Интервал опроса, с','Poll interval, seconds'],max_workers:['Параллельные опросы','Concurrent polls'],retention_days:['Хранение истории, дни','History retention, days'],warning_percent:['Повышенная загрузка, %','Warning utilization, %'],critical_percent:['Критическая загрузка, %','Critical utilization, %'],stale_seconds:['Данные устаревают через, с','Stale data after, seconds'],management_ip:['IP управления','Management IP'],community:['Community','Community'],auth_password:['Пароль аутентификации','Authentication passphrase'],priv_password:['Пароль шифрования','Privacy passphrase']};
         labels.interface_refresh=['Интервал обновления интерфейсов, с','Interface refresh interval, seconds'];
         labels.access_allowed = ['Разрешить SNMP-запросы во всех профилях', 'Allow SNMP requests for all profiles'];
         labels.periodic_polling = ['Разрешить периодический SNMP-опрос', 'Allow scheduled SNMP polling'];
@@ -109,7 +110,7 @@ export function initSnmpSettings(root = document) {
                         row.speed_override = value;
                     } catch(error) {
                         speed.value = row.speed_override ?? '';
-                        if(device === section.dataset.deviceId) output.textContent = error.message;
+                        if(device === section.dataset.deviceId) output.textContent = publicErrorMessage(error);
                     }
                 });
                 toggle.addEventListener('change', async () => {
@@ -121,7 +122,7 @@ export function initSnmpSettings(root = document) {
                         row.monitoring_enabled=enabled;
                     } catch(error) {
                         toggle.checked = !enabled;
-                        if (device === section.dataset.deviceId) output.textContent = error.message;
+                        if (device === section.dataset.deviceId) output.textContent = publicErrorMessage(error);
                     } finally { toggle.disabled = !row.active || !canChangeInventory(); }
                 });
                 list.append(line);
@@ -142,7 +143,7 @@ export function initSnmpSettings(root = document) {
                 const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=true;
                 showInventoryState(result.refresh);
                 output.textContent=text('Список обновлён','Inventory updated');
-            } catch(error) {if(device===section.dataset.deviceId) output.textContent=error.message;}
+            } catch(error) {if(device===section.dataset.deviceId) output.textContent=publicErrorMessage(error);}
             finally {button.disabled=!canChangeInventory();}
         });
         const inventoryState=section.querySelector('.snmp-inventory-state');
@@ -177,7 +178,7 @@ export function initSnmpSettings(root = document) {
                     if(form.hidden){const badge=section.querySelector('[data-snmp-profile-state]');if(badge)badge.textContent=text('Только просмотр','Read only');output.textContent='';return true;}
                 }catch(error){
                     if(token===sequence && device===section.dataset.deviceId){
-                        if(inventoryState)inventoryState.textContent=error.message;
+                        if(inventoryState)inventoryState.textContent=publicErrorMessage(error);
                         paintInterfaces();
                     }
                 }
@@ -259,14 +260,14 @@ export function initSnmpSettings(root = document) {
                 if(saveState)saveState.textContent='';
                 output.textContent = '';
                 return true;
-            } catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=error.message;return false;}
+            } catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=publicErrorMessage(error);return false;}
         };
         section.addEventListener('toggle', event => {
             if(event.target!==section || !isOpen())return;
             if(loadedDevice!==section.dataset.deviceId)load();
             else {
                 const device=section.dataset.deviceId,token=sequence;
-                refreshInventory(device,token).catch(error=>{if(token===sequence && device===section.dataset.deviceId && inventoryState)inventoryState.textContent=error.message;});
+                refreshInventory(device,token).catch(error=>{if(token===sequence && device===section.dataset.deviceId && inventoryState)inventoryState.textContent=publicErrorMessage(error);});
             }
         });
         section.addEventListener('snmp-device-changed', () => { ++sequence; loadedDevice=null; fields.replaceChildren();inventoryRows=[];inventoryCanEdit=false;interfaceLimit=25;if(search)search.value='';paintInterfaces();if(inventoryState)inventoryState.textContent='';const inventory=section.querySelector('.snmp-inventory');if(inventory)inventory.open=false;if(isOpen()) load(); });
@@ -287,14 +288,14 @@ export function initSnmpSettings(root = document) {
             submit.disabled=true;
             const device=section.dataset.deviceId, token=sequence, url=endpoint();
             try {await request(url,{method:'PUT',body:JSON.stringify({mode:form.elements.mode?.value || 'individual',options,secrets})});if(token!==sequence || device!==section.dataset.deviceId)return;const refreshed=await load();if(refreshed && device===section.dataset.deviceId){const saved=text('Сохранено','Saved');output.textContent=saveState?'':saved;if(saveState)saveState.textContent=saved;}}
-            catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=error.message;}
+            catch(error) {if(token===sequence && device===section.dataset.deviceId)output.textContent=publicErrorMessage(error);}
             finally {if(device===section.dataset.deviceId)submit.disabled=false;}
         });
         section.querySelector('.snmp-test')?.addEventListener('click',async event=>{
             const button=event.currentTarget, device=section.dataset.deviceId;
             button.disabled=true; output.textContent=text('Проверка…','Checking…');
             try {const result=await request(`${endpoint()}/test`,{method:'POST'}); if(device===section.dataset.deviceId) renderConnectionResult(output,result,text);}
-            catch(error) {if(device===section.dataset.deviceId) output.textContent=error.message;}
+            catch(error) {if(device===section.dataset.deviceId) output.textContent=publicErrorMessage(error);}
             finally {button.disabled=false;}
         });
     });

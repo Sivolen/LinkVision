@@ -47,10 +47,10 @@
                 <span class="sidebar-user-name">{{ current_user.username }}</span>
                 <span class="sidebar-user-roles">
                     {% if current_user.is_admin %}
-                    <span class="sidebar-role-badge">Admin</span>
+                    <span class="sidebar-role-badge">{{ _('Админ') }}</span>
                     {% endif %}
                     {% if current_user.is_operator %}
-                    <span class="sidebar-role-badge">Operator</span>
+                    <span class="sidebar-role-badge">{{ _('Оператор') }}</span>
                     {% endif %}
                 </span>
             </div>
@@ -193,7 +193,7 @@
             </div>
         </div>
         <!-- Сплиттер: перетаскиванием меняет ширину сайдбара -->
-        <div class="sidebar-resizer" id="sidebarResizer" title="Потяните, чтобы изменить ширину меню"></div>
+        <div class="sidebar-resizer" id="sidebarResizer" title="{{ _('Потяните, чтобы изменить ширину меню') }}"></div>
     </nav>
     {% endif %}
 

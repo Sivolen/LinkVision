@@ -14,6 +14,7 @@ from services import (
     change_user_password,
 )
 from services.security_service import rate_limiter
+from services.snmp_messages import localize_error
 from utils.logger import auth_logger
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
@@ -109,7 +110,7 @@ def change_password():
             form.new_password.data, current_user.username
         )
         if not is_valid:
-            flash(_("Слабый пароль: %(error)s", error=error), "error")
+            flash(_("Слабый пароль: %(error)s", error=localize_error(error)), "error")
             return redirect(url_for("auth.change_password"))
 
         # Используем сервис для смены пароля
@@ -143,7 +144,7 @@ def register():
         # Валидация сложности пароля
         is_valid, error = validate_password_full(password, username)
         if not is_valid:
-            flash(_("Слабый пароль: %(error)s", error=error))
+            flash(_("Слабый пароль: %(error)s", error=localize_error(error)))
             return redirect(url_for("auth.register"))
 
         try:

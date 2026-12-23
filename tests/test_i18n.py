@@ -332,3 +332,141 @@ class TestCatalogIntegrity:
     def test_no_fuzzy_translations(self):
         fuzzy = [mid for mid, _, is_fuzzy in self._entries() if is_fuzzy]
         assert not fuzzy, f"Fuzzy-переводы (игнорируются в рантайме): {fuzzy}"
+
+    def test_extracted_messages_exist_in_po_and_compiled_mo(self):
+        from pathlib import Path
+        from babel.messages.extract import extract_from_file
+        from babel.messages.mofile import read_mo
+        from babel.messages.pofile import read_po
+
+        root = Path(__file__).resolve().parents[1]
+        catalog_path = root / "translations/en/LC_MESSAGES"
+        with (catalog_path / "messages.po").open("rb") as source:
+            catalog = read_po(source)
+        with (catalog_path / "messages.mo").open("rb") as source:
+            compiled = read_mo(source)
+        files = [(path, "jinja2") for path in (root / "templates").rglob("*.html")]
+        for folder in ("blueprints", "services", "utils"):
+            files.extend((path, "python") for path in (root / folder).rglob("*.py"))
+        files.extend((path, "python") for path in root.glob("*.py"))
+        missing = []
+        keywords = {"_": None, "gettext": None, "lazy_gettext": None, "ngettext": (1, 2)}
+        for path, method in files:
+            for line, message, *_ in extract_from_file(method, str(path), keywords=keywords):
+                key = message[0] if isinstance(message, tuple) else message
+                entry, binary = catalog.get(key), compiled.get(key)
+                if not entry or not entry.string or entry.fuzzy or not binary or binary.string != entry.string:
+                    missing.append(f"{path.relative_to(root)}:{line}: {key}")
+        assert not missing, "\n".join(missing)
+
+    def test_frontend_dictionary_keys_have_both_languages(self):
+        import json
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        source = root / "static/js/src"
+
+        def flatten(value, prefix=""):
+            result = {}
+            for key, item in value.items():
+                if isinstance(item, dict):
+                    result.update(flatten(item, prefix + key + "."))
+                else:
+                    result[prefix + key] = item
+            return result
+
+        dictionaries = {
+            locale: flatten(json.loads((source / f"i18n/{locale}.json").read_text(encoding="utf-8")))
+            for locale in ("ru", "en")
+        }
+        assert dictionaries["ru"].keys() == dictionaries["en"].keys()
+        assert all(isinstance(value, str) and value.strip()
+                   for dictionary in dictionaries.values() for value in dictionary.values())
+        pattern = re.compile(r"""\bt\(\s*['"]([A-Za-z][\w-]*(?:\.[\w-]+)+)['"]""")
+        files = list(source.rglob("*.js")) + list((root / "templates").rglob("*.html"))
+        files += [root / "static/js/base.js", root / "static/js/common.js"]
+        missing = []
+        for path in files:
+            for key in pattern.findall(path.read_text(encoding="utf-8")):
+                if key not in dictionaries["en"]:
+                    missing.append(f"{path.relative_to(root)}: {key}")
+        assert not missing, "\n".join(missing)
+
+    def test_literal_network_api_errors_have_both_languages(self):
+        import ast
+        from pathlib import Path
+        from services.snmp_messages import MESSAGES, RUSSIAN_MESSAGES
+
+        root = Path(__file__).resolve().parents[1]
+        files = list((root / "blueprints/api").glob("*.py"))
+        files += list((root / "services").glob("network_*.py"))
+        files += list((root / "services").glob("snmp_*.py"))
+        missing = []
+        for path in files:
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                values = []
+                if isinstance(node, ast.keyword) and node.arg in {"error", "inventory_error"}:
+                    values.append(node.value)
+                elif isinstance(node, ast.Dict):
+                    values.extend(value for key, value in zip(node.keys, node.values)
+                                  if isinstance(key, ast.Constant) and key.value == "error")
+                elif isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+                    if isinstance(node.exc.func, ast.Name) and node.exc.func.id == "ValueError":
+                        values.extend(node.exc.args[:1])
+                for value in values:
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        if value.value not in MESSAGES and value.value not in RUSSIAN_MESSAGES:
+                            missing.append(f"{path.relative_to(root)}:{value.lineno}: {value.value}")
+        assert not missing, "\n".join(missing)
+
+
+class TestNewFeatureMessages:
+    def test_layout_and_discovery_labels_on_map_follow_language(self, client, app, map_ids):
+        _login(client, app, "admin")
+        map_url = f"/map/{map_ids['Own Map']}"
+        for locale, source_label, sort_label, ip_label in (
+            ("ru", "Карта", "Сортировка", "Основной IP"),
+            ("en", "Map", "Sort", "Primary IP"),
+        ):
+            response = client.get(f"{map_url}?lang={locale}")
+            assert response.status_code == 200
+            html = response.get_data(as_text=True)
+            assert f'data-source-map="{source_label}"' in html
+            assert f'data-network-sort aria-label="{sort_label}"' in html
+            assert f'<th scope="col">{ip_label}</th>' in html
+
+    def test_discovery_and_map_api_errors_follow_selected_language(self, client, app):
+        _login(client, app, "admin")
+        for locale, expected_discovery, expected_link in (
+            ("ru", "Запуск поиска не найден", "Укажите карту, исходное и целевое устройства."),
+            ("en", "Discovery not found", "Missing required fields: map_id, source_id, target_id"),
+        ):
+            response = client.get(f"/api/network-discovery/jobs/missing?lang={locale}")
+            assert response.status_code == 404
+            assert expected_discovery in response.json["error"]
+            response = client.post("/api/link", json={})
+            assert response.status_code == 400
+            assert response.json["error"] == expected_link
+
+    def test_stored_discovery_failure_is_translated_when_read(self, client, app):
+        from models import NetworkDiscoveryJob, db
+
+        owner_id = _login(client, app, "admin")
+        original = "Worker interrupted; partial results retained"
+        with app.app_context():
+            db.session.add(NetworkDiscoveryJob(id="test-language", owner_id=owner_id,
+                                              status="failed", error=original))
+            db.session.commit()
+        response = client.get("/api/network-discovery/jobs/test-language?lang=ru")
+        assert response.json["error"] == "Фоновая задача прервана. Частичные результаты сохранены."
+        response = client.get("/api/network-discovery/jobs/test-language?lang=en")
+        assert response.json["error"] == original
+        with app.app_context():
+            assert db.session.get(NetworkDiscoveryJob, "test-language").error == original
+
+    def test_weak_password_details_follow_language(self, client):
+        response = client.post("/auth/register?lang=en", data={
+            "username": "weak_language_user", "password": "lowercase1!", "confirm": "lowercase1!",
+        }, follow_redirects=True)
+        assert "Password must contain at least one uppercase letter" in response.get_data(as_text=True)

@@ -15,5 +15,18 @@ export function t(key, params) {
 }
 
 export function getLocale() {
-    return typeof window.getLocale === 'function' ? window.getLocale() : 'ru';
+    return typeof window.getLocale === 'function' ? window.getLocale()
+        : (typeof document !== 'undefined' && document.documentElement?.lang) || 'ru';
+}
+
+/** Display localized API messages and handle native browser failures. */
+export function publicErrorMessage(error, fallback = t('common.operationFailed')) {
+    const raw = typeof error === 'string' ? error : error?.message;
+    const message = typeof raw === 'string' ? raw.trim() : '';
+    if (message === 'password_change_required') return t('common.passwordChangeRequired');
+    if (message === 'unauthorized') return t('common.sessionExpired');
+    if (!message || ['TypeError', 'SyntaxError', 'ReferenceError', 'AbortError'].includes(error?.name)
+        || message.startsWith('<') || message.startsWith('{')) return fallback;
+    const russian = /[а-яё]/i.test(message);
+    return russian !== getLocale().startsWith('en') ? message : fallback;
 }

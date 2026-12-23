@@ -5,6 +5,7 @@ import { captureTopology } from './smartLayout/snapshot.js';
 import { layoutDevice, downloadLayoutReport, layoutSettings } from './smartLayout/input.js';
 import { setMapCovered } from './mapPresentation.js';
 import { rateLabel } from '../modal/snmpPresentation.js';
+import { publicErrorMessage } from '../i18n/i18n.js';
 
 export function initNetworkDiscovery(cy, mapId) {
     const modal = document.getElementById('snmpBatchModal');
@@ -46,50 +47,15 @@ export function initNetworkDiscovery(cy, mapId) {
     const historyLabel = job => {
         const date = new Date(job.created_at);
         const time = Number.isFinite(date.getTime()) ? date.toLocaleString(en ? 'en-GB' : 'ru-RU') : job.created_at;
-        return `${time} · ${labels[job.status] || job.status}`;
+        return `${time} · ${labels[job.status] || t('Неизвестный статус', 'Unknown status')}`;
     };
     const serverMessage = value => {
         if (!value) return '';
-        if (/^(Invalid |Expected |Choose up to|Only bounded|Only ascending|Scan scope exceeds|Provide up to)/.test(value)) {
-            return t('Проверьте введённые параметры, диапазоны и допустимые ограничения поиска.',
-                'Check the entered settings, address ranges and supported scan limits.');
+        if (/^(TypeError|ReferenceError|can't access|Cannot read|.* is undefined|.* is not a function)/i.test(value)) {
+            return t('Не удалось подготовить результаты. Повторите построение и откройте диагностику.',
+                'Could not prepare the results. Rebuild the preview and open diagnostics.');
         }
-        return (!en && {
-            'Choose a nonvirtual address of this device': 'Выберите обычный (не виртуальный) IP-адрес устройства.',
-            'Choose an existing device type': 'Выберите существующий тип устройства или задайте тип по умолчанию.',
-            'Choose a selected address for polling': 'Выберите адрес опроса среди адресов, отмеченных для импорта.',
-            'Choose a known interface for each SNMP endpoint': 'Укажите известный интерфейс для каждого SNMP-конца связи.',
-            'Calculate a preview before importing new devices': 'Сначала рассчитайте предпросмотр перед импортом новых устройств.',
-            'Choose at least one device': 'Выберите хотя бы одно устройство.',
-            'Results changed; reload the preview': 'Результаты изменились. Обновите предпросмотр.',
-            'Map changed; calculate a fresh preview before importing': 'Карта изменилась. Рассчитайте новый предпросмотр перед импортом.',
-            'Discovery has not finished': 'Обнаружение ещё не завершено.',
-            'Target map unavailable': 'Целевая карта недоступна для импорта. Выберите другую карту или создайте новую.',
-            'Discovery not found': 'Запуск поиска недоступен. Выберите запуск из истории или начните новый поиск.',
-            'Temporary discovery credentials have expired': 'Временный профиль уже удалён. Запустите новый поиск с действующим профилем SNMP.',
-            'SNMP profile no longer exists': 'Профиль SNMP удалён. Запустите новый поиск с действующим профилем.',
-            'Stop the discovery before deleting it': 'Сначала остановите обнаружение.',
-            'Discovery queue is full': 'Очередь поиска заполнена. Дождитесь завершения текущих заданий.',
-            'Administrator permission required': 'Для поиска сети нужны права администратора.',
-            'Invalid ranges or discovery limits': 'Проверьте диапазоны IPv4 и ограничения сканирования.',
-            'Scope is empty': 'Добавьте хотя бы один IP-адрес или диапазон.',
-            'Enter all required temporary SNMP credentials': 'Заполните обязательные поля временного профиля SNMP.',
-            'Allowed SNMP networks are not configured': 'Укажите разрешённые сети в общих настройках SNMP.',
-            'SNMP is disabled': 'Включите доступ SNMP в настройках профиля или выберите другой метод поиска.',
-            'SNMP community is required': 'Укажите Community в профиле SNMP v2c.',
-            'Results are not available': 'Результаты ещё недоступны. Дождитесь завершения поиска.',
-            'Results are not editable yet': 'Дождитесь завершения поиска перед изменением результатов.',
-            'Preview changed; reload before import': 'Результаты изменились. Перестройте предпросмотр перед импортом.',
-            'Resolve inventory identity conflicts before import': 'Разрешите конфликты идентификации выбранных устройств перед импортом.',
-            'Provide a new map name': 'Введите название новой карты.',
-            'Import failed; no changes were saved': 'Импорт завершился ошибкой. Проверьте диагностику и повторите попытку.',
-            'Device name must be 1 to 255 characters': 'Введите имя устройства длиной от 1 до 255 символов.',
-            'Each observation must occur exactly once': 'Укажите каждый обнаруженный IP ровно один раз в списке устройств.',
-            'Access denied': 'Недостаточно прав для выполнения действия.',
-            'Choose a saved SNMP profile': 'Выберите глобальный или сохранённый профиль SNMP.',
-        })[value] || (/^(TypeError|ReferenceError|can't access|Cannot read|.* is undefined|.* is not a function)/i.test(value)
-            ? t('Не удалось подготовить результаты. Повторите построение и откройте диагностику.', 'Could not prepare the results. Rebuild the preview and open diagnostics.')
-            : en || /[а-яё]/i.test(value) ? value : t('Не удалось выполнить действие. Проверьте параметры и повторите попытку.', 'The operation failed. Check the settings and try again.'));
+        return publicErrorMessage(value);
     };
     const request = async (path = '', method = 'GET', body) => {
         const response = await fetch('/api/network-discovery/' + path, { method, signal: controller.signal,
@@ -123,9 +89,9 @@ export function initNetworkDiscovery(cy, mapId) {
         include_icmp: [true, 'Устройства без SNMP', 'Include ICMP-only devices'],
         auto_type: [true, 'Предлагать тип оборудования', 'Suggest equipment type'],
         build_links: [true, 'Строить связи', 'Resolve links'],
-        icmp_timeout: [1, 'ICMP timeout, с', 'ICMP timeout, s'],
+        icmp_timeout: [1, 'Тайм-аут ICMP, с', 'ICMP timeout, s'],
         icmp_attempts: [1, 'ICMP-попытки', 'ICMP attempts'],
-        snmp_timeout: [2, 'SNMP timeout, с', 'SNMP timeout, s'],
+        snmp_timeout: [2, 'Тайм-аут SNMP, с', 'SNMP timeout, s'],
         snmp_retries: [0, 'SNMP-повторы', 'SNMP retries'],
         workers: [8, 'Параллельные задачи (до 16)', 'Concurrent tasks (up to 16)'],
         depth: [2, 'Глубина (до 5)', 'Depth (up to 5)'],
@@ -176,7 +142,7 @@ export function initNetworkDiscovery(cy, mapId) {
     const guarded = fn => async (...args) => {
         try { await fn(...args); }
         catch (error) {
-            if (!controller.signal.aborted) status(serverMessage(error.message));
+            if (!controller.signal.aborted) status(publicErrorMessage(error));
         }
     };
     const typeSelect = row => {
@@ -457,7 +423,7 @@ export function initNetworkDiscovery(cy, mapId) {
         const stage = inventory ? t('Интерфейсы и соседи', 'Interfaces and neighbors')
             : identifying ? t('Проверка IP и определение устройств', 'Probing IPs and identifying devices')
             : progress.stage === 'identity-links' ? t('Построение топологии', 'Building topology') : '';
-        field('stage').textContent = [labels[current.status] || current.status, stage].filter(Boolean).join(' · ');
+        field('stage').textContent = [labels[current.status] || t('Неизвестный статус', 'Unknown status'), stage].filter(Boolean).join(' · ');
         const total = inventory ? progress.inventory_total : progress.total;
         const done = inventory ? progress.inventory_checked : progress.checked;
         const bar = field('progress');

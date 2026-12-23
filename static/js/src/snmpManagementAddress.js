@@ -15,7 +15,7 @@ export function createManagementAddressField(value,addresses,t){
     const options=managementAddressOptions(addresses,t);
     for(const option of options)select.add(new Option(option.label,option.value));
     const input=document.createElement('input');input.name='management_ip';input.type='text';input.className='form-control';input.value=value || '';
-    input.setAttribute('aria-label',t('Отдельный Management IP','Custom management IP'));input.placeholder=t('IPv4 или IPv6','IPv4 or IPv6');
+    input.setAttribute('aria-label',t('Отдельный IP управления','Custom management IP'));input.placeholder=t('IPv4 или IPv6','IPv4 or IPv6');
     select.value=options.some(option=>option.value===input.value)?input.value:'__custom__';
     input.hidden=select.value!=='__custom__';
     select.addEventListener('change',()=>{

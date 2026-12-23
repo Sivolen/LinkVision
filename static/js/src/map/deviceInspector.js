@@ -1,7 +1,7 @@
 // Quick device overview, drawn over the map without resizing Cytoscape.
 import { isLinkMode } from './modes.js';
 import { renderQualityPreview } from '../modal/quality.js';
-import { t, getLocale } from '../i18n/i18n.js';
+import { t, getLocale, publicErrorMessage } from '../i18n/i18n.js';
 import { http } from '../utils/http.js';
 import { showToast } from '../utils/toast.js';
 import { canAcknowledge, toggleAcknowledgment } from './deviceAck.js';
@@ -447,7 +447,7 @@ export function initDeviceInspector(cy) {
             }
             showToast(t('toast.successTitle'), t('modal.device.updated'), 'success');
         } catch (error) {
-            showToast(t('toast.errorTitle'), error.message || t('modal.device.saveFail'), 'error');
+            showToast(t('toast.errorTitle'), publicErrorMessage(error, t('modal.device.saveFail')), 'error');
         } finally {
             saving = false;
             setSettingsEnabled(window.canEditMap === true && settingsReady);

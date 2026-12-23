@@ -1,4 +1,5 @@
 import { getCy } from './core.js';
+import { publicErrorMessage } from '../i18n/i18n.js';
 import { addDeviceToGraph, addLinkToGraph, updateLinkInGraph } from './elements.js';
 import { refreshLayers } from './layers.js';
 
@@ -61,7 +62,7 @@ export function createTopologyFlow(mapId,modal,status,changed){
         for(const row of active.selections){
             const draft=row.device;
             const line=document.createElement('div');line.className='small mb-2';
-            line.textContent=draft?`${draft.name} · ${draft.ips.join(', ') || t('Без IP','No IP')} · ICMP ${draft.monitoring_enabled?'ON':'OFF'}`:`#${row.target_device_id} · ${t('Существующее устройство','Existing device')}`;
+            line.textContent=draft?`${draft.name} · ${draft.ips.join(', ') || t('Без IP','No IP')} · ICMP ${draft.monitoring_enabled?t('вкл.','on'):t('выкл.','off')}`:`#${row.target_device_id} · ${t('Существующее устройство','Existing device')}`;
             const observed=active.neighbors[row.index];
             line.textContent+=` · ${observed.local_port || '?'} ↔ ${observed.remote_port || '?'}`;
             summary.append(line);
@@ -75,7 +76,7 @@ export function createTopologyFlow(mapId,modal,status,changed){
                 const text=document.createElement('div');text.className='small mb-1';
                 const local=(binding.side==='source')===forward;
                 const action={keep:t('Сохранить','Keep'),detach:t('Отключить у этой связи','Detach from this connection'),rebind:t('Перенести','Transfer')}[binding.action];
-                text.textContent=`${local?t('Локальный порт','Local port'):t('Удалённый порт','Remote port')}: ${action} · ${binding.old_name || binding.old_interface_id}${binding.action==='rebind'?' → '+binding.new_name:''} · ${binding.enabled?'ON':'OFF'}`;summary.append(text);
+                text.textContent=`${local?t('Локальный порт','Local port'):t('Удалённый порт','Remote port')}: ${action} · ${binding.old_name || binding.old_interface_id}${binding.action==='rebind'?' → '+binding.new_name:''} · ${binding.enabled?t('вкл.','on'):t('выкл.','off')}`;summary.append(text);
             }
         }
         modal.querySelector('.modal-title').textContent=active.selections.some(row=>row.update_link_id)?t('Обновление связей','Update connections'):t('Создание топологии','Create topology');
@@ -127,11 +128,11 @@ export function createTopologyFlow(mapId,modal,status,changed){
         }catch(error){
             if(stamp===revision){
                 if(error.status===409){try{await review();}catch{} }
-                status.textContent=error.message;
+                status.textContent=publicErrorMessage(error);
                 if(phase==='review'){
                     let message=summary.querySelector?.('[data-topology-error]');
                     if(!message){message=document.createElement('p');message.dataset.topologyError='';message.className='text-danger small';message.setAttribute('role','alert');summary.append(message);}
-                    message.textContent=error.message;
+                    message.textContent=publicErrorMessage(error);
                 }
             }
         }finally{button.disabled=false;}

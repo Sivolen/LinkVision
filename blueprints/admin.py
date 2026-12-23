@@ -27,6 +27,7 @@ from services import (
 from services.db.schema_service import validate_sqlite_database
 from services.monitor import get_monitor_health
 from services.security_service import rate_limiter
+from services.snmp_messages import localize_error
 from services.device_type_service import invalidate_types_cache
 from utils.logger import admin_logger
 
@@ -342,7 +343,7 @@ def create_quality_profile():
         quality_service.create_quality_profile(request.form.get("name", ""), thresholds)
         flash(_("Профиль качества создан"), "success")
     except ValueError as e:
-        flash(str(e), "error")
+        flash(localize_error(str(e)), "error")
     return redirect(url_for("admin.quality_profiles"))
 
 
@@ -355,7 +356,7 @@ def update_quality_profile(profile_id):
         )
         flash(_("Профиль качества сохранён"), "success")
     except ValueError as e:
-        flash(str(e), "error")
+        flash(localize_error(str(e)), "error")
     return redirect(url_for("admin.quality_profiles"))
 
 
@@ -365,7 +366,7 @@ def set_default_quality_profile(profile_id):
         quality_service.set_default_quality_profile(profile_id)
         flash(_("Профиль назначен профилем по умолчанию"), "success")
     except ValueError as e:
-        flash(str(e), "error")
+        flash(localize_error(str(e)), "error")
     return redirect(url_for("admin.quality_profiles"))
 
 
@@ -380,7 +381,7 @@ def delete_quality_profile(profile_id):
             "success",
         )
     except ValueError as e:
-        flash(str(e), "error")
+        flash(localize_error(str(e)), "error")
     return redirect(url_for("admin.quality_profiles"))
 
 
@@ -455,7 +456,7 @@ def _validate_sqlite_backup(backup_path):
     if result.valid:
         return True, None
 
-    details = result.message or _(
+    details = localize_error(result.message) or _(
         "Структура базы данных несовместима с текущей версией."
     )
     return False, _(

@@ -13,6 +13,7 @@ import { captureTopology, topologyBounds } from './smartLayout/snapshot.js';
 import { createPreview } from './smartLayout/preview.js';
 import { getLayoutLayerMembership } from './layers.js';
 import { isLinkMode, resetLinkMode, setMode } from './modes.js';
+import { publicErrorMessage } from '../i18n/i18n.js';
 
 let closeLayout;
 
@@ -46,6 +47,16 @@ export function initLayout(cy, prepareState) {
     const events = new AbortController();
     const { signal } = events;
     const strings = dialog.dataset;
+    const optionLabel = (name, value) => Array.from(field(name).options)
+        .find(option => option.value === value)?.textContent;
+    const labelKey = value => value.replace(/[ -]([a-z])/g, (_, c) => c.toUpperCase());
+    const layoutLabel = (value, fallback = strings.layoutStrategy) => {
+        if (!value) return '';
+        const key = labelKey(value);
+        const variant = strings['variant' + key[0].toUpperCase() + key.slice(1)];
+        return strings[key] || optionLabel('profile', value) || optionLabel('mode', value) || variant
+            || (['fCoSE', 'ELK Layered', 'ELK Stress', 'CiSE', 'CoSE-Bilkent', 'CoSE'].includes(value) ? value : fallback);
+    };
     const message = (text, error = false) => {
         field('status').textContent = text;
         field('status').classList.toggle('text-danger', error);
@@ -147,7 +158,7 @@ export function initLayout(cy, prepareState) {
         };
         for (const metric of ['moved', 'fixed', 'groups']) add(strings[metric], number.format(metrics[metric]), summary);
         add(strings.overlaps, `${metrics.before.overlaps} → ${metrics.after.overlaps}`);
-        add(strings.pinned, number.format(metrics.pinned || 0));
+        add(strings.pins, number.format(metrics.pinned || 0));
         add(strings.virtualClusters, number.format(result.diagnostics.virtualTopology?.clusters.length || 0));
         for (const metric of ['labelOverlaps', 'deviceLabelOverlaps', 'groupOverlaps', 'boundary', 'edgeNode', 'edgeLabel', 'edgeForeignGroup', 'externalLength', 'externalAverage', 'gatewayDepth', 'displacement']) {
             add(strings[metric], `${number.format(metrics.before[metric])} → ${number.format(metrics.after[metric])}`);
@@ -172,9 +183,10 @@ export function initLayout(cy, prepareState) {
         add(strings.area, `${dimensions(metrics.before)} → ${dimensions(metrics.after)}`);
         if (state.engineDiagnostics) {
             const d = state.engineDiagnostics;
+            const source = d.source || 'api';
             add('ULE', d.engineVersion);
-            add(strings.engineSource, d.source);
-            add(strings.engineMode, d.mode);
+            add(strings.engineSource, strings['source' + source[0].toUpperCase() + source.slice(1)] || strings.sourceApi);
+            add(strings.engineMode, layoutLabel(d.mode));
             add(strings.engineComponents, number.format(d.connectedComponents));
             add(strings.engineIsolated, number.format(d.isolated));
             add(strings.enginePhysicalLinks, number.format(d.physicalLinks));
@@ -217,7 +229,7 @@ export function initLayout(cy, prepareState) {
         list.replaceChildren();
         if (!field('diagnostics').open || !state?.result) return;
         const diagnostics = state.result.diagnostics;
-        const display = value => strings[value?.replace(/[ -]([a-z])/g, (_, c) => c.toUpperCase())] || value;
+        const display = layoutLabel;
         const timing = document.createElement('p');
         timing.textContent = [
             [strings.snapshotTime, state.snapshotMs], [strings.workerTime, state.workerMs],
@@ -263,14 +275,14 @@ export function initLayout(cy, prepareState) {
         for (const [index, segment] of entries.slice(0, 100).entries()) {
             const line = document.createElement('li');
             const id = groups.get(segment.scope) || segment.scope || strings.rootSegment;
-            const profile = field('profile').querySelector(`option[value="${segment.profile}"]`)?.textContent || segment.profile;
+            const profile = layoutLabel(segment.profile);
             line.textContent = [`${id} #${index + 1}`, profile,
                 segment.confidence == null ? '' : `${number.format(segment.confidence * 100)}%`,
                 `${strings.movedObjects} ${segment.nodes || 0} / ${strings.groups} ${segment.groups || 0}`,
                 segment.actual && `${display(segment.planned)} → ${display(segment.actual)}`,
                 Number.isFinite(segment.elapsedMs) && `${number.format(segment.elapsedMs)} ms`,
                 segment.width && `${number.format(segment.width)} × ${number.format(segment.height)}`,
-                display(segment.reason)
+                display(segment.reason, strings.engineError)
             ].filter(Boolean).join(' · ');
             list.append(line);
         }
@@ -313,7 +325,7 @@ export function initLayout(cy, prepareState) {
             state.report = data.report;
             state.workerMs = performance.now() - workerStarted;
             for (const [index, result] of data.candidates.entries()) {
-                const title = dialog.getAttribute('data-variant-' + result.variant) || strings['variant' + result.variant[0].toUpperCase() + result.variant.slice(1)] || result.variant;
+                const title = dialog.getAttribute('data-variant-' + result.variant) || layoutLabel(result.variant);
                 const option = new Option(title, String(index));
                 option.dataset.applicable = String(result.applicable && result.metrics.moved > 0);
                 field('variants').append(option);
@@ -400,7 +412,7 @@ export function initLayout(cy, prepareState) {
             });
             if (active && dialog.open) dialog.close();
         } catch (error) {
-            if (active) message(error.message || strings.failed, true);
+            if (active) message(publicErrorMessage(error, strings.failed), true);
         } finally {
             applying = false;
             if (active) toggleBusy(false);

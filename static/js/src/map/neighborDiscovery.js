@@ -1,3 +1,4 @@
+import { publicErrorMessage } from '../i18n/i18n.js';
 import { createTopologyFlow } from './discoveryTopology.js';
 import { discoveryReason } from './discoveryReasons.js';
 import { getCy } from './core.js';
@@ -216,7 +217,7 @@ export function initNeighborDiscovery(mapId) {
                     try{
                         await topology.start(Number(deviceId),body,[{index,target_device_id:target,
                             ...(update.value?{update_link_id:Number(update.value),rebind_snmp:rebind.checked===true}:{})}]);
-                    }catch(error){status.textContent=error.message;}
+                    }catch(error){status.textContent=publicErrorMessage(error);}
                     finally{updateApply();}
                 });
                 actions.append(apply);
@@ -250,7 +251,7 @@ export function initNeighborDiscovery(mapId) {
                         if(submittedDevice!==deviceId || token!==generation) return;
                         await api('/ignored',{method:'PUT',body:JSON.stringify({token:body.token,index,ignored:!row.ignored})});
                         if(token===generation) refresh(token);
-                    } catch(error) {if(token===generation) {status.textContent=error.message;toggle.disabled=false;}}
+                    } catch(error) {if(token===generation) {status.textContent=publicErrorMessage(error);toggle.disabled=false;}}
                 });
                 actions.append(toggle);
             }
@@ -270,7 +271,7 @@ export function initNeighborDiscovery(mapId) {
             render(body);
             if (['queued','running'].includes(body.status)) timer = setTimeout(() => refresh(token),1000);
         } catch(error) {
-            if (token === generation && requestId === fetchGeneration) status.textContent = error.message;
+            if (token === generation && requestId === fetchGeneration) status.textContent = publicErrorMessage(error);
         }
     };
     document.addEventListener('linkvision:inspector-topology-changed',event=>{
@@ -294,7 +295,7 @@ export function initNeighborDiscovery(mapId) {
             await api('', {method:'POST'});
             if (token === generation) refresh(token);
         } catch(error) {
-            if (token === generation) {status.textContent = error.message; start.disabled = false;}
+            if (token === generation) {status.textContent = publicErrorMessage(error); start.disabled = false;}
         }
     },listenerOptions);
     cancel?.addEventListener('click', async () => {
@@ -302,13 +303,13 @@ export function initNeighborDiscovery(mapId) {
         try {
             await api('', {method:'DELETE',body:JSON.stringify({token:job?.token})});
             if (token === generation) refresh(token);
-        } catch(error) {if (token === generation) status.textContent = error.message;}
+        } catch(error) {if (token === generation) status.textContent = publicErrorMessage(error);}
     },listenerOptions);
     create?.addEventListener('click', async () => {
         const selected=selections();
         if(!selected.length){status.textContent=t('Выберите результаты','Select discovery results');return;}
         try{await topology.start(Number(deviceId),job,selected);}
-        catch(error){status.textContent=error.message;}
+        catch(error){status.textContent=publicErrorMessage(error);}
     },listenerOptions);
     const socket=window.socket;
     const onChanged=data=>{

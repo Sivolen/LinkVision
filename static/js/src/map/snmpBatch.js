@@ -1,4 +1,5 @@
 import { selectedVisibleDevices } from './bulk.js';
+import { publicErrorMessage } from '../i18n/i18n.js';
 
 export function initSnmpBatch(cy,mapId) {
     const root=document.getElementById('snmpBatchModal');
@@ -45,7 +46,7 @@ export function initSnmpBatch(cy,mapId) {
         status.textContent=value
             ? (value.status==='complete' && value.failed===value.total && value.total
                 ? t('Поиск завершился с ошибками на всех опрошенных устройствах.','Discovery failed on every queried device.')
-                : labels[value.status] || value.status)
+                : labels[value.status] || t('Неизвестный статус','Unknown status'))
             : t('Массовый поиск на этой карте ещё не запускался.','No batch discovery has been run on this map yet.');
         const progress=field('progress');progress.hidden=!value;
         if(value){progress.max=value.total || 1;progress.value=value.total-value.pending;}
@@ -65,7 +66,7 @@ export function initSnmpBatch(cy,mapId) {
                     window.dispatchEvent(new CustomEvent('linkvision:inspect-device',{detail:{node,tab:'links'}}));
                 });buttons.set(row.device_id,button);list.append(button);
             }
-            const caption=`${row.name || `#${row.device_id}`} · ${labels[row.status] || row.status}${row.status==='complete' && row.neighbors!=null?` · ${t('соседей','neighbors')}: ${row.neighbors}`:''}${row.error?` · ${row.error}`:''}`;
+            const caption=`${row.name || `#${row.device_id}`} · ${labels[row.status] || t('Неизвестный статус','Unknown status')}${row.status==='complete' && row.neighbors!=null?` · ${t('соседей','neighbors')}: ${row.neighbors}`:''}${row.error?` · ${publicErrorMessage(row.error)}`:''}`;
             if(button.textContent!==caption)button.textContent=caption;
             button.disabled=!row.available || row.status!=='complete';
         }
@@ -77,7 +78,7 @@ export function initSnmpBatch(cy,mapId) {
             const body=await request(id?`/${id}`:'');
             if(token!==generation || readId!==sequence || !visible)return;
             render('batch' in body?body.batch:body);
-        }catch(error){if(token===generation && readId===sequence && visible)status.textContent=error.message;}
+        }catch(error){if(token===generation && readId===sequence && visible)status.textContent=publicErrorMessage(error);}
         if(token===generation && readId===sequence && visible && active(current?.status))timer=setTimeout(()=>refresh(token),2000);
     };
     function openNeighbors() {
@@ -104,13 +105,13 @@ export function initSnmpBatch(cy,mapId) {
             const body=await request('',{method:'POST',body:JSON.stringify(scope.value==='selected'?{device_ids:selected}:{all:true})});
             if(token!==generation || !visible)return;
             sequence++;render(body);clearTimeout(timer);timer=setTimeout(()=>refresh(token),1000);
-        }catch(error){if(token===generation)status.textContent=error.message;}
+        }catch(error){if(token===generation)status.textContent=publicErrorMessage(error);}
         finally{if(token===generation){busy=false;preview();}}
     },options);
     cancel.addEventListener('click',async()=>{
         const token=generation;cancel.disabled=true;
         try{const body=await request(`/${id}`,{method:'DELETE'});if(token===generation && visible){sequence++;render(body);clearTimeout(timer);timer=null;}}
-        catch(error){if(token===generation)status.textContent=error.message;}
+        catch(error){if(token===generation)status.textContent=publicErrorMessage(error);}
         finally{cancel.disabled=false;}
     },options);
     root.addEventListener('hidden.bs.modal',pauseNeighbors,options);

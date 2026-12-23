@@ -3,7 +3,7 @@ import os
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, current_user
 from flask_socketio import SocketIO
-from flask_babel import Babel
+from flask_babel import Babel, refresh
 from flask import request, session, current_app
 
 from config import Config
@@ -48,15 +48,20 @@ babel = Babel()
 def init_extensions(app):
     # Imported after extensions/models initialize: session validation uses User.
     from services.session_security import load_session_user, enforce_password_change
+    from services.snmp_messages import localize_api_response
 
     db.init_app(app)
     login_manager.init_app(app)
     login_manager.user_loader(load_session_user)
+    # A surrounding application context can outlive an individual request.
+    # Resolve the user's current locale again for each HTTP request.
+    app.before_request(refresh)
     app.before_request(enforce_password_change)
     socketio.init_app(app)
     # locale_selector — API Flask-Babel 3.x+/4.x (передаётся в init_app,
     # а не декоратором @babel.localeselector, как было в 2.x).
     babel.init_app(app, locale_selector=select_locale)
+    app.after_request(localize_api_response)
 
 
 def _available_languages():
