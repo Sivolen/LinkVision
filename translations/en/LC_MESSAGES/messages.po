@@ -2179,8 +2179,7 @@ msgstr "Manual routes are retained. Review links attached to moved devices."
 msgid "Сбалансированный"
 msgstr "Balanced"
 
-msgid "Компактный"
-msgstr "Compact"
+
 
 msgid "Другая ориентация"
 msgstr "Alternate orientation"
@@ -2206,8 +2205,7 @@ msgstr "Preserve groups"
 msgid "Гибридная"
 msgstr "Hybrid"
 
-msgid "Полная интеллектуальная"
-msgstr "Full smart layout"
+
 
 msgid "Профиль топологии"
 msgstr "Topology profile"
@@ -2359,14 +2357,12 @@ msgstr "The original layout scored highest. Calculated variants are available fo
 msgid "Часть показателей ухудшилась. Сравните вариант с исходной схемой."
 msgstr "Some metrics worsened. Compare this option with the original layout."
 
-msgid "Рекомендуется"
-msgstr "Recommended"
+
 
 msgid "Исходная схема"
 msgstr "Original layout"
 
-msgid "Рассчитать дополнительные варианты"
-msgstr "Calculate additional variants"
+
 
 msgid "Подсветить магистраль и проблемные группы"
 msgstr "Highlight backbone and groups with issues"
@@ -2449,8 +2445,7 @@ msgstr "Drag from an empty area to draw a box, or click a device or group. Hold 
 msgid "Готово"
 msgstr "Done"
 
-msgid "Исходная схема получила лучшую оценку. Чтобы применить другую раскладку, выберите вариант в списке."
-msgstr "The original layout scored highest. Select another option from the list to apply it."
+
 
 msgid "Сейчас показана исходная схема. Снимите отметку, чтобы применить выбранный вариант."
 msgstr "The original layout is displayed. Clear the checkbox to apply the selected option."
@@ -2548,8 +2543,7 @@ msgstr "New or selected devices were placed. Other devices remain in place."
 msgid "Вычислительные кластеры:"
 msgstr "Computed clusters:"
 
-msgid "Изменение оценки:"
-msgstr "Score change:"
+
 
 msgid "Средняя длина межгрупповой связи:"
 msgstr "Mean inter-group link length:"
@@ -2595,3 +2589,50 @@ msgstr "Spacing irregularity"
 
 msgid "Линейная топология"
 msgstr "Chain topology"
+
+msgid "Интеллектуальная расстановка"
+msgstr "Intelligent layout"
+
+msgid "Полный интеллектуальный"
+msgstr "Full intelligent"
+
+msgid "Инженерные раздельные сегменты"
+msgstr "Engineering separated segments"
+
+msgid "Библиотечные алгоритмы"
+msgstr "Library algorithms"
+
+msgid "Дополнение карты"
+msgstr "Extend map"
+
+msgid "Размещение новых устройств без перемещения существующих"
+msgstr "Place new devices without moving existing devices"
+
+msgid "Самостоятельный библиотечный алгоритм. Сравните результат в предпросмотре."
+msgstr "Independent library algorithm. Compare its result in the preview."
+
+msgid "Этот движок не поддерживает текущие закрепления, ограниченную область, частичную расстановку внутри групп, скрытые или свёрнутые группы. Измените ограничения или выберите другой алгоритм."
+msgstr "This engine cannot preserve the current pins, bounded area, partial layout within groups, or hidden or collapsed groups. Adjust the constraints or choose another algorithm."
+
+
+
+msgid "Сохраняет инженерную геометрию отдельных сетевых сегментов."
+msgstr "Preserves the engineering geometry of individual network segments."
+
+msgid "Желаемая длина связей"
+msgstr "Desired edge length"
+
+msgid "Сила отталкивания"
+msgstr "Node repulsion"
+
+msgid "Компактность"
+msgstr "Compactness"
+
+msgid "Расстояние между независимыми компонентами"
+msgstr "Spacing between independent components"
+
+msgid "Сохранять закреплённые устройства"
+msgstr "Preserve pinned devices"
+
+msgid "Результат библиотеки нарушает границы групп или пересекает неподвижную фигуру. Применение недоступно."
+msgstr "The library result conflicts with group boundaries or a stationary shape. Apply is unavailable."

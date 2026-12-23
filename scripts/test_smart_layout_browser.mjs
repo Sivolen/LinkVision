@@ -124,7 +124,6 @@ async function image(name, canvas) {
         await until(() => dialog.open);
         check('Escape restores the previous selection',
             cy.nodes(':selected').map(node => node.id()).join(',') === '1,2,3');
-        field('alternatives').checked = true;
         const pickApplicable = () => {
             const option = [...field('variants').options].find(item => item.dataset.applicable === 'true');
             if (!option) return false;
@@ -441,7 +440,7 @@ const profileRoot = resolve(tmpdir());
 const profile = await mkdtemp(join(profileRoot, 'linkvision-layout-test-'));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const args = firefox ? ['--wait-for-browser', '-headless', '-no-remote', '-profile', profile, url]
-    : ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking', '--window-size=1280,950', `--user-data-dir=${profile}`, url];
+    : ['--headless=new', '--remote-debugging-port=0', '--no-sandbox', '--no-first-run', '--disable-background-networking', '--window-size=1280,950', `--user-data-dir=${profile}`, url];
 const child = spawn(browser, args, { windowsHide: true, stdio: 'ignore' });
 let timeout;
 try {
@@ -449,7 +448,7 @@ try {
         complete = resolve;
         timeout = setTimeout(() => reject(new Error('Browser test timed out')), 90000);
         child.once('error', reject);
-        child.once('exit', code => reject(new Error(`Browser exited (${code})`)));
+        child.once('exit', code => { if (code) reject(new Error(`Browser exited (${code})`)); });
     });
     await writeFile(join(out, 'browser.json'), JSON.stringify(report, null, 2));
         console.log({ ...report, engineChecks: Object.fromEntries(Object.entries(report.engineChecks || {}).map(([mode, result]) => [
@@ -458,6 +457,15 @@ try {
     if (report.error) process.exitCode = 1;
 } finally {
     clearTimeout(timeout);
+    if (!firefox) {
+        try {
+            const [port, endpoint] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/);
+            const socket = new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);
+            await new Promise(resolve => { socket.addEventListener('open', resolve, { once: true }); socket.addEventListener('error', resolve, { once: true }); });
+            if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+            socket.close();
+        } catch { /* The browser may already have closed. */ }
+    }
     child.kill();
     server.close();
     if (resolve(profile, '..') === profileRoot && basename(profile).startsWith('linkvision-layout-test-')) {

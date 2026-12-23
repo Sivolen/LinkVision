@@ -376,7 +376,6 @@ try {
     await evaluate(`(() => {
         const dialog = document.querySelector('#smartLayoutDialog');
         dialog.querySelector('[data-layout="mode"]').value = 'full';
-        dialog.querySelector('[data-layout="alternatives"]').checked = true;
         dialog.querySelector('[data-layout="orthogonal"]').checked = ${size === 8};
         dialog.querySelector('[data-layout="mode"]').dispatchEvent(new Event('change', { bubbles: true }));
         dialog.querySelector('[data-layout="calculate"]').click();
@@ -434,12 +433,11 @@ try {
         await until(() => evaluate("document.querySelector('#smartLayoutDialog').open"));
         await evaluate(`(() => {
             const dialog = document.querySelector('#smartLayoutDialog');
-            dialog.querySelector('[data-layout="mode"]').value = 'full';
-            dialog.querySelector('[data-layout="alternatives"]').checked = true;
+            dialog.querySelector('[data-layout="mode"]').value = ${JSON.stringify(applyVariant || 'full')};
             dialog.querySelector('[data-layout="mode"]').dispatchEvent(new Event('change', { bubbles: true }));
             dialog.querySelector('[data-layout="calculate"]').click();
         })()`);
-        await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 1"), 60000);
+        await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 0"), 60000);
         await until(() => evaluate("!!sessionStorage.getItem('ule-test-positions-map')"), 60000);
         await bothThemes('real-layout-preview');
         await writeFile(join(out, 'preview-report.json'), JSON.stringify(await evaluate("JSON.parse(sessionStorage.getItem('ule-test-map'))"), null, 2));

@@ -1,3 +1,4 @@
+import { libraryModes, libraryParameters } from './smartLayout/libraryOptions.js';
 import { controlPosition, relativeControl } from './linkGeometry.js';
 import { getBgDimensions } from './background.js';
 import { isDragLocked } from './lock.js';
@@ -57,7 +58,7 @@ export function initLayout(cy, prepareState) {
         const hasResult = Boolean(state?.result);
         field('selection').hidden = !partial;
         field('selection-count').textContent = countText(count);
-        field('mode-hint').textContent = field(`hint-${field('mode').value}`).textContent;
+        field('mode-hint').textContent = field(`hint-${field('mode').value}`)?.textContent || strings.libraryHint;
         field('calculate').disabled = busy || applying || !allowed() || partial && !count;
         field('calculate').classList.toggle('btn-primary', !hasResult);
         field('calculate').classList.toggle('btn-outline-secondary', hasResult);
@@ -71,6 +72,18 @@ export function initLayout(cy, prepareState) {
         field('compare').hidden = !hasResult;
         field('preview-hint').hidden = hasResult;
     };
+    function showParameters() {
+        const mode = field('mode').value, library = libraryModes.includes(mode);
+        const supported = libraryParameters[mode] || [];
+        for (const name of ['profile', 'orientation', 'gap', 'levelGap', 'groupGap', 'padding',
+            'respectTiers', 'fixCore', 'allowGroupGrowth', 'avoidShapes', 'grid', 'orthogonal',
+            'edgeLength', 'repulsion', 'gravity', 'componentGap']) {
+            field(name).closest('label').hidden = library ? !supported.includes(name)
+                : ['edgeLength', 'repulsion', 'gravity', 'componentGap'].includes(name);
+        }
+    }
+    field('mode').addEventListener('change', showParameters, { signal });
+    showParameters();
     const resetResult = () => {
         if (state) { state.result = null; state.candidates = null; }
         field('variants').replaceChildren();
@@ -136,7 +149,6 @@ export function initLayout(cy, prepareState) {
         add(strings.overlaps, `${metrics.before.overlaps} → ${metrics.after.overlaps}`);
         add(strings.pinned, number.format(metrics.pinned || 0));
         add(strings.virtualClusters, number.format(result.diagnostics.virtualTopology?.clusters.length || 0));
-        add(strings.candidateGain, number.format(result.gain || 0));
         for (const metric of ['labelOverlaps', 'deviceLabelOverlaps', 'groupOverlaps', 'boundary', 'edgeNode', 'edgeLabel', 'edgeForeignGroup', 'externalLength', 'externalAverage', 'gatewayDepth', 'displacement']) {
             add(strings[metric], `${number.format(metrics.before[metric])} → ${number.format(metrics.after[metric])}`);
         }
@@ -166,15 +178,6 @@ export function initLayout(cy, prepareState) {
             add(strings.engineComponents, number.format(d.connectedComponents));
             add(strings.engineIsolated, number.format(d.isolated));
             add(strings.enginePhysicalLinks, number.format(d.physicalLinks));
-            if (result.quality) add(strings.engineQuality, number.format(result.quality.cost));
-            if (result.quality?.segments) {
-                const geometry = result.quality.segments;
-                const packing = result.quality.packingSegments || geometry;
-                add(strings.segmentOverlaps, number.format(packing.overlaps));
-                add(strings.segmentClearance, packing.minimumClearance == null ? '—' : number.format(packing.minimumClearance));
-                add(strings.foreignSegments, number.format(geometry.foreignSegmentCrossings));
-            }
-            if (d.redundantTiers?.length) add(strings.engineRedundant, number.format(d.redundantTiers.length));
         }
         add(strings.elapsed, `${number.format(result.diagnostics.totalMs)} ms`);
         add(strings.profiles, result.detectedTopology.map(profile =>
@@ -188,25 +191,19 @@ export function initLayout(cy, prepareState) {
         field('diagnostics').hidden = result.variant === 'original';
         renderSegments();
         let status = '';
-        if (!result.applicable) status = strings.conflict;
+        if (!result.applicable) status = result.warnings.some(w => w.code === 'library-constraints') ? strings.libraryConstraints : result.warnings.some(w => w.code === 'library-group-conflict') ? strings.libraryGroupConflict : strings.conflict;
         else if (before && result.metrics.moved) status = strings.showingOriginal;
         else if (state.mode === 'incremental' && state.candidates.some(item => item.warnings.some(warning => warning.code === 'no-incremental-targets')))
             status = strings.noIncrementalTargets;
         else if (result.variant === 'original' && state.noApplicable) status = strings.conflict;
-        else if (result.variant === 'original' && state.preferred === 0) status = strings.originalRecommended;
         else if (!result.metrics.moved) status = strings.noMovement;
         else if (state.mode === 'incremental') status = strings.incrementalRecommendation;
-        else if (state.mode === 'full' && result.quality && state.candidates[0].variant === 'original'
-            && result.quality.cost > state.candidates[0].quality.cost) status = strings.originalBetter;
         else if (metrics.after.edgeForeignGroup > metrics.before.edgeForeignGroup)
             status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
         else if (result.gain < 0 || metrics.after.crossingRate > metrics.before.crossingRate
             || metrics.after.edgeNode > metrics.before.edgeNode || metrics.after.edgeLabel > metrics.before.edgeLabel
             || metrics.after.labelOverlaps > metrics.before.labelOverlaps) status = strings.tradeoff;
         const routing = result.diagnostics.routing;
-        if (result.variant === 'compact') status = [status, strings.compactSafe].filter(Boolean).join(' · ');
-        else if (state.engineDiagnostics?.compactPacking && state.engineDiagnostics.compactPacking.reason !== 'accepted'
-            && state.candidates[state.preferred] === result) status = [status, strings.compactRejected].filter(Boolean).join(' · ');
         if (routing && !before && result.applicable) {
             const retained = routing.fallback + (routing.preserved || 0) + routing.manual;
             const summary = `${strings.routingPreview} ${strings.routingCreated} ${routing.routed} · ${strings.routingFallback} ${retained}`;
@@ -286,11 +283,11 @@ export function initLayout(cy, prepareState) {
         if (ids && !ids.length) return;
         const settings = layoutSettings({ profile: field('profile').value, orientation: field('orientation').value });
         if (field('orthogonal').checked) settings.routing = 'orthogonal';
-        for (const name of ['gap', 'levelGap', 'groupGap', 'padding']) settings[name] = Number(field(name).value);
+        for (const name of ['gap', 'levelGap', 'groupGap', 'padding', 'edgeLength', 'repulsion', 'gravity', 'componentGap']) settings[name] = Number(field(name).value);
         for (const name of ['allowGroupGrowth', 'fixCore', 'avoidShapes', 'grid', 'respectTiers']) settings[name] = field(name).checked;
         resetResult();
         const snapshotStarted = performance.now();
-        const snapshot = capture(field('cards').checked, ['full', 'backbone'].includes(mode));
+        const snapshot = capture(field('cards').checked, mode !== 'incremental');
         state = { ...snapshot, mode, background: placementBounds(), snapshotMs: performance.now() - snapshotStarted };
         state.area = topologyBounds(state.topology);
         preview.present(state.topology, null, state.area);
@@ -316,8 +313,8 @@ export function initLayout(cy, prepareState) {
             state.report = data.report;
             state.workerMs = performance.now() - workerStarted;
             for (const [index, result] of data.candidates.entries()) {
-                const title = strings['variant' + result.variant[0].toUpperCase() + result.variant.slice(1)];
-                const option = new Option(index === data.preferred && !data.noApplicable ? `${title} · ${strings.recommended}` : title, String(index));
+                const title = dialog.getAttribute('data-variant-' + result.variant) || strings['variant' + result.variant[0].toUpperCase() + result.variant.slice(1)] || result.variant;
+                const option = new Option(title, String(index));
                 option.dataset.applicable = String(result.applicable && result.metrics.moved > 0);
                 field('variants').append(option);
             }
@@ -330,7 +327,7 @@ export function initLayout(cy, prepareState) {
             if (job?.worker !== worker) return;
             stopJob(); message(strings.failed, true);
         };
-        worker.postMessage({ topology: snapshot.topology, scope: ids ? { ids } : null, source: 'map', diagnostic: true, mode, settings, alternatives: field('alternatives').checked, reportProgress: true,
+        worker.postMessage({ topology: snapshot.topology, scope: ids ? { ids } : null, source: 'map', diagnostic: true, mode, settings, alternatives: false, reportProgress: true,
             constraints: { bounds: state.background } });
     }
     async function apply() {
@@ -474,6 +471,7 @@ export function initLayout(cy, prepareState) {
             if (!active || !allowed()) return;
             field('scope').value = selected().length ? 'selected' : 'map';
             field('mode').value = 'full';
+            showParameters();
             showDialog();
         } finally { launching = false; }
     }

@@ -1,4 +1,8 @@
 <dialog id="smartLayoutDialog" class="smart-layout-dialog map-workflow" aria-labelledby="smartLayoutTitle"
+        data-variant-fcose="fCoSE" data-variant-elk-stress="ELK Stress" data-variant-cise="CiSE" data-variant-cose-bilkent="CoSE-Bilkent" data-variant-cose="CoSE"
+        data-library-hint="{{ _('Самостоятельный библиотечный алгоритм. Сравните результат в предпросмотре.') }}"
+        data-library-constraints="{{ _('Этот движок не поддерживает текущие закрепления, ограниченную область, частичную расстановку внутри групп, скрытые или свёрнутые группы. Измените ограничения или выберите другой алгоритм.') }}"
+        data-library-group-conflict="{{ _('Результат библиотеки нарушает границы групп или пересекает неподвижную фигуру. Применение недоступно.') }}"
         data-worker="{{ url_for('static', filename='js/dist/layout-worker.min.js', v=asset_version) }}"
         data-title="{{ _('Автоматическая расстановка') }}"
         data-working="{{ _('Расчёт раскладки…') }}"
@@ -21,7 +25,6 @@
         data-snapshot-time="{{ _('Подготовка снимка:') }}" data-worker-time="{{ _('Все варианты и обмен с Worker:') }}"
         data-local-time="{{ _('Расчёт сегментов:') }}" data-packing-time="{{ _('Размещение:') }}" data-quality-time="{{ _('Проверка качества:') }}"
         data-root-segment="{{ _('Верхний уровень') }}" data-moved-objects="{{ _('Устройства:') }}"
-        data-original-recommended="{{ _('Исходная схема получила лучшую оценку. Чтобы применить другую раскладку, выберите вариант в списке.') }}"
         data-showing-original="{{ _('Сейчас показана исходная схема. Снимите отметку, чтобы применить выбранный вариант.') }}"
         data-no-movement="{{ _('Этот вариант не меняет расположение устройств.') }}"
         data-routing-preview="{{ _('Ортогональные маршруты сохраняются вместе с расстановкой.') }}" data-routing-created="{{ _('Построено') }}" data-routing-fallback="{{ _('Текущая геометрия') }}"
@@ -32,9 +35,6 @@
         data-engine-components="{{ 'Connected components' if current_locale == 'en' else 'Связанные компоненты' }}"
         data-engine-isolated="{{ 'Isolated devices' if current_locale == 'en' else 'Изолированные устройства' }}"
         data-engine-physical-links="{{ 'Physical links' if current_locale == 'en' else 'Физические связи' }}"
-        data-engine-quality="{{ 'Engineering quality cost (lower is better)' if current_locale == 'en' else 'Стоимость инженерной геометрии (меньше — лучше)' }}"
-        data-engine-redundant="{{ 'Detected redundant tiers' if current_locale == 'en' else 'Резервированные уровни' }}"
-        data-original-better="{{ 'The existing map scores better than this layout. Compare the options before applying.' if current_locale == 'en' else 'Исходная карта получила лучшую оценку, чем текущий вариант. Сравните варианты перед применением.' }}"
         data-max-length="{{ 'Longest link' if current_locale == 'en' else 'Максимальная длина связи' }}"
         data-p95-length="{{ 'Link length, 95th percentile' if current_locale == 'en' else 'Длина связи, 95-й процентиль' }}"
         data-physical-length="{{ 'Physical link length estimate' if current_locale == 'en' else 'Оценка длины всех физических связей' }}"
@@ -45,26 +45,19 @@
         data-engineering-symmetry="{{ _('Ошибка симметрии') }}"
         data-engineering-intervals="{{ _('Неравномерность интервалов') }}"
         data-chain="{{ _('Линейная топология') }}"
-        data-virtual-clusters="{{ _('Вычислительные кластеры:') }}" data-candidate-gain="{{ _('Изменение оценки:') }}"
+        data-virtual-clusters="{{ _('Вычислительные кластеры:') }}"
+        data-variant-original="{{ _('Исходная схема') }}"
         data-external-average="{{ _('Средняя длина межгрупповой связи:') }}" data-gateway-depth="{{ _('Глубина входа связей в группы:') }}"
         data-tradeoff="{{ _('Часть показателей ухудшилась. Сравните вариант с исходной схемой.') }}"
-        data-recommended="{{ _('Рекомендуется') }}" data-variant-original="{{ _('Исходная схема') }}"
         data-variant-preserve="{{ _('Бережная') }}" data-variant-hybrid="{{ _('Гибридная') }}"
-        data-variant-full="{{ _('Полная интеллектуальная') }}" data-variant-incremental="{{ _('Инкрементальная') }}"
-        data-variant-compact="{{ _('Компактный') }}"
-        data-variant-redundant="{{ 'Engineering redundant pair' if current_locale == 'en' else 'Инженерная резервированная пара' }}"
+        data-variant-full="{{ _('Полный интеллектуальный') }}" data-variant-incremental="{{ _('Инкрементальная') }}"
         data-variant-segmented="{{ 'Engineering separated segments' if current_locale == 'en' else 'Инженерные раздельные сегменты' }}"
         data-variant-segmented-alternate="{{ 'Engineering separated segments (alternate)' if current_locale == 'en' else 'Раздельные сегменты (другое направление)' }}"
-        data-variant-redundant-alternate="{{ 'Engineering redundant pair (alternate)' if current_locale == 'en' else 'Резервированная пара (другое направление)' }}"
-        data-variant-redundant-rows="{{ 'Engineering redundant tiers' if current_locale == 'en' else 'Инженерные резервированные уровни' }}"
         data-segment-overlaps="{{ 'Segment envelope overlaps' if current_locale == 'en' else 'Пересечения границ сегментов' }}"
         data-segment-clearance="{{ 'Minimum segment clearance' if current_locale == 'en' else 'Минимальный интервал сегментов' }}"
         data-foreign-segments="{{ 'Links crossing foreign segments' if current_locale == 'en' else 'Проходы через посторонние сегменты' }}"
-        data-compact-safe="{{ 'Compact packing preserves the engineering geometry and does not worsen readability.' if current_locale == 'en' else 'Компактная упаковка сохраняет инженерную геометрию и проверенную читаемость.' }}"
-        data-compact-rejected="{{ 'No compact packing passed the readability checks. The best engineering layout is recommended.' if current_locale == 'en' else 'Компактная упаковка не прошла проверку читаемости. Рекомендуется инженерная схема.' }}"
         data-variant-backbone="{{ _('Сначала магистраль') }}" data-variant-layered="{{ _('Уровни магистрали') }}"
         data-variant-regional="{{ 'Regional arrangement' if current_locale == 'en' else 'Региональная компоновка' }}"
-        data-variant-spatial="{{ 'Spatial regions' if current_locale == 'en' else 'Пространственная компоновка' }}"
         data-variant-multi-center="{{ _('Несколько центров') }}"
         data-variant-force="{{ _('Свободная группировка') }}"
         data-backbone-first="{{ _('Сначала магистраль') }}" data-compound-layered="{{ _('Уровни магистрали') }}"
@@ -96,7 +89,6 @@
         data-engine-fallback="{{ _('Для части графа использована резервная раскладка.') }}"
         data-fixed-overlap="{{ _('Существующие наложения неподвижных объектов:') }}"
         data-manual-routes="{{ _('Ручные маршруты сохраняются. Проверьте линии у перемещаемых устройств.') }}"
-        data-balanced="{{ _('Сбалансированный') }}" data-compact="{{ _('Компактный') }}"
         data-alternate="{{ _('Другая ориентация') }}" data-incremental="{{ _('Инкрементальная') }}">
     <header class="smart-layout-header">
         <i class="fas fa-project-diagram smart-layout-icon" aria-hidden="true"></i>
@@ -116,13 +108,22 @@
             </div>
             <label>{{ _('Режим расстановки') }}
                 <select class="form-select form-select-sm" data-layout="mode">
-                    <option value="preserve">{{ _('Бережная') }}</option><option value="hybrid">{{ _('Гибридная') }}</option>
-                    <option value="backbone">{{ _('Сначала магистраль') }}</option>
-                    <option value="full">{{ _('Построить схему заново') }}</option><option value="incremental">{{ _('Разместить новые или выбранные устройства') }}</option>
+                    <optgroup label="{{ _('Интеллектуальная расстановка') }}">
+                        <option value="full" selected>{{ _('Полный интеллектуальный') }}</option>
+                        <option value="segmented">{{ _('Инженерные раздельные сегменты') }}</option>
+                    </optgroup>
+                    <optgroup label="{{ _('Библиотечные алгоритмы') }}">
+                        <option value="fcose">fCoSE</option><option value="elk-stress">ELK Stress</option>
+                        <option value="cise">CiSE</option><option value="cose-bilkent">CoSE-Bilkent</option><option value="cose">CoSE</option>
+                    </optgroup>
+                    <optgroup label="{{ _('Дополнение карты') }}">
+                        <option value="incremental">{{ _('Размещение новых устройств без перемещения существующих') }}</option>
+                    </optgroup>
                 </select>
             </label>
             <p class="smart-layout-help" data-layout="mode-hint"></p>
             <div hidden>
+                <span data-layout="hint-segmented">{{ _('Сохраняет инженерную геометрию отдельных сетевых сегментов.') }}</span>
                 <span data-layout="hint-preserve">{{ _('Сохраняет расположение групп и улучшает размещение внутри них.') }}</span>
                 <span data-layout="hint-hybrid">{{ _('Может перемещать группы. Учитывает магистраль и связи между группами.') }}</span>
                 <span data-layout="hint-backbone">{{ _('Размещает сегменты относительно магистрального каркаса.') }}</span>
@@ -151,16 +152,20 @@
                         </select>
                     </label>
                     <label>{{ _('Расстояние между устройствами') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="28" data-layout="gap"></label>
+                    <label>{{ _('Желаемая длина связей') }}<input class="form-control form-control-sm" type="number" min="30" max="1000" step="10" value="180" data-layout="edgeLength"></label>
+                    <label>{{ _('Сила отталкивания') }}<input class="form-control form-control-sm" type="number" min="100" max="100000" step="100" value="4500" data-layout="repulsion"></label>
+                    <label>{{ _('Компактность') }}<input class="form-control form-control-sm" type="number" min="0" max="10" step="0.05" value="0.25" data-layout="gravity"></label>
+                    <label>{{ _('Расстояние между независимыми компонентами') }}<input class="form-control form-control-sm" type="number" min="12" max="1000" step="10" value="120" data-layout="componentGap"></label>
                     <label>{{ _('Расстояние между уровнями') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="75" data-layout="levelGap"></label>
                     <label>{{ _('Расстояние между группами') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="95" data-layout="groupGap"></label>
                     <label>{{ _('Внутренний отступ группы') }}<input class="form-control form-control-sm" type="number" min="12" max="300" value="24" data-layout="padding"></label>
                     <label><input class="form-check-input" type="checkbox" checked data-layout="cards"> {{ _('Учитывать карточки устройств') }}</label>
+                    <label><input class="form-check-input" type="checkbox" checked disabled> {{ _('Сохранять закреплённые устройства') }}</label>
                     <label><input class="form-check-input" type="checkbox" checked data-layout="respectTiers"> {{ _('Учитывать уровни магистрали') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="fixCore"> {{ _('Сохранить положение магистральных устройств') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="allowGroupGrowth"> {{ _('Разрешить расширение групп') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="avoidShapes"> {{ _('Обходить декоративные фигуры') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="grid"> {{ _('Привязка к сетке') }}</label>
-                    <label><input class="form-check-input" type="checkbox" checked data-layout="alternatives"> {{ _('Рассчитать дополнительные варианты') }}</label>
                     <label><input class="form-check-input" type="checkbox" data-layout="orthogonal"> {{ _('Рассчитать ортогональные маршруты') }}</label>
                     <div class="smart-layout-actions">
                         <button class="btn btn-sm btn-outline-secondary" type="button" data-layout="pin">{{ _('Закрепить выделенные') }}</button>

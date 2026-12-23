@@ -7,13 +7,12 @@ import { detectProfile } from '../../static/js/src/map/smartLayout/strategies.js
 import ELK from "elkjs/lib/elk.bundled.js";
 import { createHierarchy, mesh } from '../../static/js/src/map/smartLayout/engines.js';
 import { pack, rectangle, score, throughRectangle } from '../../static/js/src/map/smartLayout/packing.js';
-import { generateCandidates, rankFullCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
+import { generateCandidates } from '../../static/js/src/map/smartLayout/candidates.js';
 import { canonicalRequest } from '../../static/js/src/map/smartLayout/input.js';
 import { fitMapContent } from '../../static/js/src/map/fit.js';
-import { accessRegions } from '../../static/js/src/map/smartLayout/spatial.js';
 import { extractBackbone, orientGroups, planBackbone, placeBackbone } from '../../static/js/src/map/smartLayout/backbone.js';
 import { routeDiagram } from '../../static/js/src/map/smartLayout/routing.js';
-import { compactSegments, segmentGeometry } from '../../static/js/src/map/smartLayout/segments.js';
+import { segmentGeometry } from '../../static/js/src/map/smartLayout/segments.js';
 import { zeroStateTopology } from './fixtures/zeroStateTopology.mjs';
 
 const hierarchy = createHierarchy(new ELK());
@@ -21,40 +20,8 @@ const node = (id, x = 0, y = 0, props = {}) => ({ id, x, y, w: 40, h: 36, ...pro
 const graph = (nodes, pairs, groups = []) => ({ nodes, groups, edges: pairs.map(([source, target], id) => ({ id, source, target })) });
 const run = (topology, request = {}) => calculateLayout({ topology, mode: 'full', ...request }, { hierarchy, mesh });
 
-test('spatial decomposition keeps transit cycle vertices and attaches pendant trees exactly once', () => {
-    const input = graph(['a','b','c','d','e','f','g'].map(id => node(id)),
-        [['a','b'],['b','c'],['c','a'],['a','d'],['d','e'],['b','f'],['f','g']]);
-    const normalized = normalize(input);
-    const regions = accessRegions([...normalized.nodes.values()], normalized.adjacency);
-    assert.deepEqual(regions.map(region => [...region].sort()).sort((a,b)=>a[0].localeCompare(b[0])),
-        [['a','d','e'],['b','f','g'],['c']]);
-});
 
-test('spatial decomposition preserves a bridge-separated transport ring as a region', () => {
-    const input = graph(['a','b','c','d','e','f','g','h','i'].map(id => node(id)),
-        [['a','b'],['b','c'],['c','d'],['d','a'],['b','e'],['e','f'],['f','g'],['g','e'],['c','h'],['h','i']]);
-    const normalized = normalize(input);
-    const regions = accessRegions([...normalized.nodes.values()], normalized.adjacency);
-    assert.ok(regions.some(region => ['a','b','c','d','h','i'].every(id => region.includes(id))));
-    assert.equal(new Set(regions.flat()).size, input.nodes.length);
-    assert.equal(regions.flat().length, input.nodes.length);
-});
 
-test('spatial region solver preserves the physical graph and separates mixed areas deterministically', async () => {
-    const nodes = Array.from({length: 48}, (_,i) => node('area-' + i, i * 100, i % 5 * 200));
-    const pairs = [['area-0','area-12'],['area-12','area-24'],['area-24','area-36'],['area-36','area-0'],['area-0','area-24']];
-    for (let region=0; region<4; region++) for (let i=1; i<12; i++) pairs.push(['area-'+region*12,'area-'+(region*12+i)]);
-    const topology = graph(nodes, pairs), serialized = JSON.stringify(topology);
-    const settings = { strategy: 'spatial' };
-    const first = await run(topology, { settings, seed: 42 });
-    const second = await run(topology, { settings, seed: 42 });
-    assert.ok(first.applicable);
-    assert.equal(first.metrics.after.physicalLinks, pairs.length);
-    assert.equal(first.metrics.after.overlaps, 0);
-    assert.deepEqual(first.positions, second.positions);
-    assert.equal(JSON.stringify(topology), serialized);
-    assert.ok(first.diagnostics.global.some(entry => entry.method === 'multilevel-spatial'));
-});
 
 test('V5 rejects missing physical endpoints and duplicate IDs while retaining parallel links', () => {
     const topology = graph([node('a'), node('b')], [['a', 'b'], ['a', 'b']]);
@@ -74,16 +41,6 @@ test('V5 accepts collapsed editor proxies while excluding them from physical top
     assert.equal(normalized.pairs[0].physical, 1);
 });
 
-test('V5 ranking rejects dominated geometry and protects zero device obstructions before area', () => {
-    const candidate = (variant, edgeNode, area, crossings, cost, applicable = true) => ({ variant, applicable,
-        quality: { cost }, metrics: { after: { edgeNode, edgeLabel: 0, edgeForeignGroup: 0, area, crossings, length: 100 } } });
-    const candidates = [candidate('original', 0, 1, 0, 0), candidate('full', 0, 1000, 3, .5),
-        candidate('compact', 1, 10, 2, .01), candidate('layered', 0, 1500, 4, .2),
-        candidate('force', 0, 1, 0, 0, false)];
-    const ranking = rankFullCandidates(candidates);
-    assert.equal(ranking.preferred, 1);
-    assert.deepEqual(ranking.frontier, [1, 2]);
-});
 
 test('V5 overlap validation records the identity of device cards rather than just their count', () => {
     const topology = graph([node('a', 0, 0, { label: { x: 0, y: 70, w: 100, h: 30 } }),
@@ -133,36 +90,7 @@ test('V5 card-aware packing protects the full asymmetric label footprint', () =>
     assert.equal(metrics.overlaps + metrics.labelOverlaps + metrics.deviceLabelOverlaps, 0);
 });
 
-test('V4 compacts independent engineering regions by translation and preserves every relative coordinate', () => {
-    const topology = graph([node('a', 0, 0), node('b', 0, 150), node('c', 900, 20), node('d', 900, 170),
-        node('e', 1800, 0), node('f', 1800, 150)], [['a', 'b'], ['c', 'd']]);
-    const g = normalize(topology), regions = [{ members: ['a', 'b'] }, { members: ['c', 'd'] }, { members: ['e', 'f'], profile: 'isolated' }];
-    const positions = Object.fromEntries(topology.nodes.map(({ id, x, y }) => [id, { x, y }]));
-    const baseline = { positions, roles: {}, diagnostics: { segments: regions }, metrics: { after: score(g, new Map(Object.entries(positions))) } };
-    const result = compactSegments(g, topology, baseline, { gap: 28 }, regions);
-    assert.ok(result.best, JSON.stringify(result.attempts?.map(attempt => attempt.reasons)));
-    assert.ok(result.best.saving > .2);
-    assert.equal(result.best.after.overlaps, 0);
-    assert.equal(result.best.after.clearanceViolations, 0);
-    assert.ok(result.best.distortion < 1e-6);
-    assert.equal(result.best.next.edgeNode, 0);
-    assert.equal(result.best.next.edgeLabel, 0);
-    for (const { members: [a, b] } of regions) {
-        assert.equal(result.best.positions[b].x - result.best.positions[a].x, positions[b].x - positions[a].x);
-        assert.ok(Math.abs(result.best.positions[b].y - result.best.positions[a].y - (positions[b].y - positions[a].y)) < 1e-6);
-    }
-});
 
-test('V4 rejects compacting already conflicting segment envelopes and measures routed foreign crossings', () => {
-    const topology = graph([node('a', 0, 0), node('b', 220, 0), node('f', 110, 0), node('g', 110, 70)], [['a', 'b'], ['f', 'g']]);
-    const g = normalize(topology), regions = [{ members: ['a', 'b'] }, { members: ['f', 'g'] }];
-    const positions = Object.fromEntries(topology.nodes.map(({ id, x, y }) => [id, { x, y }]));
-    const direct = segmentGeometry(g, topology, regions, positions, {}, 28);
-    const routed = segmentGeometry(g, topology, regions, positions, { '0': [{ x: 0, y: 0 }, { x: 0, y: -150 }, { x: 220, y: -150 }, { x: 220, y: 0 }] }, 28);
-    assert.ok(direct.foreignSegmentCrossings > routed.foreignSegmentCrossings);
-    const baseline = { positions, roles: {}, diagnostics: { segments: regions }, metrics: { after: score(g, new Map(Object.entries(positions))) } };
-    assert.equal(compactSegments(g, topology, baseline, { gap: 28 }, regions).reason, 'engineering-segments-already-close');
-});
 
 for (const spokes of [8, 24, 48, 96]) test(`V4 preserves a readable ${spokes}-neighbor star`, async () => {
     const nodes = Array.from({ length: spokes + 1 }, (_, index) => node(String(index), 0, 0, { label: { x: 0, y: 38, w: 110, h: 24 } }));
@@ -176,7 +104,7 @@ for (const spokes of [8, 24, 48, 96]) test(`V4 preserves a readable ${spokes}-ne
     assert.equal(best.metrics.after.physicalLinks, spokes);
 });
 
-test('anonymized exported topology preserves its redundant tier and all physical links across both adapters', async () => {
+test('separated segments preserve their geometry and all physical links across both adapters', async () => {
     const topology = JSON.parse(readFileSync(new URL('./fixtures/realTopology132.json', import.meta.url)));
     const before = JSON.stringify(topology);
     const normalized = normalize(topology);
@@ -185,7 +113,7 @@ test('anonymized exported topology preserves its redundant tier and all physical
     assert.equal(parts.filter(part => part.length === 1).length, 75);
     assert.equal(normalized.pairs.length, 65);
     assert.equal(topology.edges.length, 73);
-    const request = { topology, mode: 'full', settings: {}, seed: 42, source: 'map', diagnostic: true };
+    const request = { topology, mode: 'segmented', settings: {}, seed: 42, source: 'map', diagnostic: true };
     const result = await generateCandidates(request, true, { hierarchy, mesh });
     const selected = result.candidates[result.preferred];
     assert.notEqual(selected.variant, 'original');
@@ -197,17 +125,7 @@ test('anonymized exported topology preserves its redundant tier and all physical
     assert.equal(selected.metrics.after.edgeNode, 0);
     assert.equal(selected.metrics.after.physicalLinks, 73);
     assert.ok(selected.metrics.after.physicalLength >= selected.metrics.after.length);
-    if (selected.variant === 'compact') {
-        const packing = selected.diagnostics.compactPacking;
-        const engineering = result.candidates.find(candidate => candidate.variant === packing.reference);
-        assert.ok(packing.internalGeometryDistortion < 1e-6);
-        assert.equal(packing.after.overlaps, 0);
-        assert.equal(packing.after.clearanceViolations, 0);
-        for (const key of ['crossings', 'edgeNode', 'edgeLabel']) assert.ok(selected.metrics.after[key] <= engineering.metrics.after[key]);
-    }
     assert.ok(selected.metrics.after.crossings < result.candidates[0].metrics.after.crossings);
-    assert.ok(selected.quality.cost < result.candidates[0].quality.cost);
-    assert.ok(result.diagnostics.redundantTiers.some(tier => tier.shared.length === 11));
     const geometry = part => {
         const boxes = part.map(id => {
             const item = normalized.nodes.get(id), point = selected.positions[id];
@@ -467,10 +385,10 @@ test('legacy combined footprints do not introduce phantom collisions in preserve
     assert.equal(result.metrics.after.overlaps, 0);
 });
 
-test('original is preferred for a clean map when preserve proposes no improvement', async () => {
+test('user-selected preserve remains selected without automatic ranking', async () => {
     const topology = graph([node('a', 100, 100), node('b', 200, 200)], [['a', 'b']]);
     const result = await generateCandidates({ topology, mode: 'preserve' }, false, { hierarchy, mesh });
-    assert.equal(result.candidates[result.preferred].variant, 'original');
+    assert.equal(result.candidates[result.preferred].variant, 'preserve');
     assert.equal(result.candidates[0].metrics.moved, 0);
 });
 

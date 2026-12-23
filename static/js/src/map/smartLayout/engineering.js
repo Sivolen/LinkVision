@@ -41,11 +41,10 @@ export function compactRedundant(items, adjacency, tier, options) {
     const maxH = Math.max(...dimensions.map(box => box.h));
     const spacingX = maxW + options.gap;
     const spacingY = maxH + options.gap;
-    const tierRows = options.compactStyle === 'rows';
     const totalHeight = dimensions.reduce((sum, box) => sum + box.h + options.gap, 0);
     const pairGap = options.macro ? Math.max(maxW * .45, totalHeight * .28,
         ...roots.map(id => byId.get(id).w * 2 + options.gap))
-        : tierRows ? spacingX * 1.3 : Math.max(spacingX * 2.2, (shared.length - 1) * spacingY * 0.45);
+        : Math.max(spacingX * 2.2, (shared.length - 1) * spacingY * 0.45);
     const points = new Map([[roots[0], { x: -pairGap / 2, y: 0 }], [roots[1], { x: pairGap / 2, y: 0 }]]);
     const boxes = new Map(roots.map(id => [id, envelope(byId.get(id), points.get(id))]));
     const links = [];
@@ -72,12 +71,6 @@ export function compactRedundant(items, adjacency, tier, options) {
                 offset += h + options.gap;
             }
         }
-    } else if (tierRows) {
-        const rows = [[], []];
-        sorted.forEach((id, index) => rows[index % 2].push(id));
-        rows.forEach((row, side) => row.forEach((id, index) => add(id, {
-            x: (index - (row.length - 1) / 2) * spacingX, y: (side ? 1 : -1) * (maxH + options.levelGap),
-        })));
     } else {
         const slots = Array.from({ length: shared.length }, (_, i) => i)
             .sort((a, b) => Math.abs(b - (shared.length - 1) / 2) - Math.abs(a - (shared.length - 1) / 2));
