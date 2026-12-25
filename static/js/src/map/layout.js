@@ -84,16 +84,20 @@ export function initLayout(cy, prepareState) {
         field('preview-hint').hidden = hasResult;
     };
     function showParameters() {
+        field('blockedOnly').closest('label').hidden = !field('orthogonal').checked;
         const mode = field('mode').value, library = libraryModes.includes(mode);
         const supported = libraryParameters[mode] || [];
+        const hasGroups = library && cy.nodes('[?isGroup]').length > 0;
         for (const name of ['profile', 'orientation', 'gap', 'levelGap', 'groupGap', 'padding',
             'respectTiers', 'fixCore', 'allowGroupGrowth', 'avoidShapes', 'grid', 'orthogonal',
             'edgeLength', 'repulsion', 'gravity', 'componentGap']) {
-            field(name).closest('label').hidden = library ? !supported.includes(name)
+            field(name).closest('label').hidden = library ? name !== 'orthogonal'
+                && (!supported.includes(name) || name === 'groupGap' && !hasGroups)
                 : ['edgeLength', 'repulsion', 'gravity', 'componentGap'].includes(name);
         }
     }
     field('mode').addEventListener('change', showParameters, { signal });
+    field('orthogonal').addEventListener('change', showParameters, { signal });
     showParameters();
     const resetResult = () => {
         if (state) { state.result = null; state.candidates = null; }
@@ -159,7 +163,8 @@ export function initLayout(cy, prepareState) {
         for (const metric of ['moved', 'fixed', 'groups']) add(strings[metric], number.format(metrics[metric]), summary);
         add(strings.overlaps, `${metrics.before.overlaps} → ${metrics.after.overlaps}`);
         add(strings.pins, number.format(metrics.pinned || 0));
-        add(strings.virtualClusters, number.format(result.diagnostics.virtualTopology?.clusters.length || 0));
+        const clusters = result.diagnostics.virtualTopology?.clusters || result.diagnostics.clusters;
+        add(strings.virtualClusters, number.format(clusters?.length || 0));
         for (const metric of ['labelOverlaps', 'deviceLabelOverlaps', 'groupOverlaps', 'boundary', 'edgeNode', 'edgeLabel', 'edgeForeignGroup', 'externalLength', 'externalAverage', 'gatewayDepth', 'displacement']) {
             add(strings[metric], `${number.format(metrics.before[metric])} → ${number.format(metrics.after[metric])}`);
         }
@@ -294,7 +299,10 @@ export function initLayout(cy, prepareState) {
         const ids = field('scope').value === 'selected' ? selected() : null;
         if (ids && !ids.length) return;
         const settings = layoutSettings({ profile: field('profile').value, orientation: field('orientation').value });
-        if (field('orthogonal').checked) settings.routing = 'orthogonal';
+        if (field('orthogonal').checked) {
+            settings.routing = 'orthogonal';
+            settings.blockedOnly = field('blockedOnly').checked;
+        }
         for (const name of ['gap', 'levelGap', 'groupGap', 'padding', 'edgeLength', 'repulsion', 'gravity', 'componentGap']) settings[name] = Number(field(name).value);
         for (const name of ['allowGroupGrowth', 'fixCore', 'avoidShapes', 'grid', 'respectTiers']) settings[name] = field(name).checked;
         resetResult();

@@ -147,6 +147,21 @@ test('separated segments preserve their geometry and all physical links across b
     assert.equal(JSON.stringify(topology), before);
 });
 
+test('selective routing leaves clear diagonals intact and bypasses cards beneath the source', () => {
+    const topology = graph([
+        node('a', 0, 0, { label: { x: 0, y: 52, w: 100, h: 30 } }),
+        node('b', 30, 260), node('c', 240, -100),
+    ], [['a', 'b'], ['a', 'c']]);
+    const result = routeDiagram(topology, normalize(topology), new Map(), new Map(), {}, { blockedOnly: true });
+    assert.equal(result.metrics.preserved, 1);
+    assert.equal(result.routes['1'], undefined);
+    const path = result.routes['0'];
+    assert.ok(path?.length >= 3);
+    for (let i = 1; i < path.length; i++) {
+        assert.ok(!throughRectangle(path[i - 1], path[i], rectangle(topology.nodes[0].label, { x: 0, y: 52 })));
+    }
+});
+
 test('orthogonal preview detours around an unrelated group and preserves hand-routed links', () => {
     const topology = graph([node('a', 0, 0), node('b', 280, 0)],
         [['a', 'b'], ['a', 'b'], ['a', 'b']], [node('foreign', 140, 0, { w: 80, h: 80 })]);

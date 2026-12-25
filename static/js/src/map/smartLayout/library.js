@@ -2,7 +2,8 @@ import cytoscape from 'cytoscape';
 import fcose from 'cytoscape-fcose';
 import cise from 'cytoscape-cise';
 import coseBilkent from 'cytoscape-cose-bilkent';
-import { normalize, components } from './topology.js';
+import { normalize, components, communities } from './topology.js';
+import { routeDiagram, routeGeometry } from './routing.js';
 import { bounds, rectangle, score, visualRectangle } from './packing.js';
 
 cytoscape.use(fcose);
@@ -50,15 +51,20 @@ export async function calculateLibrary(request, engines = {}) {
     // Keep parallel physical edges, with their original IDs. Never write edges.
     const edges = (topology.edges || []).filter(e => e.visible !== false && !e.service && !e.collapsedProxy
         && ids.has(String(e.source)) && ids.has(String(e.target)) && String(e.source) !== String(e.target));
-    let clusters = [];
+    const clusters = [];
     if (mode === 'cise') {
         const byGroup = new Map();
         for (const item of items) if (item.parent) {
             if (!byGroup.has(item.parent)) byGroup.set(item.parent, []);
             byGroup.get(item.parent).push(item.id);
         }
-        clusters = [...byGroup.values()].filter(part => part.length > 1);
-        if (!clusters.length) clusters = components([...ids], graph.adjacency).filter(part => part.length > 2);
+        clusters.push(...[...byGroup.values()].filter(part => part.length > 1));
+        // A connected network can span hundreds of devices. Only infer
+        // temporary memberships for devices outside the user's hierarchy.
+        const free = items.filter(item => !item.parent).map(item => item.id);
+        for (const part of communities(free, graph.adjacency, {})) {
+            if (part.length >= 3) clusters.push(part);
+        }
         // Unclustered devices are supported by CiSE. No DB/visual groups are created.
     }
     if (!unsupported && items.length) {
@@ -74,6 +80,11 @@ export async function calculateLibrary(request, engines = {}) {
             for (const n of result.children) positions.set(n.id, { x: n.x + n.width / 2, y: n.y + n.height / 2 });
         } else {
             const compounds = ['fcose', 'cose-bilkent', 'cose'].includes(mode);
+            // Reserve the frame and border. Spectral placement also needs
+            // clearance for both sides of a nested frame.
+            const nested = mode === 'fcose' && [...graph.groups.values()].some(group => group.parent);
+            const frame = 25;
+            const parentPadding = frame + (nested ? 2 * frame : 0) + numeric(settings, 'groupGap', 95, 12, 300);
             const cy = cytoscape({ headless: true, styleEnabled: true, layout: { name: 'preset' },
                 elements: [...(compounds ? [...graph.groups.values()].map(n => ({ data: { id: n.id,
                     parent: n.parent || undefined, w: n.w, h: n.h } })) : []),
@@ -81,13 +92,17 @@ export async function calculateLibrary(request, engines = {}) {
                     position: n.fixed ? { x: n.x, y: n.y } : { x: i % 32 * (n.w + gap), y: Math.floor(i / 32) * (n.h + gap) } })),
                     ...edges.map((e, i) => ({ data: { id: 'edge-' + i, source: String(e.source), target: String(e.target) } }))],
                 style: [{ selector: 'node', style: { width: 'data(w)', height: 'data(h)' } },
-                    { selector: ':parent', style: { padding: 24 } }] });
+                    { selector: ':parent', style: { padding: parentPadding } }] });
             const random = Math.random;
             let seed = request.seed || 42;
             try {
                 Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-                const options = { name: mode, animate: false, fit: false, randomize: false,
+                // Fresh fCoSE runs need the spectral phase. Incremental solving
+                // from the supplied coordinates is reserved for anchored maps.
+                const options = { name: mode, animate: false, fit: false,
+                    randomize: mode === 'fcose' && !fixed.length && items.length > 2,
                     nodeDimensionsIncludeLabels: false, numIter: 2500, componentSpacing: componentGap };
+                if (graph.groups.size && (mode === 'fcose' || mode === 'cose-bilkent')) options.nestingFactor = 1;
                 if (mode === 'fcose') Object.assign(options, { quality: 'proof', nodeSeparation: gap,
                     idealEdgeLength: () => edgeLength, nodeRepulsion: () => repulsion, gravity,
                     tilingPaddingHorizontal: componentGap, tilingPaddingVertical: componentGap,
@@ -150,12 +165,23 @@ export async function calculateLibrary(request, engines = {}) {
         valid = false; warnings.push({ code: 'library-group-conflict' });
     }
     if (!valid && !warnings.length) warnings.push({ code: 'invalid-position' });
-    const moved = [...positions].filter(([id, p]) => !graph.nodes.get(id).fixed
-        && (graph.nodes.get(id).coordinateMissing || Math.hypot(p.x - graph.nodes.get(id).x, p.y - graph.nodes.get(id).y) > 1e-6)).length;
-    const result = { variant: mode, positions: Object.fromEntries([...positions].filter(([id]) => !graph.nodes.get(id).fixed)),
+    const movedPositions = new Map([...positions].filter(([id]) => !graph.nodes.get(id).fixed));
+    const moved = [...movedPositions].filter(([id, p]) => graph.nodes.get(id).coordinateMissing
+        || Math.hypot(p.x - graph.nodes.get(id).x, p.y - graph.nodes.get(id).y) > 1e-6).length;
+    if (graph.pairs.some(edge => edge.manual && (movedPositions.has(edge.source) || movedPositions.has(edge.target)))) {
+        warnings.push({ code: 'manual-routes' });
+    }
+    const routingStarted = performance.now();
+    const routing = valid && settings.routing === 'orthogonal'
+        ? routeDiagram(topology, graph, movedPositions, groupBounds, {}, { local: Boolean(selected), blockedOnly: settings.blockedOnly }) : null;
+    const geometry = routing && routeGeometry(topology, graph, movedPositions, groupBounds, routing.routes);
+    const result = { variant: mode, positions: Object.fromEntries(movedPositions),
+        ...(routing && { routes: routing.routes }),
         groupBounds: Object.fromEntries(groupBounds), applicable: valid, gain: 0, roles: {}, strategies: [], detectedTopology: [], warnings,
-        metrics: { before, after, moved, fixed: graph.nodes.size - moved, pinned: fixed.length, groups: graph.groups.size },
+        metrics: { before, after, ...(geometry && { geometry }), moved, fixed: graph.nodes.size - moved, pinned: fixed.length, groups: graph.groups.size },
         diagnostics: { totalMs: performance.now() - started, engine: mode, clusters,
+            ...(routing && { routing: { ...routing.metrics, failures: routing.failures, preservedRoutes: routing.preserved,
+                elapsedMs: performance.now() - routingStarted } }),
             postprocessing: ['card-footprints', 'independent-component-translation', 'group-envelopes'], physicalLinks: edges.length } };
     return { candidates: [result], preferred: 0, noApplicable: !valid,
         diagnostics: { engineVersion: 'library-layout-1', source: request.source || 'api', mode,

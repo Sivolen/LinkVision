@@ -54,8 +54,10 @@ const PlatformWorker = window.Worker;
 window.Worker = class extends PlatformWorker {
     constructor(...args) {
         super(...args);
+        this.addEventListener('error', event => errors.push(event.message || 'Worker load failed: ' + args[0]));
         this.addEventListener('message', ({ data }) => {
             if (Number.isFinite(data.progress)) observedProgress.push(data.progress);
+            else if (data.error) errors.push(data.error);
             else currentCandidates = data.candidates || [];
         });
     }
@@ -157,7 +159,7 @@ async function image(name, canvas) {
         const before = position();
         field('calculate').click(); await until(pickApplicable);
         rejectWrite = true; field('apply').click();
-        await until(() => field('status').textContent === 'test error');
+        await until(() => field('status').textContent === dialog.dataset.failed);
         check('failed save preserves coordinates', before === position() && dialog.open);
         const candidate = currentCandidates[Number(field('variants').value)];
         rejectWrite = false; field('apply').click();
@@ -193,7 +195,7 @@ async function image(name, canvas) {
         initLayout(cy, prepareState);
         open();
         await until(() => dialog.open);
-        field('scope').value = 'all';
+        field('scope').value = 'map';
         field('mode').value = 'incremental';
         field('mode').dispatchEvent(new Event('change'));
         field('calculate').click();

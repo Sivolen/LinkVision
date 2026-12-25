@@ -2575,6 +2575,9 @@ msgstr "Orthogonal routes are saved with the layout."
 msgid "Рассчитать ортогональные маршруты"
 msgstr "Calculate orthogonal routes"
 
+msgid "Только для связей, проходящих через препятствия"
+msgstr "Only for links that pass through obstacles"
+
 msgid "Размещает сегменты относительно магистрального каркаса."
 msgstr "Places segments around the backbone."
 

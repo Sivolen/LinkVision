@@ -6,6 +6,42 @@ import { libraryModes } from '../../static/js/src/map/smartLayout/libraryOptions
 const topology = () => ({ groups: [], nodes: Array.from({length:12},(_,i)=>({id:String(i), x:i*100,y:0,w:54,h:54,
     label:{x:0,y:60,w:100,h:30}})), edges:Array.from({length:12},(_,i)=>({id:'e'+i,source:String(i),target:String((i+1)%12)})) });
 const elk = new ELK();
+test('CiSE keeps explicit groups and splits the ungrouped network into temporary memberships', async () => {
+    const graph = topology();
+    graph.groups = [{ id: 'site', x: 0, y: 0, w: 600, h: 600 }];
+    graph.nodes.slice(0, 3).forEach(n => n.parent = 'site');
+    graph.nodes.push(...Array.from({ length: 54 }, (_, i) => ({ id: 'leaf' + i, w: 54, h: 54 })));
+    for (let i = 0; i < 54; i++) graph.edges.push({ id: 'branch' + i, source: '4', target: 'leaf' + i });
+    const snapshot = JSON.stringify(graph);
+    const { candidates } = await generateCandidates({ topology: graph, mode: 'cise' }, false, {});
+    const clusters = candidates[0].diagnostics.clusters;
+    assert.ok(clusters.some(part => part.length === 3 && part.every(id => ['0', '1', '2'].includes(id))));
+    assert.ok(clusters.some(part => part.includes('4')));
+    assert.ok(clusters.every(part => part.length <= 48));
+    assert.equal(new Set(clusters.flat()).size, clusters.flat().length);
+    assert.equal(JSON.stringify(graph), snapshot);
+});
+
+test('optional library routing preserves the engine coordinates and hand-drawn links', async () => {
+    const graph = topology();
+    graph.edges[0].manual = { mode: 'segments', points: [{ weight: 0.5, distance: 25 }] };
+    const run = settings => generateCandidates({ topology: graph, mode: 'fcose', seed: 42, settings }, false, {});
+    const plain = (await run({})).candidates[0];
+    const routed = (await run({ routing: 'orthogonal' })).candidates[0];
+    assert.deepEqual(plain.positions, routed.positions);
+    assert.equal(plain.routes, undefined);
+    assert.equal(routed.routes[graph.edges[0].id], undefined);
+    assert.ok(routed.warnings.some(warning => warning.code === 'manual-routes'));
+    assert.equal(routed.diagnostics.routing.manual, 1);
+    assert.ok(Object.keys(routed.routes).length);
+    assert.equal(routed.metrics.geometry.after.physicalLinks, graph.edges.length);
+    for (const edge of graph.edges) {
+        const path = routed.routes[edge.id];
+        if (!path) continue;
+        assert.deepEqual(path[0], routed.positions[edge.source]);
+        assert.deepEqual(path.at(-1), routed.positions[edge.target]);
+    }
+});
 for (const mode of libraryModes) test(`${mode}: one engine, immutable physical graph, finite coordinates and explicit constraints`,async()=>{
     const graph=topology(); graph.edges.push({...graph.edges[0],id:'parallel'});
     const original=JSON.stringify(graph);

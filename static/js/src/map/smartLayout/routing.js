@@ -1,4 +1,18 @@
-import { boxIndex, crosses, rectangle, routeSegments, throughRectangle } from './packing.js';
+import { boxIndex, crosses, rectangle, routeSegments, throughRectangle, score } from './packing.js';
+
+export function routeGeometry(topology, graph, positions, frames, routes, scope) {
+    const edges = (topology.edges || []).flatMap((edge, index) => {
+        const source = String(edge.source), target = String(edge.target);
+        if (edge.visible === false || edge.service || edge.collapsedProxy || source === target) return [];
+        const route = edge.manual?.points?.length ? edge.manual
+            : edge.curve?.length ? { mode: 'bezier', points: edge.curve } : undefined;
+        return [{ id: idOf(edge, index), source, target, route }];
+    });
+    return {
+        before: score(graph, new Map(), undefined, undefined, scope, { edges }),
+        after: score(graph, positions, frames, undefined, scope, { edges, routes }),
+    };
+}
 
 const length = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 const boundsOf = (a, b, pad = 0.01) => ({
@@ -69,7 +83,7 @@ function searchRails(a, b, xRails, yRails, segmentCost) {
     return null;
 }
 
-export function routeDiagram(topology, graph, positions, frames, roles, { local = false, segmentBounds = [] } = {}) {
+export function routeDiagram(topology, graph, positions, frames, roles, { local = false, segmentBounds = [], blockedOnly = false } = {}) {
     const obstacles = boxIndex(), occupied = boxIndex(), routes = Object.create(null);
     const points = new Map(), parents = new Map(), connectionSets = new Map(), usedPaths = new Set();
     const metrics = { routed: 0, manual: 0, fallback: 0, preserved: 0, crossings: 0, sharedSections: 0, totalLength: 0, bends: 0 };
@@ -83,7 +97,11 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
         obstacles.insert({ ...rectangle(item.group ? p : item, p, 6), id: item.id, frame: item.group });
         if (item.label) {
             const { x, y, w, h } = item.label;
-            obstacles.insert({ ...rectangle({ w, h }, { x: p.x + x, y: p.y + y }, 4), id: item.id });
+            const label = rectangle({ w, h }, { x: p.x + x, y: p.y + y }, 4);
+            // A separate card under the icon also blocks the first and last
+            // leg of its own links. A centred label must allow the link out.
+            const detached = p.x < label.x1 || p.x > label.x2 || p.y < label.y1 || p.y > label.y2;
+            obstacles.insert({ ...label, id: item.id, detached });
         }
     }
     for (const region of segmentBounds) obstacles.insert({ ...region.box, members: new Set(region.members), segment: true });
@@ -133,7 +151,18 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
         pending.delete(id);
         const a = points.get(source), b = points.get(target);
         const allowed = new Set([...parents.get(source), ...parents.get(target), source, target]);
-        const forbidden = box => box.segment ? !box.members.has(source) && !box.members.has(target) : !allowed.has(box.id);
+        const forbidden = box => box.segment ? !box.members.has(source) && !box.members.has(target)
+            : box.detached || !allowed.has(box.id);
+        const reserveExisting = () => {
+            for (const [p, q] of existing) occupied.insert({ ...boundsOf(p, q), p, q, source, target });
+        };
+        const existingBlocked = existing.some(([p, q]) => obstacles.overlaps(boundsOf(p, q))
+            .some(item => forbidden(item) && throughRectangle(p, q, item)));
+        if (blockedOnly && !existingBlocked) {
+            metrics.preserved++;
+            reserveExisting();
+            continue;
+        }
         const pair = JSON.stringify([source, target].sort());
         const parallel = connectionSets.get(pair) || 0;
         connectionSets.set(pair, parallel + 1);
@@ -172,6 +201,10 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
                 }
             }
             cost += distance + crossings * 34 + shared * 75;
+            if (blockedOnly && cost < bestCost) {
+                const legs = path.slice(1).map((point, index) => [path[index], point]);
+                cost += pendingConflicts(legs) * 34;
+            }
             if (cost < bestCost) { best = { path, key, crossings, shared, distance }; bestCost = cost; }
         }
         for (const rail of xs) tryRoute([a, { x: rail, y: a.y }, { x: rail, y: b.y }, b]);
@@ -195,29 +228,29 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
             });
             if (path) tryRoute(path);
         }
-        const reserveExisting = () => {
-            for (const [p, q] of existing) occupied.insert({ ...boundsOf(p, q), p, q, source, target });
-        };
         if (!best || (parallel && best.path.length === 2)) {
             metrics.fallback++;
             failures.push({ id, reason: best ? 'parallel-clearance' : 'no-clear-corridor' });
             reserveExisting();
             continue;
         }
-        let existingLength = 0, existingConflicts = 0, existingBlocked = false;
+        let existingLength = 0, existingConflicts = 0;
         for (const [p, q] of existing) {
             const box = boundsOf(p, q);
             existingLength += Math.hypot(p.x - q.x, p.y - q.y);
-            existingBlocked ||= obstacles.overlaps(box).some(item => forbidden(item) && throughRectangle(p, q, item));
             existingConflicts += occupied.overlaps(box).filter(other =>
                 (p.x === q.x || p.y === q.y) && (other.p.x === other.q.x || other.p.y === other.q.y)
                     ? orthogonalConflict(p, q, other.p, other.q)
                     : crosses(p, q, other.p, other.q)).length;
         }
-        const degraded = !existingBlocked && (best.distance > existingLength * 1.65 + 40
-            || best.crossings + best.shared > existingConflicts + 2
-            || best.path.length > 2 && pendingConflicts(best.path.slice(1).map((point, index) => [best.path[index], point]))
-                > pendingConflicts(existing));
+        // Include pending links in the comparison. For obstacle-only routing
+        // accept at most one additional conflict to clear a blocked path.
+        const extraConflicts = () => best.crossings + best.shared
+            + pendingConflicts(best.path.slice(1).map((point, index) => [best.path[index], point]))
+            - existingConflicts - pendingConflicts(existing);
+        const degraded = best.path.length > 2 && (existingBlocked
+            ? blockedOnly && extraConflicts() > 1
+            : best.distance > existingLength * 1.65 + 40 || extraConflicts() > 0);
         if (best.path.length === 2 || degraded) {
             metrics.preserved++;
             if (degraded) preserved.push({ id, reason: 'existing-route-clearer' });

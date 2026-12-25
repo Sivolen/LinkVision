@@ -59,6 +59,8 @@ try {
                     this.addEventListener('message', ({ data: result }) => {
                         if (result.report) {
                             sessionStorage.setItem('ule-test-' + data.source, JSON.stringify(result.report));
+                            sessionStorage.setItem('ule-routes-' + data.source,
+                                JSON.stringify(result.candidates.map(candidate => Object.keys(candidate.routes || {}).sort())));
                             sessionStorage.setItem('ule-test-positions-' + data.source,
                                 JSON.stringify(result.candidates.map(candidate => candidate.positions)));
                         }
@@ -456,6 +458,17 @@ try {
             const dialog = document.querySelector('#smartLayoutDialog');
             dialog.querySelector('[data-layout="mode"]').value = ${JSON.stringify(applyVariant || 'full')};
             dialog.querySelector('[data-layout="mode"]').dispatchEvent(new Event('change', { bubbles: true }));
+            if (${process.argv.includes('--orthogonal')}) {
+                const routing = dialog.querySelector('[data-layout="orthogonal"]');
+                if (routing.closest('label').hidden) throw Error('Routing option unavailable');
+                routing.checked = true;
+                routing.dispatchEvent(new Event('change', { bubbles: true }));
+                if (${process.argv.includes('--blocked-only')}) {
+                    const selective = dialog.querySelector('[data-layout="blockedOnly"]');
+                    if (selective.closest('label').hidden) throw Error('Obstacle routing unavailable');
+                    selective.checked = true;
+                }
+            }
             dialog.querySelector('[data-layout="calculate"]').click();
         })()`);
         await until(() => evaluate("document.querySelector('[data-layout=variants]').options.length > 0"), 60000);
@@ -475,9 +488,15 @@ try {
         await click('#smartLayoutDialog [data-layout=fit]');
         if (await positions() !== original) throw Error('Real preview changed the baseline');
         const advertised = await evaluate("JSON.parse(sessionStorage.getItem('ule-test-positions-map'))[Number(document.querySelector('[data-layout=variants]').value)]");
+        const previewIds = await evaluate("JSON.parse(sessionStorage.getItem('ule-routes-map'))[Number(document.querySelector('[data-layout=variants]').value)]");
         await click('#smartLayoutDialog [data-layout=apply]');
         await until(() => evaluate("!document.querySelector('#smartLayoutDialog').open"));
         const applied = await positions();
+        const automaticRoutes = () => evaluate("cy.edges().filter(e => e.data('manual_route')?.origin === 'layout').map(e => e.id()).sort()");
+        const drawn = await automaticRoutes();
+        if (process.argv.includes('--orthogonal')) {
+            if (!drawn.length || JSON.stringify(drawn) !== JSON.stringify(previewIds)) throw Error('Automatic routes differ from preview');
+        }
         if (applied === original) throw Error('Real layout did not move devices');
         await writeFile(join(out, 'geometry-apply.json'), JSON.stringify({ advertised, applied: JSON.parse(applied) }, null, 2));
         const unchanged = new Map(JSON.parse(original).map(([id, x, y]) => [id, { x, y }]));
@@ -506,11 +525,14 @@ try {
         await bothThemes('real-star-fit');
         await evaluate('window.undo()');
         if (await positions() !== original) throw Error('Undo did not restore exported coordinates');
+        if (process.argv.includes('--orthogonal') && (await automaticRoutes()).length) throw Error('Undo left layout routes');
         await evaluate('window.redo()');
         if (await positions() !== applied) throw Error('Redo did not restore calculated coordinates');
+        if (JSON.stringify(await automaticRoutes()) !== JSON.stringify(drawn)) throw Error('Redo changed route IDs');
         await cdp('Page.reload');
         await until(() => evaluate(`window.currentMapId === ${ready.baseline_id} && window.cy?.nodes('[!isGroup][!isShape]').length === ${size}`));
         if (await positions() !== applied) throw Error('Reloaded map differs from applied coordinates');
+        if (JSON.stringify(await automaticRoutes()) !== JSON.stringify(drawn)) throw Error('Reload changed route IDs');
         if (await membership() !== originalMembership) throw Error('Layout changed group membership');
         if (await shapes() !== originalShapes) throw Error('Layout changed existing shapes');
         const exported = await evaluate(`fetch('/api/map/${ready.baseline_id}/export').then(r=>r.json())`);

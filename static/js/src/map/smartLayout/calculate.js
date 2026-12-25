@@ -3,7 +3,7 @@ import { arrange, detectProfile } from './strategies.js';
 import { bodyRectangle, bounds, boxIndex, contains, crosses, pack, rectangle, score, throughRectangle, visualRectangle } from './packing.js';
 import { extractBackbone, orientGroups, placeBackbone, planBackbone } from './backbone.js';
 import { placeIncremental, refineCorridors, refineCrossings } from './refinement.js';
-import { routeDiagram } from './routing.js';
+import { routeDiagram, routeGeometry } from './routing.js';
 import { segmentRoutingObstacles } from './segments.js';
 import { engineeringProfile, arrangeEngineering, measureEngineering, assignEngineeringRoles, redundantTier } from './engineering.js';
 
@@ -803,6 +803,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
     const routingStarted = performance.now();
     const routing = applicable && settings.routing === 'orthogonal' && mode !== 'preserve'
         ? routeDiagram(topology, graph, positions, groupBounds, roles, { local: mode === 'incremental' || Boolean(scope?.ids),
+            blockedOnly: settings.blockedOnly,
             segmentBounds: !scope?.ids && !graph.groups.size && mode === 'full'
                 ? segmentRoutingObstacles(graph, topology, options.segments,
                     Object.fromEntries([...graph.nodes].map(([id, node]) => [id, positions.get(id) || node])), options.gap) : [] }) : null;
@@ -813,20 +814,7 @@ export async function calculateLayout({ topology, mode = 'preserve', scope, cons
         before: score(graph, new Map(), undefined, undefined, scopeItems),
         after: score(graph, positions, groupBounds, undefined, scopeItems),
     };
-    let geometry;
-    if (routing) {
-        const edges = (topology.edges || []).flatMap((edge, index) => {
-            const source = String(edge.source), target = String(edge.target);
-            if (edge.visible === false || edge.service || edge.collapsedProxy || source === target) return [];
-            const route = edge.manual?.points?.length ? edge.manual
-                : edge.curve?.length ? { mode: 'bezier', points: edge.curve } : undefined;
-            return [{ id: String(edge.id ?? index), source, target, route }];
-        });
-        geometry = {
-            before: score(graph, new Map(), undefined, undefined, scopeItems, { edges }),
-            after: score(graph, positions, groupBounds, undefined, scopeItems, { edges, routes: routing.routes }),
-        };
-    }
+    const geometry = routing && routeGeometry(topology, graph, positions, groupBounds, routing.routes, scopeItems);
     onProgress(0.96);
     for (const plan of options.engineeringPlans) assignEngineeringRoles(plan.items, plan.adjacency, plan.specification, roles);
     return {
