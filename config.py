@@ -81,7 +81,7 @@ class Config:
     BABEL_DEFAULT_LOCALE = "ru"
     BABEL_TRANSLATION_DIRECTORIES = "translations"
 
-    VERSION = "2.14.1-dev"
+    VERSION = "2.14.2-dev"
     SNMP_ENCRYPTION_KEY = os.getenv("SNMP_ENCRYPTION_KEY")
     # Хеш собранных фронтенд-файлов. Позволяет клиентам заметить обновление
     # (и обойти кэш браузера), даже если VERSION забыли поднять. Считается один

@@ -5,6 +5,7 @@ API роуты для связей (Links).
 from flask import Blueprint, request, jsonify
 from flask_login import login_required
 
+from services.link_service import link_values, serialize_link
 from services import (
     map_service,
     device_service,
@@ -118,25 +119,9 @@ def create_link():
             target_display_name=data.get("target_display_name"),
         )
 
-        link_data = {
-            "id": link.id,
-            "source_device_id": link.source_device_id,
-            "target_device_id": link.target_device_id,
-            "source_interface": link.source_interface,
-            "display_name": link.display_name,
-            "source_display_name": link.source_display_name,
-            "target_display_name": link.target_display_name,
-            "target_interface": link.target_interface,
-            "link_type": link.link_type,
-            "line_color": link.line_color,
-            "line_width": link.line_width,
-            "line_style": link.line_style,
-            "enabled": link.enabled,
-            "manual_route": link.manual_route,
-            "font_size": link.font_size,
-        }
+        link_data = serialize_link(link, include_names=True)
         notify_link_created(data["map_id"], link_data)
-        return jsonify({"id": link.id}), 201
+        return jsonify({"id": link.id, "link": link_data}), 201
 
     except ValueError as e:
         api_logger.warning(f"Validation error creating link: {e}")
@@ -167,59 +152,17 @@ def update_link(link_id):
         return jsonify({"error": str(error)}), 400
     try:
         # Сохраняем старые значения для аудита
-        old_values = {
-            "source_interface": link.source_interface,
-            "display_name": link.display_name,
-            "source_display_name": link.source_display_name,
-            "target_display_name": link.target_display_name,
-            "target_interface": link.target_interface,
-            "link_type": link.link_type,
-            "line_color": link.line_color,
-            "line_width": link.line_width,
-            "line_style": link.line_style,
-            "enabled": link.enabled,
-            "manual_route": link.manual_route,
-            "font_size": link.font_size,
-        }
+        old_values = link_values(link)
 
         # Сохраняем map_id до обновления
         map_id = link.map_id
 
         link = map_service.update_link(link_id, **data)
-        link_data = {
-            "id": link.id,
-            "source_device_id": link.source_device_id,
-            "target_device_id": link.target_device_id,
-            "source_interface": link.source_interface,
-            "display_name": link.display_name,
-            "source_display_name": link.source_display_name,
-            "target_display_name": link.target_display_name,
-            "target_interface": link.target_interface,
-            "link_type": link.link_type,
-            "line_color": link.line_color,
-            "line_width": link.line_width,
-            "line_style": link.line_style,
-            "enabled": link.enabled,
-            "manual_route": link.manual_route,
-            "font_size": link.font_size,
-        }
+        link_data = serialize_link(link, include_names=True)
         notify_link_updated(map_id, link_data)
 
         # Аудит
-        new_values = {
-            "source_interface": link.source_interface,
-            "display_name": link.display_name,
-            "source_display_name": link.source_display_name,
-            "target_display_name": link.target_display_name,
-            "target_interface": link.target_interface,
-            "link_type": link.link_type,
-            "line_color": link.line_color,
-            "line_width": link.line_width,
-            "line_style": link.line_style,
-            "enabled": link.enabled,
-            "manual_route": link.manual_route,
-            "font_size": link.font_size,
-        }
+        new_values = link_values(link)
         log_map_action(
             action="update_link",
             map_id=map_id,
@@ -228,7 +171,7 @@ def update_link(link_id):
             new_values=new_values,
         )
 
-        return jsonify({"id": link_id, "status": "updated"})
+        return jsonify({"id": link_id, "status": "updated", "link": link_data})
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
     except Exception:

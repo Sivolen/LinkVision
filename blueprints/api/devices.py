@@ -9,6 +9,7 @@ from flask_login import login_required
 
 from models import Device, Link, Map, db
 from services import (
+    link_service,
     device_service,
     log_device_action,
     log_map_action,
@@ -262,23 +263,7 @@ def create_device():
 
         links = []
         if discovered_link:
-            payload = {
-                key: getattr(discovered_link, key)
-                for key in (
-                    "id",
-                    "source_device_id",
-                    "target_device_id",
-                    "source_interface",
-                    "target_interface",
-                    "link_type",
-                    "line_color",
-                    "line_width",
-                    "line_style",
-                    "font_size",
-                    "enabled",
-                    "manual_route",
-                )
-            }
+            payload = link_service.serialize_link(discovered_link)
             links.append(payload)
             notify_link_created(data["map_id"], payload)
         if discovery_state and discovery_state["layers"]:

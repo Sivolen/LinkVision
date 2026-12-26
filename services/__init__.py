@@ -34,7 +34,6 @@ from .permission_service import (
 )
 from .map_service import (
     invalidate_sidebar_cache,
-    invalidate_groups_cache,
     toggle_map_lock,
 )
 from .user_service import (
@@ -102,7 +101,6 @@ __all__ = [
     "audit_service",
     "permission_service",
     "invalidate_sidebar_cache",
-    "invalidate_groups_cache",
     "toggle_map_lock",
     "update_last_map_id",
     "change_user_password",

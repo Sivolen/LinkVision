@@ -9,7 +9,6 @@ import re
 from services import (
     map_service,
     can_edit_map,
-    invalidate_groups_cache,
 )
 from services.notifications import (
     notify_group_created,
@@ -56,7 +55,6 @@ def create_group():
             parent_group_id,
         )
 
-        invalidate_groups_cache(map_id)
         group_data = {
             "id": group.id,
             "name": group.name,
@@ -112,7 +110,6 @@ def update_group(group_id):
             parent_group_id=parent_group_id,
         )
 
-        invalidate_groups_cache(map_id)
         group_data = {
             "id": group_id,
             "name": data.get("name"),
@@ -148,7 +145,6 @@ def delete_group(group_id):
 
     try:
         map_service.delete_group(group_id)
-        invalidate_groups_cache(map_id)
         notify_group_deleted(map_id, group_id)
         return jsonify({"status": "deleted"})
     except Exception:

@@ -280,7 +280,10 @@ class TestLinkAPI:
         )
 
         assert resp.status_code == 201
-        assert "id" in resp.get_json()
+        link = resp.get_json()["link"]
+        assert link["id"] == resp.get_json()["id"]
+        assert link["source_interface"] == "eth0"
+        assert link["target_interface"] == "eth1"
 
     def test_create_link_with_custom_style(self, app, client):
         """Создание связи с кастомными стилями."""
@@ -337,6 +340,7 @@ class TestLinkAPI:
         )
 
         assert update_resp.status_code == 200
+        assert update_resp.get_json()["link"]["line_width"] == 5
         with app.app_context():
             link = db.session.get(Link, link_id)
             assert link.line_color == "#00FF00"
@@ -531,6 +535,23 @@ class TestGroupAPI:
         group_names = [g["name"] for g in groups]
         assert "Group 1" in group_names
         assert "Group 2" in group_names
+
+        def counts():
+            rows = client.get(f"/api/map/{map_id}/groups").get_json()
+            return {g["id"]: g["device_count"] for g in rows}
+
+        first, second = [g["id"] for g in groups]
+        created = client.post("/api/device", json={
+            "map_id": map_id, "type_id": get_device_type_id(app), "name": "Grouped",
+            "ips": ["192.0.2.10"], "group_id": first, "x": 100, "y": 100,
+        })
+        assert created.status_code == 201
+        url = f"/api/device/{created.get_json()['id']}"
+        assert counts() == {first: 1, second: 0}
+        assert client.put(url, json={"group_id": second}).status_code == 200
+        assert counts() == {first: 0, second: 1}
+        assert client.delete(url).status_code == 200
+        assert counts() == {first: 0, second: 0}
 
 
 # ============================================================================

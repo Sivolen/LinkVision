@@ -51,7 +51,7 @@ export function captureTopology(cy, pins, includeCards, membership = {}, enginee
             id: edge.id(), source: edge.source().id(), target: edge.target().id(),
             visible: edge.visible(), collapsedProxy: Boolean(d.isCollapseProxy), manual: d.manual_route || null,
             curve: controls?.map(point => relativeControl(source, target, point)),
-            sourceInterface: d.source_interface || d.srcIface || '', targetInterface: d.target_interface || d.tgtIface || '',
+            sourceInterface: d.srcIface || '', targetInterface: d.tgtIface || '',
             speed: d.layout_speed_bps || d.speed_bps || Math.max(0, ...(snmp?.sides?.map(side => Number(side.speed_bps) || 0) || [])),
             enabled: d.enabled !== false, style: d.style, color: d.color, width: d.width,
             label: d.label, layers: membership.edges?.get(Number(edge.id().replace(/^link_/, ''))) || [],

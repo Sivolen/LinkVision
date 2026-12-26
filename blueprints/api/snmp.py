@@ -576,23 +576,7 @@ def confirm_discovered_links(device_id):
     invalidate_map_elements_cache(device.map_id)
     link_payloads = []
     for link in created:
-        payload = {
-            key: getattr(link, key)
-            for key in (
-                "id",
-                "source_device_id",
-                "target_device_id",
-                "source_interface",
-                "target_interface",
-                "link_type",
-                "line_color",
-                "line_width",
-                "line_style",
-                "font_size",
-                "enabled",
-                "manual_route",
-            )
-        }
+        payload = link_service.serialize_link(link)
         link_payloads.append(payload)
         notify_link_created(device.map_id, payload)
     return jsonify(
@@ -678,27 +662,8 @@ def discovered_topology(device_id, action):
             )
         )
 
-    def serialize_link(link):
-        return {
-            key: getattr(link, key)
-            for key in (
-                "id",
-                "source_device_id",
-                "target_device_id",
-                "source_interface",
-                "target_interface",
-                "link_type",
-                "line_color",
-                "line_width",
-                "line_style",
-                "font_size",
-                "enabled",
-                "manual_route",
-            )
-        }
-
-    links = [serialize_link(link) for link in result["links"]]
-    updated_links = [serialize_link(link) for link in result.get("updated_links", [])]
+    links = [link_service.serialize_link(link) for link in result["links"]]
+    updated_links = [link_service.serialize_link(link) for link in result.get("updated_links", [])]
     payload = dict(
         devices=devices,
         links=links,

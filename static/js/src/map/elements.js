@@ -1,7 +1,7 @@
 import { getCy } from './core.js';
 import { boundNodePosition, setElementsLoaded, getBgImageSize } from './background.js';
 import { addPulsingNode, removePulsingNode } from './pulse.js';
-import { updateAllEdgeLabels, updateEdgeLabelsForNode, updateEdgeLabelsForNodes } from './edgeLabels.js';
+import { updateEdgeLabel, updateAllEdgeLabels, updateEdgeLabelsForNode, updateEdgeLabelsForNodes } from './edgeLabels.js';
 import { updateEdgeCurves } from './edgeBundling.js';
 import { refreshZoomEmphasis } from './zoomEmphasis.js';
 import { updateAllGroups, updateGroupsForNodes } from './groupResize.js';
@@ -176,9 +176,8 @@ export function loadElements(mapId, force = false, attempt = 0) {
                     e.data.target = String(e.data.target);
                     e.data.id = `link_${String(e.data.id)}`;
                     if (e.data.font_size === undefined) e.data.font_size = 8;
-                    const parts = (e.data.label || 'eth0↔eth0').split('↔');
-                    e.data.srcIface = parts[0].trim();
-                    e.data.tgtIface = parts[1].trim();
+                    const { source_interface, target_interface, ...data } = e.data;
+                    e.data = { ...data, ...linkPorts(e.data) };
                     allElements.push(e);
                 });
             }
@@ -503,6 +502,14 @@ export function removeLinkFromGraph(linkId) {
     if (cy) cy.getElementById(String(linkId)).remove();
 }
 
+function linkPorts(data) {
+    const [source, target] = data.label?.split('↔') || [];
+    return {
+        srcIface: data.source_interface || source?.trim() || 'eth0',
+        tgtIface: data.target_interface || target?.trim() || 'eth0',
+    };
+}
+
 export function addLinkToGraph(linkData) {
     const cy = getCy();
     if (!cy) return;
@@ -521,7 +528,7 @@ export function addLinkToGraph(linkData) {
         return;
     }
 
-    const parts = (linkData.label || `${linkData.source_interface || 'eth0'}↔${linkData.target_interface || 'eth0'}`).split('↔');
+    const ports = linkPorts(linkData);
 
     cy.batch(() => {
         cy.add({
@@ -530,7 +537,7 @@ export function addLinkToGraph(linkData) {
                 id: linkId,
                 source: srcId,
                 target: tgtId,
-                label: linkData.label || `${linkData.source_interface || 'eth0'}↔${linkData.target_interface || 'eth0'}`,
+                label: linkData.label || ports.srcIface + ' ↔ ' + ports.tgtIface,
                 link_type: linkData.link_type,
                 color: linkData.line_color || '#6c757d',
                 width: linkData.line_width || 2,
@@ -541,11 +548,11 @@ export function addLinkToGraph(linkData) {
                 source_display_name: linkData.source_display_name ?? null,
                 target_display_name: linkData.target_display_name ?? null,
                 font_size: linkData.font_size || 8,
-                srcIface: parts[0].trim(),
-                tgtIface: parts[1].trim(),
+                ...ports,
             }
         });
     });
+    updateEdgeLabel(cy.getElementById(linkId));
     cy.style().update();
 }
 
@@ -557,12 +564,11 @@ export function updateLinkInGraph(linkData) {
     const edge = cy.getElementById(linkId);
     if (!edge.length) return;
 
-    const srcIface=Object.hasOwn(linkData,'source_interface')?linkData.source_interface:edge.data('srcIface');
-    const tgtIface=Object.hasOwn(linkData,'target_interface')?linkData.target_interface:edge.data('tgtIface');
-    const portsChanged=Object.hasOwn(linkData,'source_interface') || Object.hasOwn(linkData,'target_interface');
+    const ports = {};
+    if (Object.hasOwn(linkData, 'source_interface')) ports.srcIface = linkData.source_interface;
+    if (Object.hasOwn(linkData, 'target_interface')) ports.tgtIface = linkData.target_interface;
     edge.data({
-        label: linkData.label ?? (portsChanged?`${srcIface || ''} ↔ ${tgtIface || ''}`:edge.data('label')),
-        ...(portsChanged?{srcIface,tgtIface}:{}),
+        ...ports,
         ...(Object.hasOwn(linkData, 'link_type') ? { link_type: linkData.link_type } : {}),
         color: linkData.line_color || edge.data('color'),
         width: linkData.line_width || edge.data('width'),
@@ -573,6 +579,9 @@ export function updateLinkInGraph(linkData) {
         ...(Object.hasOwn(linkData, 'manual_route') ? { manual_route: linkData.manual_route } : {}),
         font_size: linkData.font_size || edge.data('font_size'),
     });
+    if (Object.keys(ports).length) updateEdgeLabel(edge);
+    else if (linkData.label != null) edge.data('label', linkData.label);
+    return edge;
 }
 
 export function updateDevicePositionInGraph(deviceId, x, y) {

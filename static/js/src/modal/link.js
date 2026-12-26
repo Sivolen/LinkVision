@@ -157,14 +157,17 @@ export function confirmCreateLink() {
     const linkId = document.getElementById('link_id').value;
     const src = document.getElementById('link_source')?.value;
     const tgt = document.getElementById('link_target')?.value;
-    const srcIface = document.getElementById('link_src_iface')?.value || 'eth0';
-    const tgtIface = document.getElementById('link_tgt_iface')?.value || 'eth0';
-    const displayNames = readDisplayNames();
-    const linkType = document.getElementById('link_type')?.value;
-    const lineColor = document.getElementById('link_line_color')?.value;
-    const lineWidth = parseInt(document.getElementById('link_line_width')?.value) || 2;
-    const lineStyle = document.getElementById('link_line_style')?.value;
-    const fontSize = parseInt(document.getElementById('link_font_size').value, 10) || 8;
+    const fields = {
+        source_interface: document.getElementById('link_src_iface')?.value || 'eth0',
+        target_interface: document.getElementById('link_tgt_iface')?.value || 'eth0',
+        ...readDisplayNames(),
+        link_type: document.getElementById('link_type')?.value || null,
+        line_color: document.getElementById('link_line_color')?.value,
+        line_width: parseInt(document.getElementById('link_line_width')?.value) || 2,
+        line_style: document.getElementById('link_line_style')?.value,
+        font_size: parseInt(document.getElementById('link_font_size').value, 10) || 8,
+        enabled: document.getElementById('link_enabled').checked,
+    };
 
     if (!src || !tgt) {
         showToast(t('toast.errorTitle'), t('modal.link.noDevices'), 'error');
@@ -179,162 +182,66 @@ export function confirmCreateLink() {
         return;
     }
 
-    window.setLinkSaving(true);
-    if (linkModal) linkModal.hide();
+    return saveLink(linkId, fields, sourceId, targetId);
+}
 
-    if (linkId) {
-        updateLink(linkId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames);
-    } else {
-        createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames);
+async function saveLink(linkId, fields, sourceId, targetId) {
+    const mapId = window.currentMapId;
+    window.setLinkSaving(true);
+    linkModal?.hide();
+    beginSelfUpdate();
+    try {
+        if (linkId) {
+            const { link } = await http.put('/api/link/' + parseRawId(linkId), fields);
+            if (window.currentMapId !== mapId) return;
+            const edge = window.updateLinkInGraph(link);
+            if (edge) {
+                edge.removeStyle('line-color width line-style');
+                window.saveState?.(t('linkEditing.changed'));
+                window.cy.style().update();
+            }
+            showToast(t('toast.successTitle'), t('modal.link.updated'), 'success');
+        } else {
+            const { source_interface, target_interface, ...style } = fields;
+            const { link } = await http.post('/api/link', {
+                map_id: mapId,
+                source_id: sourceId,
+                target_id: targetId,
+                src_iface: source_interface,
+                tgt_iface: target_interface,
+                ...style,
+            });
+            if (window.currentMapId !== mapId) return;
+            window.addLinkToGraph(link);
+            window.resetLinkMode?.();
+            showToast(t('toast.successTitle'), t('modal.link.created'), 'success');
+        }
+    } catch (err) {
+        Logger.error('Ошибка сохранения связи:', err);
+        const message = linkId ? 'modal.link.updateFail' : 'modal.link.createFail';
+        showToast(t('toast.errorTitle'), err.message || t(message), 'error');
+    } finally {
+        endSelfUpdate();
+        window.setLinkSaving(false);
     }
 }
 
-/**
- * Создать связь с интерфейсами
- */
-function createLinkWithInterfaces(sourceId, targetId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames = {}) {
-    const enabled = document.getElementById('link_enabled').checked;
-    beginSelfUpdate();
-
-    http.post('/api/link', {
-        map_id: window.currentMapId,
-        source_id: sourceId,
-        target_id: targetId,
-        src_iface: srcIface,
+// Совместимость с вызовами из старых шаблонов.
+function linkFields(srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames = {}) {
+    return {
+        source_interface: srcIface, target_interface: tgtIface, link_type: linkType || null,
+        line_color: lineColor, line_width: lineWidth, line_style: lineStyle, font_size: fontSize,
+        enabled: document.getElementById('link_enabled').checked,
         ...displayNames,
-        tgt_iface: tgtIface,
-        link_type: linkType || null,
-        line_color: lineColor,
-        line_width: lineWidth,
-        line_style: lineStyle,
-        font_size: fontSize,
-        enabled,
-    })
-    .then(data => {
-        if (data.id && window.cy) {
-            const linkId = `link_${data.id}`;
-
-            // Защита от гонки: сервер рассылает 'link_created' всем клиентам
-            // комнаты, включая того, кто создал связь (без skip_sid). Если
-            // socket-эхо долетит раньше, чем разрешится этот же POST-запрос,
-            // ребро уже будет добавлено обработчиком в index.js
-            // (addLinkToGraph уже проверяет дубликаты) — тогда просто не
-            // добавляем его повторно здесь.
-            if (!window.cy.getElementById(linkId).length) {
-                const sourceNode = window.cy.getElementById(String(sourceId));
-                const targetNode = window.cy.getElementById(String(targetId));
-                const srcX = sourceNode.position().x;
-                const tgtX = targetNode.position().x;
-
-                let label;
-                if (srcX <= tgtX) {
-                    label = `${srcIface} ↔ ${tgtIface}`;
-                } else {
-                    label = `${tgtIface} ↔ ${srcIface}`;
-                }
-
-                window.cy.batch(() => {
-                    window.cy.add({
-                        group: 'edges',
-                        data: {
-                            id: linkId,
-                            source: String(sourceId),
-                            target: String(targetId),
-                            label: label,
-                            srcIface: srcIface,
-                            ...displayNames,
-                            tgtIface: tgtIface,
-                            link_type: linkType,
-                            color: lineColor,
-                            width: lineWidth,
-                            style: lineStyle,
-                            font_size: fontSize,
-                            enabled,
-                        }
-                    });
-                });
-            }
-
-            if (typeof window.resetLinkMode === 'function') window.resetLinkMode();
-            showToast(t('toast.successTitle'), t('modal.link.created'), 'success');
-        }
-        if (linkModal) linkModal.hide();
-    })
-    .catch(err => {
-        Logger.error('Ошибка создания связи:', err);
-        showToast(t('toast.errorTitle'), err.message || t('modal.link.createFail'), 'error');
-    })
-    .finally(() => {
-        endSelfUpdate();
-        window.setLinkSaving(false);
-    });
+    };
 }
 
-/**
- * Обновить связь
- */
-export function updateLink(linkId, srcIface, tgtIface, linkType, lineColor, lineWidth, lineStyle, fontSize, displayNames = {}) {
-    const enabled = document.getElementById('link_enabled').checked;
-    const numericId = parseRawId(linkId);
-    beginSelfUpdate();
+function createLinkWithInterfaces(sourceId, targetId, ...args) {
+    return saveLink(null, linkFields(...args), sourceId, targetId);
+}
 
-    http.put(`/api/link/${numericId}`, {
-        source_interface: srcIface,
-        ...displayNames,
-        target_interface: tgtIface,
-        link_type: linkType || null,
-        line_color: lineColor,
-        line_width: lineWidth,
-        line_style: lineStyle,
-        font_size: fontSize,
-        enabled,
-    })
-    .then(data => {
-        const edge = window.cy.getElementById(linkId);
-        if (edge.length) {
-            const sourceNode = edge.source();
-            const targetNode = edge.target();
-            const srcX = sourceNode.position().x;
-            const tgtX = targetNode.position().x;
-            
-            let label;
-            if (srcX <= tgtX) {
-                label = `${srcIface} ↔ ${tgtIface}`;
-            } else {
-                label = `${tgtIface} ↔ ${srcIface}`;
-            }
-            
-            edge.data({
-                ...displayNames,
-                label: label,
-                srcIface: srcIface,
-                tgtIface: tgtIface,
-                link_type: linkType,
-                color: lineColor,
-                width: lineWidth,
-                style: lineStyle,
-                font_size: fontSize,
-                enabled,
-            });
-            
-            // Стиль берётся из data через stylesheet; bypass мешал hover-подсветке
-            edge.removeStyle('line-color width line-style');
-            window.saveState?.(t('linkEditing.changed'));
-            
-            window.cy.style().update();
-        }
-        
-        showToast(t('toast.successTitle'), t('modal.link.updated'), 'success');
-        if (linkModal) linkModal.hide();
-    })
-    .catch(err => {
-        Logger.error('Ошибка обновления связи:', err);
-        showToast(t('toast.errorTitle'), err.message || t('modal.link.updateFail'), 'error');
-    })
-    .finally(() => {
-        endSelfUpdate();
-        window.setLinkSaving(false);
-    });
+export function updateLink(linkId, ...args) {
+    return saveLink(linkId, linkFields(...args));
 }
 
 /**

@@ -46,7 +46,6 @@ from services import (
 )
 
 # Кэши
-groups_cache: TTLCache = TTLCache(maxsize=100, ttl=60)
 sidebar_cache: TTLCache = TTLCache(maxsize=100, ttl=10)
 map_elements_cache: TTLCache = TTLCache(maxsize=50, ttl=30)  # Кэш элементов карты
 
@@ -159,14 +158,6 @@ def invalidate_all_sidebar_caches() -> None:
     main_logger.debug("Sidebar cache fully invalidated (folder tree change)")
 
 
-def invalidate_groups_cache(map_id: int) -> None:
-    """Удалить кэш групп для указанной карты."""
-    cache_key = f"groups_{map_id}"
-    if cache_key in groups_cache:
-        del groups_cache[cache_key]
-        main_logger.debug(f"Groups cache invalidated for map {map_id}")
-
-
 def invalidate_map_elements_cache(map_id: int) -> None:
     """Удалить кэш элементов карты при изменениях."""
     cache_key = f"map_elements_{map_id}"
@@ -277,66 +268,6 @@ def _folder_map_dict(m: Map, stat_dict: Dict[int, int]) -> Dict[str, Any]:
     }
 
 
-def _build_folder_node(
-    folder: MapFolder,
-    visible_map_ids: set,
-    fully_granted_ids: set,
-    stat_dict: Dict[int, int],
-    ancestor_fully_granted: bool,
-) -> Optional[Dict[str, Any]]:
-    """
-    Рекурсивно собрать узел дерева для одной папки.
-
-    fully_granted_ids — папки, на которые у пользователя есть ПРЯМОЕ право
-    (владелец/личное разрешение) или которые видны целиком по другой причине
-    (админ/оператор — см. get_sidebar_tree_data). Право на папку
-    распространяется на ВСЁ её содержимое, включая подпапки, поэтому
-    ancestor_fully_granted "протаскивается" вниз по рекурсии: если хотя бы
-    один из предков этой папки полностью открыт, вся ветка ниже — тоже.
-
-    Если папка НЕ полностью открыта (доступ появился только благодаря
-    персональному разрешению на какую-то карту глубоко внутри), показываем
-    только те карты/подпапки, что реально видны — а не всё содержимое.
-    Пустые (для этого пользователя) ветки не рендерим вовсе.
-    """
-    fully_granted_here = ancestor_fully_granted or folder.id in fully_granted_ids
-
-    child_folder_nodes = []
-    for child in folder.children:
-        node = _build_folder_node(
-            child, visible_map_ids, fully_granted_ids, stat_dict, fully_granted_here
-        )
-        if node is not None:
-            child_folder_nodes.append(node)
-
-    if fully_granted_here:
-        child_maps = folder.maps.all()
-    else:
-        child_maps = [m for m in folder.maps.all() if m.id in visible_map_ids]
-
-    if not fully_granted_here and not child_folder_nodes and not child_maps:
-        return None  # ветка полностью не видна этому пользователю
-
-    map_dicts = [_folder_map_dict(m, stat_dict) for m in child_maps]
-    down_count = sum(m["down_count"] for m in map_dicts) + sum(
-        f["down_count"] for f in child_folder_nodes
-    )
-    # Единый список: папки и карты вперемешку, в порядке (position, id) —
-    # так карта может оказаться выше папки на том же уровне (и наоборот),
-    # если пользователь перетащил её туда через drag-and-drop.
-    children = sorted(child_folder_nodes + map_dicts, key=_sort_key)
-
-    return {
-        "id": folder.id,
-        "name": folder.name,
-        "type": "folder",
-        "owner_id": folder.owner_id,
-        "position": folder.position,
-        "children": children,
-        "down_count": down_count,
-    }
-
-
 def get_sidebar_tree_data(user) -> Dict[str, Any]:
     """
     Собрать дерево папок/карт для сайдбара, отфильтрованное по видимости для
@@ -386,33 +317,52 @@ def get_sidebar_tree_data(user) -> Dict[str, Any]:
     else:
         stat_dict = {}
 
+    folders = MapFolder.query.all()
+    folders_by_parent = {}
+    for folder in folders:
+        folders_by_parent.setdefault(folder.parent_id, []).append(folder)
+
     if user.is_admin or user.is_operator:
-        # Админ/оператор видят дерево целиком — как и в get_available_maps().
-        fully_granted_ids = {f.id for f in MapFolder.query.all()}
+        fully_granted_ids = {folder.id for folder in folders}
     else:
-        owned_ids = {f.id for f in MapFolder.query.filter_by(owner_id=user.id).all()}
-        permitted_ids = {
+        owned_ids = {folder.id for folder in folders if folder.owner_id == user.id}
+        fully_granted_ids = owned_ids | {
             p.folder_id for p in FolderPermission.query.filter_by(user_id=user.id).all()
         }
-        fully_granted_ids = map_repo.expand_with_descendant_folders(
-            owned_ids | permitted_ids
-        )
 
-    root_folders = MapFolder.query.filter_by(parent_id=None).all()
-    folder_nodes = []
-    for f in root_folders:
-        node = _build_folder_node(
-            f, visible_map_ids, fully_granted_ids, stat_dict, False
-        )
-        if node is not None:
-            folder_nodes.append(node)
+        # Владение папкой открывает также карты других владельцев в её поддереве.
+        if owned_ids:
+            owned_branch = map_repo.expand_with_descendant_folders(owned_ids)
+            visible_maps.extend(Map.query.filter(
+                Map.folder_id.in_(owned_branch), ~Map.id.in_(visible_map_ids)
+            ).all())
 
-    root_maps = [
-        _folder_map_dict(m, stat_dict) for m in visible_maps if m.folder_id is None
-    ]
+    maps_by_folder = {}
+    for m in visible_maps:
+        maps_by_folder.setdefault(m.folder_id, []).append(m)
 
-    children = sorted(folder_nodes + root_maps, key=_sort_key)
+    def build_children(parent_id, inherited=False):
+        children = [
+            _folder_map_dict(m, stat_dict) for m in maps_by_folder.get(parent_id, ())
+        ]
+        for folder in folders_by_parent.get(parent_id, ()):
+            granted = inherited or folder.id in fully_granted_ids
+            branch = build_children(folder.id, granted)
+            # При персональном доступе к карте показываем только путь к ней.
+            if not granted and not branch:
+                continue
+            children.append({
+                "id": folder.id,
+                "name": folder.name,
+                "type": "folder",
+                "owner_id": folder.owner_id,
+                "position": folder.position,
+                "children": branch,
+                "down_count": sum(item["down_count"] for item in branch),
+            })
+        return sorted(children, key=_sort_key)
 
+    children = build_children(None)
     result = {"id": None, "children": children}
     sidebar_cache[cache_key] = result
     return result
@@ -577,16 +527,7 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
     shapes = MapShape.query.filter_by(map_id=map_id).all()
     groups = Group.query.filter_by(map_id=map_id).all()
 
-    # Группы с устройствами (один запрос)
-    group_device_counts = (
-        db.session.query(Group.id, func.count(Device.id).label("device_count"))
-        .outerjoin(Device, Device.group_id == Group.id)
-        .filter(Group.map_id == map_id)
-        .group_by(Group.id)
-        .having(func.count(Device.id) > 0)
-        .all()
-    )
-    group_ids_with_devices = {gid for gid, _ in group_device_counts}
+    group_ids_with_devices = {d.group_id for d in devices if d.group_id is not None}
 
     # Группа видима, когда в ней или в одном из потомков есть устройство.
     # Раньше рекурсивная проверка запрашивала детей каждой группы отдельно,
@@ -790,33 +731,25 @@ def get_portal_statuses(map_id: int) -> dict[int, str]:
 
 
 def get_map_groups(map_id: int) -> List[Dict[str, Any]]:
-    """Получить группы карты с кэшированием."""
-    cache_key = f"groups_{map_id}"
-    if cache_key in groups_cache:
-        return groups_cache[cache_key]
-
-    groups = Group.query.filter_by(map_id=map_id).all()
-
-    counts = dict(
-        db.session.query(Device.group_id, func.count(Device.id))
-        .filter(Device.map_id == map_id, Device.group_id.isnot(None))
-        .group_by(Device.group_id)
+    """Получить группы карты с актуальным числом устройств."""
+    groups = (
+        db.session.query(Group, func.count(Device.id))
+        .outerjoin(Device, (Device.group_id == Group.id) & (Device.map_id == map_id))
+        .filter(Group.map_id == map_id)
+        .group_by(Group.id)
         .all()
     )
-    result = [
+    return [
         {
             "id": g.id,
             "name": g.name,
             "color": g.color,
             "font_size": g.font_size,
-            "device_count": counts.get(g.id, 0),
+            "device_count": count,
             "parent_group_id": g.parent_group_id,
         }
-        for g in groups
+        for g, count in groups
     ]
-
-    groups_cache[cache_key] = result
-    return result
 
 
 def update_map_details(

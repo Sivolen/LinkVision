@@ -13,6 +13,24 @@ def get_link_by_id(link_id: int):
 
 
 LINK_DISPLAY_NAME_FIELDS = ("display_name", "source_display_name", "target_display_name")
+LINK_FIELDS = (
+    "source_interface", "target_interface", "link_type", "line_color",
+    "line_width", "line_style", "font_size", "enabled", "manual_route",
+)
+
+
+def link_values(link, *, include_names=True):
+    fields = (*LINK_FIELDS, *LINK_DISPLAY_NAME_FIELDS) if include_names else LINK_FIELDS
+    return {key: getattr(link, key) for key in fields}
+
+
+def serialize_link(link, *, include_names=False):
+    return {
+        "id": link.id,
+        "source_device_id": link.source_device_id,
+        "target_device_id": link.target_device_id,
+        **link_values(link, include_names=include_names),
+    }
 
 
 def normalize_link_display_name(value, field="display_name"):
@@ -92,20 +110,7 @@ def update_link(link_id: int, *, commit: bool = True, **kwargs) -> Link:
             kwargs[field] = normalize_link_display_name(kwargs[field], field)
     link = Link.query.get_or_404(link_id)
 
-    if "font_size" in kwargs:
-        link.font_size = kwargs["font_size"]
-
-    for field in [
-        "source_interface",
-        *LINK_DISPLAY_NAME_FIELDS,
-        "target_interface",
-        "link_type",
-        "line_color",
-        "line_width",
-        "line_style",
-        "enabled",
-        "manual_route",
-    ]:
+    for field in (*LINK_FIELDS, *LINK_DISPLAY_NAME_FIELDS):
         if field in kwargs:
             setattr(link, field, kwargs[field])
 
