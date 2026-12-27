@@ -1022,7 +1022,7 @@ body.resizing-sidebar .main-content { transition: none; }
 .lv-alignment-guides {
   position: absolute;
   inset: 0;
-  z-index: 3;
+  z-index: 6;
   width: 100%;
   height: 100%;
   pointer-events: none;
@@ -1086,6 +1086,11 @@ body.resizing-sidebar .main-content { transition: none; }
   cursor: pointer;
 }
 
+.lv-link-label > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .lv-link-label[hidden], .lv-link-label > [hidden] { display: none; }
 .lv-link-label__detail { font-weight: 500; color: var(--text-secondary); }
 .lv-link-label[data-state="critical"], .lv-link-label[data-state="down"] { border-color: var(--bs-danger); }

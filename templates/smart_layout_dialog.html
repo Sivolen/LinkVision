@@ -6,7 +6,7 @@
         data-worker="{{ url_for('static', filename='js/dist/layout-worker.min.js', v=asset_version) }}"
         data-title="{{ _('Автоматическая расстановка') }}"
         data-working="{{ _('Расчёт раскладки…') }}"
-        data-applying="{{ _('Сохранение координат…') }}"
+        data-applying="{{ _('Сохранение изменений…') }}"
         data-cancelled="{{ _('Расчёт отменён.') }}"
         data-timeout="{{ _('Расчёт превысил лимит времени.') }}"
         data-failed="{{ _('Не удалось рассчитать раскладку.') }}"
@@ -27,7 +27,7 @@
         data-root-segment="{{ _('Верхний уровень') }}" data-moved-objects="{{ _('Устройства:') }}"
         data-showing-original="{{ _('Сейчас показана исходная схема. Снимите отметку, чтобы применить выбранный вариант.') }}"
         data-no-movement="{{ _('Этот вариант не меняет расположение устройств.') }}"
-        data-routing-preview="{{ _('Ортогональные маршруты сохраняются вместе с расстановкой.') }}" data-routing-created="{{ _('Построено') }}" data-routing-fallback="{{ _('Текущая геометрия') }}"
+        data-routing-preview="{{ _('Ортогональные маршруты') }}" data-routing-created="{{ _('Построено') }}" data-routing-fallback="{{ _('Текущая геометрия') }}"
         data-no-incremental-targets="{{ _('Нет новых или выбранных устройств для расстановки. Добавьте устройства либо выделите объекты, которые необходимо разместить.') }}"
         data-incremental-recommendation="{{ _('Размещены новые или выбранные устройства. Остальные устройства остаются на месте.') }}"
         data-engine-source="{{ 'Graph source' if current_locale == 'en' else 'Источник графа' }}"
@@ -124,8 +124,9 @@
                         <option value="cise">CiSE</option><option value="cose-bilkent">CoSE-Bilkent</option><option value="cose">CoSE</option>
                     </optgroup>
                     <optgroup label="{{ _('Дополнение карты') }}">
-                        <option value="incremental">{{ _('Размещение новых устройств без перемещения существующих') }}</option>
+                        <option value="incremental">{{ _('Размещение выбранных или новых устройств') }}</option>
                     </optgroup>
+                    <option value="routing">{{ _('Только маршрутизация связей') }}</option>
                 </select>
             </label>
             <p class="smart-layout-help" data-layout="mode-hint"></p>
@@ -135,6 +136,7 @@
                 <span data-layout="hint-hybrid">{{ _('Может перемещать группы. Учитывает магистраль и связи между группами.') }}</span>
                 <span data-layout="hint-backbone">{{ _('Размещает сегменты относительно магистрального каркаса.') }}</span>
                 <span data-layout="hint-full">{{ _('Строит схему заново. Подходит для новой карты.') }}</span>
+                <span data-layout="hint-routing">{{ _('Обходит препятствия без перемещения устройств. В выделенной области обрабатывает связи выбранных устройств. Ручные маршруты сохраняются.') }}</span>
                 <span data-layout="hint-incremental">{{ _('Размещает выбранные или новые устройства. Остальные остаются на месте.') }}</span>
             </div>
             <details class="smart-layout-details">
@@ -209,7 +211,7 @@
         <div class="smart-layout-actions">
             <button type="button" class="btn btn-outline-secondary" data-layout="cancel-job" hidden>{{ _('Отменить расчёт') }}</button>
             <button type="button" class="btn btn-primary" data-layout="calculate">{{ _('Создать предпросмотр') }}</button>
-            <button type="button" class="btn btn-primary" data-layout="apply" disabled hidden>{{ _('Применить раскладку') }}</button>
+            <button type="button" class="btn btn-primary" data-layout="apply" disabled hidden>{{ _('Применить') }}</button>
         </div>
     </footer>
 </dialog>

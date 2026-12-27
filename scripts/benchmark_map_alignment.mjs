@@ -34,7 +34,7 @@ for (const [phase, root] of [['baseline', baseTree], ['after', repo]]) {
         name: 'alignment-timings',
         setup(build) {
             build.onLoad({ filter: /[\\/]alignment[\\/](geometry|overlay)\.js$/ }, async ({ path }) => {
-                let contents = await readFile(path, 'utf8');
+                let contents = (await readFile(path, 'utf8')).replaceAll('\r\n', '\n');
                 const timed = (signature, name) => {
                     if (!contents.includes(signature)) throw new Error(`Missing benchmark hook: ${signature}`);
                     // This wrapper exists only in the benchmark build.

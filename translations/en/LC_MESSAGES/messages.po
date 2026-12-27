@@ -2110,8 +2110,8 @@ msgstr "Automatic layout"
 msgid "Расчёт раскладки…"
 msgstr "Calculating layout…"
 
-msgid "Сохранение координат…"
-msgstr "Saving positions…"
+msgid "Сохранение изменений…"
+msgstr "Saving changes…"
 
 msgid "Расчёт отменён."
 msgstr "Calculation cancelled."
@@ -2569,8 +2569,8 @@ msgstr "Routed"
 msgid "Текущая геометрия"
 msgstr "Existing geometry"
 
-msgid "Ортогональные маршруты сохраняются вместе с расстановкой."
-msgstr "Orthogonal routes are saved with the layout."
+msgid "Ортогональные маршруты"
+msgstr "Orthogonal routes"
 
 msgid "Рассчитать ортогональные маршруты"
 msgstr "Calculate orthogonal routes"
@@ -2608,8 +2608,14 @@ msgstr "Library algorithms"
 msgid "Дополнение карты"
 msgstr "Extend map"
 
-msgid "Размещение новых устройств без перемещения существующих"
-msgstr "Place new devices without moving existing devices"
+msgid "Размещение выбранных или новых устройств"
+msgstr "Place selected or new devices"
+
+msgid "Только маршрутизация связей"
+msgstr "Route links only"
+
+msgid "Обходит препятствия без перемещения устройств. В выделенной области обрабатывает связи выбранных устройств. Ручные маршруты сохраняются."
+msgstr "Avoid obstacles without moving devices. For a selection, route links incident to selected devices. Keep manual routes."
 
 msgid "Самостоятельный библиотечный алгоритм. Сравните результат в предпросмотре."
 msgstr "Independent library algorithm. Compare its result in the preview."

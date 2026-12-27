@@ -147,6 +147,31 @@ test('separated segments preserve their geometry and all physical links across b
     assert.equal(JSON.stringify(topology), before);
 });
 
+test('routing only keeps device coordinates, respects selection and protects manual routes', async () => {
+    const topology = graph([node('a'), node('b', 300), node('obstacle', 150), node('c', 0, 200)],
+        [['a', 'b'], ['a', 'b'], ['b', 'c']]);
+    topology.edges[0].manual = { mode: 'segments', origin: 'layout', points: [{ weight: 0.5, distance: 2 }] };
+    topology.edges[1].manual = { mode: 'segments', points: [{ weight: 0.5, distance: 10 }] };
+    const result = await generateCandidates({ topology, mode: 'routing', scope: { ids: ['a'] },
+        settings: { blockedOnly: true }, diagnostic: true }, false, {});
+    const plan = result.candidates[result.preferred];
+    assert.deepEqual(plan.positions, {});
+    assert.deepEqual(plan.groupBounds, {});
+    assert.deepEqual(Object.keys(plan.routes), ['0']);
+    assert.equal(plan.metrics.after.edgeNode < plan.metrics.before.edgeNode, true);
+    assert.equal(result.candidates[0].routes, undefined);
+});
+
+test('full layout preserves automatic bends when routing is disabled', async () => {
+    const topology = graph([node('a'), node('b', 300), node('c', 150)], [['a', 'b'], ['a', 'c']]);
+    topology.edges[0].manual = { mode: 'segments', origin: 'layout', points: [{ weight: 0.5, distance: 80 }] };
+    const result = await generateCandidates({ topology, mode: 'full' }, false, { hierarchy, mesh });
+    const plan = result.candidates[result.preferred];
+    assert.ok(plan.applicable);
+    assert.equal(plan.clearRoutes, undefined);
+    assert.equal(plan.routes, undefined);
+});
+
 test('selective routing leaves clear diagonals intact and bypasses cards beneath the source', () => {
     const topology = graph([
         node('a', 0, 0, { label: { x: 0, y: 52, w: 100, h: 30 } }),

@@ -3,6 +3,25 @@ import { canonicalRequest, layoutDiagnostic, layoutSettings } from './input.js';
 import { calculateLibrary, libraryModes } from './library.js';
 import { normalize, components } from './topology.js';
 import { score } from './packing.js';
+import { routeDiagram, routeGeometry } from './routing.js';
+
+function routeOnly({ topology, scope, settings }, graph) {
+    const started = performance.now();
+    const selected = scope?.ids && new Set(scope.ids);
+    if (selected) {
+        for (const item of graph.postorder.slice().reverse()) {
+            if (selected.has(item.parent)) selected.add(item.id);
+        }
+    }
+    const positions = new Map(), frames = new Map();
+    const routing = routeDiagram(topology, graph, positions, frames, {}, { reroute: true, selected, blockedOnly: settings.blockedOnly });
+    const geometry = routeGeometry(topology, graph, positions, frames, routing.routes);
+    return { positions: {}, groupBounds: {}, routes: routing.routes, applicable: true,
+        metrics: { ...geometry, moved: 0, fixed: graph.nodes.size, groups: graph.groups.size },
+        strategies: [], detectedTopology: [], warnings: [],
+        diagnostics: { totalMs: performance.now() - started, routing: { ...routing.metrics,
+            failures: routing.failures, preservedRoutes: routing.preserved } } };
+}
 
 export async function generateCandidates(request, alternatives, engines, onProgress = () => {}) {
     const { request: canonical, restore } = canonicalRequest({ ...request, settings: layoutSettings(request.settings) });
@@ -22,9 +41,10 @@ export async function generateCandidates(request, alternatives, engines, onProgr
             && topology.nodes.every(n => !n.fixed && !n.shape && n.visible !== false);
         const original = unrestricted && topology.nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y))
             ? normalize(topology, { prepared: true }) : null;
+        const recalculateRoutes = unrestricted && settings.routing === 'orthogonal';
         const solverTopology = unrestricted ? { ...topology, nodes: topology.nodes.map(({ x, y, ...n }) => n),
-            edges: topology.edges.map(({ curve, ...e }) => e.manual?.origin === 'layout' ? { ...e, manual: null } : e) } : topology;
-        const plan = await calculateLayout({ ...canonical, topology: solverTopology, mode, settings, onProgress,
+            edges: topology.edges.map(({ curve, ...e }) => recalculateRoutes && e.manual?.origin === 'layout' ? { ...e, manual: null } : e) } : topology;
+        const plan = mode === 'routing' ? routeOnly(canonical, graph) : await calculateLayout({ ...canonical, topology: solverTopology, mode, settings, onProgress,
             referencePositions: original && Object.fromEntries([...original.nodes].map(([id, n]) => [id, { x: n.x, y: n.y }])) }, engines);
         if (original) {
             plan.metrics.before = score(original, new Map());
@@ -39,7 +59,7 @@ export async function generateCandidates(request, alternatives, engines, onProgr
                 plan.metrics.geometry.before = score(original, new Map(), undefined, undefined, undefined, { edges });
                 plan.metrics.geometry.after.displacement = displacement;
             }
-            if (plan.applicable) plan.clearRoutes = topology.edges.filter(e => e.manual?.origin === 'layout' && !plan.routes?.[e.id]).map(e => e.id);
+            if (plan.applicable && recalculateRoutes) plan.clearRoutes = topology.edges.filter(e => e.manual?.origin === 'layout' && !plan.routes?.[e.id]).map(e => e.id);
         }
         const candidates = [];
         const hasOriginal = [...canonical.topology.nodes, ...(canonical.topology.groups || [])]

@@ -83,7 +83,7 @@ function searchRails(a, b, xRails, yRails, segmentCost) {
     return null;
 }
 
-export function routeDiagram(topology, graph, positions, frames, roles, { local = false, segmentBounds = [], blockedOnly = false } = {}) {
+export function routeDiagram(topology, graph, positions, frames, roles, { local = false, reroute = false, selected, segmentBounds = [], blockedOnly = false } = {}) {
     const obstacles = boxIndex(), occupied = boxIndex(), routes = Object.create(null);
     const points = new Map(), parents = new Map(), connectionSets = new Map(), usedPaths = new Set();
     const metrics = { routed: 0, manual: 0, fallback: 0, preserved: 0, crossings: 0, sharedSections: 0, totalLength: 0, bends: 0 };
@@ -109,14 +109,19 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
         ...edge, id: idOf(edge, index), source: String(edge.source), target: String(edge.target),
     })).filter(edge => edge.visible !== false && !edge.service && !edge.collapsedProxy && points.has(edge.source) && points.has(edge.target)
         && (!local || edge.manual || positions.has(edge.source) || positions.has(edge.target)));
+    const editable = edge => (!edge.manual || reroute && edge.manual.origin === 'layout')
+        && (!selected || selected.has(edge.source) || selected.has(edge.target));
+    const existingRoute = edge => edge.manual || (edge.curve?.length ? { mode: 'bezier', points: edge.curve } : null);
     const priority = id => ['Core', 'Spine', 'Transit', 'Gateway'].includes(roles[id]?.role) ? 2 : 0;
     const importance = edge => priority(edge.source) + priority(edge.target)
         + Number(graph.nodes.get(edge.source).parent !== graph.nodes.get(edge.target).parent);
     edges.sort((a, b) => importance(b) - importance(a) || a.id.localeCompare(b.id, 'en'));
-    for (const { manual, source, target } of edges) {
-        if (!manual || source === target) continue;
-        metrics.manual++;
-        for (const [p, q] of routeSegments(points.get(source), points.get(target), manual)) {
+    for (const edge of edges) {
+        const { source, target } = edge;
+        if (editable(edge) || source === target) continue;
+        if (edge.manual) metrics.manual++;
+        else metrics.preserved++;
+        for (const [p, q] of routeSegments(points.get(source), points.get(target), existingRoute(edge))) {
             occupied.insert({ ...boundsOf(p, q), p, q, source, target });
         }
     }
@@ -125,9 +130,8 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
     // while cutting through a clear local fanout later in the sequence.
     const pending = new Map(), pendingSegments = boxIndex();
     for (const edge of edges) {
-        if (edge.manual || edge.source === edge.target) continue;
-        const path = routeSegments(points.get(edge.source), points.get(edge.target),
-            edge.curve?.length ? { mode: 'bezier', points: edge.curve } : null);
+        if (!editable(edge) || edge.source === edge.target) continue;
+        const path = routeSegments(points.get(edge.source), points.get(edge.target), existingRoute(edge));
         pending.set(edge.id, path);
         for (const [p, q] of path) pendingSegments.insert({ ...boundsOf(p, q), p, q, id: edge.id });
     }
@@ -145,8 +149,7 @@ export function routeDiagram(topology, graph, positions, frames, roles, { local 
     }
     for (const edge of edges) {
         const { id, source, target } = edge;
-        if (edge.manual) continue;
-        if (source === target) continue;
+        if (!editable(edge) || source === target) continue;
         const existing = pending.get(id);
         pending.delete(id);
         const a = points.get(source), b = points.get(target);

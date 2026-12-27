@@ -84,16 +84,19 @@ export function initLayout(cy, prepareState) {
         field('preview-hint').hidden = hasResult;
     };
     function showParameters() {
-        field('blockedOnly').closest('label').hidden = !field('orthogonal').checked;
-        const mode = field('mode').value, library = libraryModes.includes(mode);
+        const mode = field('mode').value;
+        const routingOnly = mode === 'routing';
+        field('blockedOnly').closest('label').hidden = !routingOnly && !field('orthogonal').checked;
+        field('pin').parentElement.hidden = routingOnly;
+        const library = libraryModes.includes(mode);
         const supported = libraryParameters[mode] || [];
         const hasGroups = library && cy.nodes('[?isGroup]').length > 0;
         for (const name of ['profile', 'orientation', 'gap', 'levelGap', 'groupGap', 'padding',
             'respectTiers', 'fixCore', 'allowGroupGrowth', 'avoidShapes', 'grid', 'orthogonal',
             'edgeLength', 'repulsion', 'gravity', 'componentGap']) {
-            field(name).closest('label').hidden = library ? name !== 'orthogonal'
+            field(name).closest('label').hidden = routingOnly || (library ? name !== 'orthogonal'
                 && (!supported.includes(name) || name === 'groupGap' && !hasGroups)
-                : ['edgeLength', 'repulsion', 'gravity', 'componentGap'].includes(name);
+                : ['edgeLength', 'repulsion', 'gravity', 'componentGap'].includes(name));
         }
     }
     field('mode').addEventListener('change', showParameters, { signal });
@@ -209,11 +212,11 @@ export function initLayout(cy, prepareState) {
         renderSegments();
         let status = '';
         if (!result.applicable) status = result.warnings.some(w => w.code === 'library-constraints') ? strings.libraryConstraints : result.warnings.some(w => w.code === 'library-group-conflict') ? strings.libraryGroupConflict : strings.conflict;
-        else if (before && result.metrics.moved) status = strings.showingOriginal;
+        else if (before && (result.metrics.moved || result.diagnostics.routing?.routed)) status = strings.showingOriginal;
         else if (state.mode === 'incremental' && state.candidates.some(item => item.warnings.some(warning => warning.code === 'no-incremental-targets')))
             status = strings.noIncrementalTargets;
         else if (result.variant === 'original' && state.noApplicable) status = strings.conflict;
-        else if (!result.metrics.moved) status = strings.noMovement;
+        else if (!result.metrics.moved && !result.diagnostics.routing?.routed) status = strings.noMovement;
         else if (state.mode === 'incremental') status = strings.incrementalRecommendation;
         else if (metrics.after.edgeForeignGroup > metrics.before.edgeForeignGroup)
             status = `${strings.tradeoff} ${strings.edgeForeignGroup} ${metrics.before.edgeForeignGroup} → ${metrics.after.edgeForeignGroup}.`;
@@ -299,7 +302,7 @@ export function initLayout(cy, prepareState) {
         const ids = field('scope').value === 'selected' ? selected() : null;
         if (ids && !ids.length) return;
         const settings = layoutSettings({ profile: field('profile').value, orientation: field('orientation').value });
-        if (field('orthogonal').checked) {
+        if (mode === 'routing' || field('orthogonal').checked) {
             settings.routing = 'orthogonal';
             settings.blockedOnly = field('blockedOnly').checked;
         }
@@ -307,7 +310,7 @@ export function initLayout(cy, prepareState) {
         for (const name of ['allowGroupGrowth', 'fixCore', 'avoidShapes', 'grid', 'respectTiers']) settings[name] = field(name).checked;
         resetResult();
         const snapshotStarted = performance.now();
-        const snapshot = capture(field('cards').checked, mode !== 'incremental');
+        const snapshot = capture(field('cards').checked, mode !== 'incremental' && mode !== 'routing');
         state = { ...snapshot, mode, background: placementBounds(), snapshotMs: performance.now() - snapshotStarted };
         state.area = topologyBounds(state.topology);
         preview.present(state.topology, null, state.area);
@@ -335,7 +338,7 @@ export function initLayout(cy, prepareState) {
             for (const [index, result] of data.candidates.entries()) {
                 const title = dialog.getAttribute('data-variant-' + result.variant) || layoutLabel(result.variant);
                 const option = new Option(title, String(index));
-                option.dataset.applicable = String(result.applicable && result.metrics.moved > 0);
+                option.dataset.applicable = String(result.applicable && (result.metrics.moved > 0 || result.diagnostics.routing?.routed > 0));
                 field('variants').append(option);
             }
             const local = ids && data.preferred === 0 && data.candidates[0].variant === 'original'

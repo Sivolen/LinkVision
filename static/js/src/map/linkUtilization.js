@@ -271,7 +271,9 @@ export function initLinkUtilization(cy,mapId) {
         const endpoints = `${endpoint(source, original.data('srcIface'))}\n↔ ${endpoint(target, original.data('tgtIface'))}`;
         if (tooltipAnchor && tooltipAnchor !== anchor) tooltipAnchor.removeAttribute('aria-describedby');
         tooltipAnchor = anchor;
-        tooltip.textContent = endpoints;
+        const caption = anchor && visibleLinkName(edge);
+        tooltip.textContent = caption && (edge.data('display_name') || edge.data('source_display_name') || edge.data('target_display_name'))
+            ? `${caption}\n${endpoints}` : endpoints;
         if (view) {
             const origin = view.statistics_side === 'target' ? target : source;
             const heading = `${text('TX / RX относительно','TX / RX relative to')}: ${deviceName(source)}\n${text('Источник данных','Statistics source')}: ${deviceName(origin)} · ${view.statistics_interface || 'N/A'}`;

@@ -624,7 +624,12 @@ def update_devices_positions():
         operation_id = payload.get("operation_id")
     else:
         data = payload
-    if not data or not isinstance(data, list):
+    routes = payload.get("routes", []) if isinstance(payload, dict) else []
+    if not isinstance(routes, list) or len(routes) > 5000 or (
+        routes and payload.get("operation") != "layout"
+    ):
+        return jsonify(error="Invalid layout routes"), 400
+    if not isinstance(data, list) or not (data or routes):
         return jsonify({"error": "Invalid request, expected list of {id, x, y}"}), 400
 
     valid_updates = []
@@ -658,9 +663,6 @@ def update_devices_positions():
             return jsonify(error="unplaced must be a boolean"), 400
         valid_updates.append({"id": device_id, "x": x, "y": y, "unplaced": item.get("unplaced", False)})
 
-    if not valid_updates:
-        return jsonify({"error": "No valid updates"}), 400
-
     # Keep each IN clause below SQLite's bind-parameter limit so dragging
     # a large group does not fail before the realtime event is broadcast.
     device_ids = sorted(seen_ids)
@@ -677,6 +679,14 @@ def update_devices_positions():
         return jsonify({"error": "One or more devices were not found"}), 404
 
     map_ids = set(device_maps.values())
+    if not map_ids:
+        first = routes[0]
+        if not isinstance(first, dict) or type(first.get("id")) is not int:
+            return jsonify(error="Invalid or duplicate layout link ID"), 400
+        link_map = db.session.query(Link.map_id).filter(Link.id == first["id"]).scalar()
+        if link_map is None:
+            return jsonify(error="Link not found"), 404
+        map_ids.add(link_map)
     if len(map_ids) != 1:
         return jsonify({"error": "All devices must belong to the same map"}), 400
     map_id = map_ids.pop()
@@ -686,12 +696,6 @@ def update_devices_positions():
         map_obj = db.session.get(Map, map_id)
         if not map_obj or map_obj.is_locked:
             return jsonify({"error": "Карта заблокирована"}), 403
-
-    routes = payload.get("routes", []) if isinstance(payload, dict) else []
-    if not isinstance(routes, list) or len(routes) > 5000 or (
-        routes and payload.get("operation") != "layout"
-    ):
-        return jsonify(error="Invalid layout routes"), 400
 
     # Only automatic geometry participates in this operation. The expected
     # value protects against a different editor changing the route meanwhile.
@@ -728,7 +732,12 @@ def update_devices_positions():
             return jsonify(error="Layout route changed or is protected"), 409
         for link_id, link in links.items():
             link.manual_route = route_updates[link_id]["after"]
-        updated = device_service.update_devices_positions(valid_updates, map_id=map_id)
+        if valid_updates:
+            updated = device_service.update_devices_positions(valid_updates, map_id=map_id)
+        else:
+            db.session.commit()
+            map_service.invalidate_map_elements_cache(map_id)
+            updated = 0
         route_payload = [{"id": link_id, "manual_route": change["after"]}
                          for link_id, change in route_updates.items()]
         notify_bulk_position_updated(map_id, valid_updates, operation_id=operation_id, route_updates=route_payload)

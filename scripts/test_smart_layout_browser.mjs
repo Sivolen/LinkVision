@@ -245,6 +245,30 @@ async function image(name, canvas) {
             await window.redo();
             check('redo restores the automatic route in one transaction', edge.data('manual_route')?.origin === 'layout' && writes === 10);
         }
+        cy.nodes().unselect();
+        cy.$id('1').position({ x: 0, y: 0 });
+        cy.$id('2').position({ x: 300, y: 0 });
+        cy.$id('3').position({ x: 150, y: 0 });
+        cy.$id('4').position({ x: 400, y: 200 });
+        const link = cy.$id('link_1');
+        link.data('manual_route', null);
+        const stationary = position();
+        open();
+        await until(() => dialog.open);
+        field('mode').value = 'routing';
+        field('mode').dispatchEvent(new Event('change', { bubbles: true }));
+        field('orthogonal').checked = false;
+        field('calculate').click();
+        await until(() => field('variants').options.length > 1);
+        check('routing only previews a detour without device writes',
+            !field('apply').disabled && currentCandidates[1].routes.link_1 && !Object.keys(currentCandidates[1].positions).length);
+        field('apply').click();
+        await until(() => !dialog.open);
+        check('routing only changes link geometry', writes === 11 && link.data('manual_route')?.origin === 'layout' && position() === stationary);
+        await window.undo();
+        check('undo route only', writes === 12 && !link.data('manual_route') && position() === stationary);
+        await window.redo();
+        check('redo route only', writes === 13 && link.data('manual_route')?.origin === 'layout' && position() === stationary);
         cleanup();
         const stored = await fetch('/reference');
         if (stored.ok) {
@@ -359,6 +383,16 @@ async function image(name, canvas) {
             monitored.data('target_display_name', 'Switch');
             await until(() => trafficLabel('Router ↔ Switch'));
             check('each interface has its own display name', monitored.data('tgtIface') === 'GigabitEthernet0/2');
+            labelGraph.add([
+                node('long-a', 55, 35), node('long-b', 645, 35),
+                { data: { id: 'long', source: 'long-a', target: 'long-b', display_name: 'Distribution-switch-uplink-'.repeat(4) } },
+            ]);
+            await until(() => trafficLabel('Distribution-switch-uplink-'.repeat(4)));
+            const longCard = trafficLabel('Distribution-switch-uplink-'.repeat(4));
+            check('long captions stay inside the card and retain the full text',
+                longCard.scrollWidth <= longCard.clientWidth && longCard.firstChild.scrollWidth > longCard.firstChild.clientWidth
+                && getComputedStyle(longCard.firstChild).textOverflow === 'ellipsis');
+            labelGraph.remove('#long-a, #long-b');
             trafficCard.remove();
             labelGraph.remove('#ta, #tb');
 

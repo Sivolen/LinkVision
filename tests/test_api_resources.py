@@ -934,6 +934,15 @@ def test_layout_moves_devices_and_automatic_routes_atomically(app, client):
     positions = [{"id": device_id, "x": 60, "y": 120}]
     route = {"mode": "segments", "origin": "layout", "points": [{"weight": 0.5, "distance": 50}]}
     endpoint = "/api/devices/positions"
+    only_routes = {"operation": "layout", "positions": [], "routes": [{"id": link_id, "before": None, "after": route}]}
+    assert client.put(endpoint, json=only_routes).status_code == 200
+    assert client.put(endpoint, json=only_routes).status_code == 409
+    with app.app_context():
+        assert db.session.get(Link, link_id).manual_route == route
+        assert db.session.get(Device, device_id).pos_x == 30
+    assert client.put(endpoint, json={
+        "operation": "layout", "positions": [], "routes": [{"id": link_id, "before": route, "after": None}],
+    }).status_code == 200
     assert client.put(endpoint, json={
         "operation": "layout", "positions": positions, "routes": [{"id": link_id, "before": None, "after": route}],
     }).status_code == 200
