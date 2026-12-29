@@ -8,7 +8,6 @@ import { t } from '../i18n/i18n.js';
 import { escapeHtml } from './utils.js';
 import { reloadMapWithViewportRestore } from './mapIntegration.js';
 import { http } from '../utils/http.js';
-import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { initColorPicker as initSharedColorPicker } from './colorPicker.js';
 
 // Переменные модуля
@@ -92,7 +91,7 @@ function initFormHandler() {
                 ? { name, color, font_size: fontSize, parent_group_id: parentId }
                 : { map_id: window.currentMapId, name, color, font_size: fontSize, parent_group_id: parentId };
             
-            beginSelfUpdate();
+            window.setSkipNextMapUpdate?.();
             const result = await http[method.toLowerCase()](url, body);
 
             showToast(isEdit ? t('modal.group.updated') : t('modal.group.created'), t('modal.group.nameLabel', { name }), 'success');
@@ -146,7 +145,7 @@ function initFormHandler() {
             if (btnText) btnText.classList.remove('d-none');
             if (btnLoader) btnLoader.classList.add('d-none');
             if (submitBtn) submitBtn.disabled = false;
-            endSelfUpdate();
+            window.clearSkipNextMapUpdate?.();
         }
     });
 
@@ -402,7 +401,7 @@ export function editGroup(id, name, color, fontSize) {
  */
 export async function deleteGroup(id, name) {
     window.confirmAction(t('modal.group.deleteTitle'), t('modal.group.deleteConfirm', { name }), async () => {
-        beginSelfUpdate();
+        window.setSkipNextMapUpdate?.();
         try {
             await http.del(`/api/group/${id}`);
             showToast(t('modal.group.deleted'), t('modal.group.deletedMsg', { name }), 'success');
@@ -422,7 +421,7 @@ export async function deleteGroup(id, name) {
             Logger.error('Delete error:', err);
             showToast(t('toast.errorTitle'), err.message || t('modal.group.deleteFail'), 'error');
         } finally {
-            endSelfUpdate();
+            window.clearSkipNextMapUpdate?.();
         }
     });
 }

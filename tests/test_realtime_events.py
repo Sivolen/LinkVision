@@ -257,6 +257,13 @@ class TestDevicePositionEvent:
         dev_id = r.get_json()["id"]
 
         emit_recorder.clear()
+        for invalid in (None, True, "NaN", "Infinity", [], {}):
+            for url, body in (
+                (f"/api/device/{dev_id}/position", {"x": invalid, "y": 1}),
+                ("/api/devices/positions", [{"id": dev_id, "x": 1, "y": invalid}]),
+            ):
+                assert client.put(url, json=body).status_code == 400
+        assert not emit_recorder
         pr = client.put(f"/api/device/{dev_id}/position", json={"x": 333, "y": 444})
         assert pr.status_code == 200
 

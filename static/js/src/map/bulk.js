@@ -125,13 +125,13 @@ async function applyBulkEdit() {
         if (!isCurrent(target)) return;
         selection = null;
         bootstrap.Modal.getInstance(field('bulkEditModal'))?.hide();
-        scheduleResync(() => window.withViewportRestore(() => window.reloadMapElements(true)));
+        scheduleResync(() => window.withViewportRestore(() => window.reloadMapElements()));
         showToast(t('toast.successTitle'), t('bulk.saved', { count: result.updated }), 'success');
     } catch (error) {
         console.error('Bulk edit failed:', error);
         showError('bulk.saveFailed');
         // A lost HTTP response can follow a successful commit.
-        if (isCurrent(target)) scheduleResync(() => window.withViewportRestore(() => window.reloadMapElements(true)));
+        if (isCurrent(target)) scheduleResync(() => window.withViewportRestore(() => window.reloadMapElements()));
     } finally {
         saving = false;
         button.disabled = false;

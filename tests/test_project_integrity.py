@@ -146,19 +146,18 @@ def test_request_status_resyncs_disabled_devices_and_quality():
 
 def test_socket_connect_is_single_resync_path():
     source = (ROOT / "static/js/base.js").read_text(encoding="utf-8")
-    connect_block = source[
-        source.index("window.socket.on('connect',") : source.index(
-            "window.socket.on('connect_error'"
-        )
-    ]
-    assert "request_status" in connect_block
-    assert "window.socket.on('reconnect'" not in connect_block
+    index = (ROOT / "static/js/src/map/index.js").read_text(encoding="utf-8")
+    assert "emit('join_room'" not in source
+    assert index.count("emit('join_room'") == 1
+    assert "emit('request_status'" in index
+    assert "window.socket.on('connect', handleSocketConnect)" in index
+    assert "window.socket.on('reconnect'" not in source + index
 
 
 def test_single_realtime_status_event_can_update_quality():
     source = (ROOT / "static/js/src/map/index.js").read_text(encoding="utf-8")
-    assert "quality_status: data.quality_status || 'unknown'" in source
-    assert "if (node.data('status') === newStatus)" in source
+    assert "listenSocket('device_status', item => applyStatuses([item]))" in source
+    assert "listenSocket('device_status_batch', applyStatuses)" in source
 
 
 def test_frontend_escapes_user_controlled_html_and_inline_js_values():

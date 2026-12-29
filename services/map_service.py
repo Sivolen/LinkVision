@@ -8,6 +8,7 @@
 """
 
 import os
+from threading import Lock
 from typing import Optional, List, Dict, Any
 from cachetools import TTLCache
 
@@ -47,6 +48,8 @@ from services import (
 
 # Кэши
 sidebar_cache: TTLCache = TTLCache(maxsize=100, ttl=10)
+_elements_lock = Lock()
+_elements_loads = {}
 map_elements_cache: TTLCache = TTLCache(maxsize=50, ttl=30)  # Кэш элементов карты
 
 
@@ -161,9 +164,9 @@ def invalidate_all_sidebar_caches() -> None:
 def invalidate_map_elements_cache(map_id: int) -> None:
     """Удалить кэш элементов карты при изменениях."""
     cache_key = f"map_elements_{map_id}"
-    if cache_key in map_elements_cache:
-        del map_elements_cache[cache_key]
-        main_logger.debug(f"Map elements cache invalidated for map {map_id}")
+    with _elements_lock:
+        _elements_loads.pop(cache_key, None)
+        map_elements_cache.pop(cache_key, None)
 
 
 def get_map_by_id(map_id: int) -> Optional[Map]:
@@ -432,6 +435,7 @@ def delete_map_and_cleanup(map_id: int, app) -> int:
 
     db.session.delete(map_obj)
     db.session.commit()
+    invalidate_map_elements_cache(map_id)
     for source_id in portal_map_ids:
         invalidate_map_elements_cache(source_id)
     return map_id
@@ -505,12 +509,26 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
     Returns:
         Dict с узлами, рёбрами, группами и фигурами
     """
-    # Проверка кэша
     cache_key = f"map_elements_{map_id}"
-    if cache_key in map_elements_cache:
-        api_logger.debug(f"Map elements cache hit for map {map_id}")
-        return map_elements_cache[cache_key]
+    with _elements_lock:
+        cached = map_elements_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        # Only the latest reader may publish, and only until the next invalidation.
+        token = _elements_loads[cache_key] = object()
+    try:
+        result = _read_map_elements(map_id)
+        with _elements_lock:
+            if _elements_loads.get(cache_key) is token:
+                map_elements_cache[cache_key] = result
+        return result
+    finally:
+        with _elements_lock:
+            if _elements_loads.get(cache_key) is token:
+                del _elements_loads[cache_key]
 
+
+def _read_map_elements(map_id: int) -> Dict[str, Any]:
     # Проверка существования карты
     map_obj = Map.query.get_or_404(map_id)
 
@@ -697,10 +715,6 @@ def get_map_elements(map_id: int) -> Dict[str, Any]:
         "groups": groups_out,
         "shapes": shapes_out,
     }
-
-    # Сохранение в кэш
-    map_elements_cache[cache_key] = result
-    api_logger.debug(f"Map elements cached for map {map_id}")
 
     return result
 

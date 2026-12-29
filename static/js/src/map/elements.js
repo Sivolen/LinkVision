@@ -1,3 +1,5 @@
+import { mapRevision, markMapChanged } from '../utils/state.js';
+import { isMapBusy, scheduleResync } from './resync.js';
 import { getCy } from './core.js';
 import { boundNodePosition, setElementsLoaded, getBgImageSize } from './background.js';
 import { addPulsingNode, removePulsingNode } from './pulse.js';
@@ -16,16 +18,18 @@ export function shapeLabel(shape) {
     return shape.shape_type === 'map_link' ? '↗ ' + label : label;
 }
 
-// Кэш для оптимизации повторных загрузок
-let elementsCache = {
-    groups: null,
-    shapes: null,
-    nodes: null,
-    edges: null,
-    timestamp: 0
-};
-
-const CACHE_DURATION = 5000; // 5 секунд кэш
+// Keep only the latest values per device while a full snapshot is in flight.
+let liveStatuses = null;
+export function recordLiveStatuses(statuses, apply) {
+    if (!liveStatuses) return;
+    liveStatuses.apply = apply;
+    for (const item of statuses) {
+        const id = String(item.id);
+        const merged = { ...liveStatuses.items.get(id), ...item };
+        if (item.status === 'up') merged.acknowledged = false;
+        liveStatuses.items.set(id, merged);
+    }
+}
 
 // Номер последнего запущенного запроса: ответ устаревшего запроса (реконнект и
 // map_updated пришли почти одновременно) игнорируется, а не накладывается.
@@ -46,22 +50,21 @@ function scheduleLoadRetry(mapId, attempt) {
     loadRetryTimer = setTimeout(() => {
         loadRetryTimer = null;
         if (String(window.currentMapId) !== String(mapId)) return;
-        loadElements(mapId, true, attempt + 1);
+        loadElements(mapId, attempt + 1);
     }, delay);
 }
 
-export function loadElements(mapId, force = false, attempt = 0) {
+export function loadElements(mapId, attempt = 0) {
     const cy = getCy();
     if (!cy) return;
 
-    // Проверка кэша (если не force)
-    const now = Date.now();
-    if (!force && elementsCache.timestamp && (now - elementsCache.timestamp) < CACHE_DURATION) {
-        console.log('📦 Using cache for elements');
-        return; // Используем кэш
+    if (liveStatuses?.cy === cy && liveStatuses.mapId === mapId) {
+        // One follow-up read covers all reload requests received during this one.
+        markMapChanged();
+        return;
     }
-
-    console.log(`🔄 Loading elements for map ${mapId}, force=${force}`);
+    const revision = mapRevision;
+    liveStatuses = { cy, mapId, items: new Map() };
 
     // ВАЖНО: граф больше НЕ очищается до ответа сервера. Раньше remove() шёл
     // перед fetch, и если сервер после рестарта ещё не отвечал, карта
@@ -72,12 +75,21 @@ export function loadElements(mapId, force = false, attempt = 0) {
         loadRetryTimer = null;
     }
 
-    fetchWithRetry(`/api/map/${mapId}/elements`)
+    fetchWithRetry(`/api/map/${mapId}/elements`, { signal: AbortSignal.timeout(30000) })
         .then(res => res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`)))
         .then(data => {
             // Пока шёл запрос: запущен более свежий / карту закрыли или сменили.
             if (reqId !== loadSeq || getCy() !== cy) return;
             if (window.currentMapId != null && String(window.currentMapId) !== String(mapId)) return;
+
+            const pending = liveStatuses;
+            liveStatuses = null;
+            const changed = revision !== mapRevision;
+            const reload = () => window.withViewportRestore(() => loadElements(mapId));
+            if (window.__mapLoadedOnce && (changed || isMapBusy())) {
+                scheduleResync(reload);
+                return;
+            }
 
             const { width: bgW, height: bgH } = getBgImageSize();
             const startTime = performance.now();
@@ -222,6 +234,7 @@ export function loadElements(mapId, force = false, attempt = 0) {
             ).length;
             setSidebarCounter(mapId, problemCount);
 
+            pending.apply?.([...pending.items.values()]);
             setElementsLoaded(true);
             cy.resize();
             window.dispatchEvent(new CustomEvent('elements:loaded'));
@@ -229,14 +242,11 @@ export function loadElements(mapId, force = false, attempt = 0) {
             // Оптимизированное применение стилей
             const downNodes = [];
             const partialNodes = [];
-            const monitoringOffNodes = [];
 
             cy.nodes().forEach(node => {
                 const monitoringRaw = node.data('monitoring_enabled');
                 const isMonitoringOff = (monitoringRaw === 'false' || monitoringRaw === false);
-                if (isMonitoringOff) {
-                    monitoringOffNodes.push(node);
-                } else {
+                if (!isMonitoringOff) {
                     const status = node.data('status');
                     if (status === 'down') downNodes.push(node);
                     else if (status === 'partial') partialNodes.push(node);
@@ -249,24 +259,19 @@ export function loadElements(mapId, force = false, attempt = 0) {
                 partialNodes.forEach(node => addPulsingNode(cy, node, 'partial'));
             });
 
-            // Обновление кэша
-            elementsCache = {
-                groups: data.groups,
-                shapes: data.shapes,
-                nodes: data.nodes,
-                edges: data.edges,
-                timestamp: Date.now()
-            };
-
             const loadTime = performance.now() - startTime;
             console.log(`⚡ Elements loaded in ${loadTime.toFixed(0)}ms (${allElements.length} elements)`);
 
             if (typeof window.loadSidebarMaps === 'function') {
                 setTimeout(() => window.loadSidebarMaps(), 300);
             }
+            // A busy map must still show its first snapshot while edits continue.
+            if (changed) scheduleResync(reload);
         })
         .catch(err => {
             if (reqId !== loadSeq) return; // уже идёт более свежая загрузка
+            liveStatuses = null;
+            if (getCy() !== cy || String(window.currentMapId) !== String(mapId)) return;
             console.error('Load elements error:', err);
             scheduleLoadRetry(mapId, attempt);
         });
@@ -732,9 +737,9 @@ export function removeGroupFromGraph(groupId) {
     }
 }
 
-export function reloadMapElements(force = false) {
+export function reloadMapElements() {
     const mapId = window.currentMapId;
-    if (mapId) loadElements(mapId, force);
+    if (mapId) loadElements(mapId);
 }
 
 // Экспорт для глобального доступа

@@ -7,7 +7,6 @@ import { initLinkSnmp } from './snmpLink.js';
 import { showToast } from '../utils/toast.js';
 import { t } from '../i18n/i18n.js';
 import { http } from '../utils/http.js';
-import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { linkDisplayName } from '../map/linkLabelText.js';
 import { parseRawId } from '../map/ids.js';
 import { initColorPicker as initSharedColorPicker } from './colorPicker.js';
@@ -189,7 +188,7 @@ async function saveLink(linkId, fields, sourceId, targetId) {
     const mapId = window.currentMapId;
     window.setLinkSaving(true);
     linkModal?.hide();
-    beginSelfUpdate();
+    window.setSkipNextMapUpdate?.();
     try {
         if (linkId) {
             const { link } = await http.put('/api/link/' + parseRawId(linkId), fields);
@@ -221,7 +220,7 @@ async function saveLink(linkId, fields, sourceId, targetId) {
         const message = linkId ? 'modal.link.updateFail' : 'modal.link.createFail';
         showToast(t('toast.errorTitle'), err.message || t(message), 'error');
     } finally {
-        endSelfUpdate();
+        window.clearSkipNextMapUpdate?.();
         window.setLinkSaving(false);
     }
 }
@@ -252,7 +251,7 @@ export function deleteLink(linkId) {
     window.confirmAction(t('modal.link.deleteTitle'), t('modal.link.deleteMsg'), () => {
         if (window.canEditMap !== true || window.dragLocked === true) return;
         const numericId = parseRawId(String(linkId));
-        beginSelfUpdate();
+        window.setSkipNextMapUpdate?.();
 
         http.del(`/api/link/${numericId}`)
         .then(() => {
@@ -268,7 +267,7 @@ export function deleteLink(linkId) {
             showToast(t('toast.errorTitle'), err.message || t('modal.link.deleteFail'), 'error');
         })
         .finally(() => {
-            endSelfUpdate();
+            window.clearSkipNextMapUpdate?.();
         });
     });
 }

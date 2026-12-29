@@ -10,7 +10,6 @@ import { showToast } from '../utils/toast.js';
 import { getErrorMessage, escapeHtml } from './utils.js';
 import { reloadMapWithViewportRestore } from './mapIntegration.js';
 import { http } from '../utils/http.js';
-import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { loadDeviceQuality, clearDeviceQuality } from './quality.js';
 
 // Глобальные переменные модуля
@@ -470,7 +469,7 @@ export async function saveDevice() {
     if (btnLoader) btnLoader.classList.remove('d-none');
     if (saveBtn) saveBtn.disabled = true;
 
-    beginSelfUpdate();
+    window.setSkipNextMapUpdate?.();
 
     try {
         const result = await (method === 'POST' ? http.post : http.put)(url, data);
@@ -547,7 +546,7 @@ export async function saveDevice() {
         if (btnText) btnText.classList.remove('d-none');
         if (btnLoader) btnLoader.classList.add('d-none');
         if (saveBtn) saveBtn.disabled = false;
-        endSelfUpdate();
+        window.clearSkipNextMapUpdate?.();
     }
 }
 
@@ -556,7 +555,7 @@ export async function saveDevice() {
  */
 export function deleteDevice(deviceId) {
     window.confirmAction(t('modal.device.deleteTitle'), t('modal.device.deleteMsg'), async () => {
-        beginSelfUpdate();
+        window.setSkipNextMapUpdate?.();
 
         try {
             const result = await http.del(`/api/device/${deviceId}`);
@@ -574,7 +573,7 @@ export function deleteDevice(deviceId) {
             Logger.error('Ошибка удаления устройства:', err);
             showToast(t('toast.errorTitle'), err.message || t('modal.device.deleteFail'), 'error');
         } finally {
-            endSelfUpdate();
+            window.clearSkipNextMapUpdate?.();
         }
     });
 }

@@ -6,7 +6,7 @@ import { initSnmpEvents } from './snmpEvents.js';
 import { initSnmpSettings } from '../snmpSettings.js';
 import { initCy } from './core.js';
 import { loadBackground, setElementsLoaded, setBackgroundLoaded, markUserInteracted, resetUserInteracted, fitImageToView, updateMapBackground } from './background.js';
-import { loadElements } from './elements.js';
+import { loadElements, recordLiveStatuses } from './elements.js';
 import { initInteractions, flushPendingDragSaves } from './interactions.js';
 import { initNewNodeFeedback } from './newNodeFeedback.js';
 import { initModes, setMode, isLinkMode, withTemporaryPanning } from './modes.js';
@@ -28,7 +28,7 @@ import { initPortalStatuses } from './portalStatuses.js';
 import { applyAcknowledgment } from './deviceAck.js';
 import { initDeviceInspector } from './deviceInspector.js';
 import { initUndoRedo } from './undoRedo.js';
-import { beginSelfUpdate, endSelfUpdate, isSelfUpdating, getPendingCount, isLocalOperation } from '../utils/state.js';
+import { beginSelfUpdate, endSelfUpdate, markMapChanged, isLocalOperation } from '../utils/state.js';
 import { restoreCollapseState, refreshAllCollapsedStatuses, collapseGroup, expandGroup } from './groupCollapse.js';
 
 // Импорт функций для инкрементальных обновлений
@@ -83,21 +83,10 @@ function registerMapCleanup(cleanup) {
     mapCleanupHandlers.push(cleanup);
 }
 
-function onMapEvent(socket, mapId, event, handler) {
-    const listener = data => {
-        if (Number(data.map_id) !== Number(mapId)) return;
-        handler(data);
-    };
-    socket.on(event, listener);
-    registerMapCleanup(() => socket.off(event, listener));
-}
-
-let mapId = null;
-
-export function initMap(id) {
+export function initMap(mapId) {
     clearMapCleanupHandlers();
-    mapId = id;
-    window.currentMapId = id;
+    window.currentMapId = mapId;
+    const reloadCurrentMap = () => withViewportRestore(() => loadElements(mapId));
     window.__mapLoadedOnce = false;
     if (!mapId || isNaN(parseInt(mapId))) {
         initCy(null);
@@ -107,7 +96,10 @@ export function initMap(id) {
     }
 
     if (window.socket) {
-        const joinMapRoom = () => window.socket.emit('join_room', `map_${mapId}`);
+        const joinMapRoom = () => {
+            window.socket.emit('join_room', `map_${mapId}`);
+            window.socket.emit('request_status', { map_id: mapId });
+        };
         let initialLoadFailed = false;
         const markInitialLoadFailed = () => { initialLoadFailed = true; };
         window.addEventListener('elements:loadfailed', markInitialLoadFailed);
@@ -115,48 +107,17 @@ export function initMap(id) {
 
         if (window.socket.connected) joinMapRoom();
 
-        // ВАЖНО: было socket.once('connect', ...) — сработало бы только на
-        // самое первое подключение. Socket.IO настроен с reconnection: true
-        // (static/js/base.js) и переподключается сам после любого сетевого
-        // сбоя (потеря wifi, сон ноутбука, рестарт бэкенда/прокси) — но при
-        // .once() повторный 'connect' после реконнекта никогда не обрабатывался,
-        // join_room не переотправлялся, и клиент молча переставал получать
-        // ЛЮБЫЕ real-time события по этой карте (статусы, позиции, связи) до
-        // ручной перезагрузки страницы. Именно это стояло за жалобами
-        // "иногда нужно обновить страницу, чтобы всё обновилось".
         const handleSocketConnect = () => {
             joinMapRoom();
-            // Layer events missed while disconnected must be recovered too.
-            if (window.__mapLoadedOnce) refreshLayers().catch(error => console.warn('Layer resync failed:', error));
-            // Событий, которые сервер разослал, пока мы были отключены, мы не
-            // получим (Socket.IO их не буферизует после разрыва соединения) —
-            // поэтому после (пере)подключения принудительно перечитываем
-            // состояние карты с сервера, чтобы гарантированно не остаться со
-            // старыми статусами/позициями после сетевого сбоя.
-            //
-            // withViewportRestore — та же обёртка, что и у 'map_updated' ниже
-            // (см. её использование там). Раньше здесь вызывался
-            // loadElements(mapId, true) БЕЗ этой обёртки — loadElements внутри
-            // делает cy.elements().remove() и перестраивает граф с нуля, и без
-            // восстановления pan/zoom это выглядело как настоящая перезагрузка
-            // страницы: холст на миг пустел И камера прыгала на дефолтный
-            // фит/позицию. Сам разрыв соединения — штука обычная (сон
-            // ноутбука, свёрнутая вкладка, кратковременный обрыв сети) и
-            // происходит чаще, чем кажется, поэтому визуальный "скачок" на
-            // каждый такой реконнект был особенно заметен.
             if (window.__mapLoadedOnce) {
-                // Не под руками у пользователя: если он тянет узел, рисует связь
-                // или редактирует в модалке — перезагрузка откладывается до паузы
-                // (см. resync.js), выделение сохраняется.
-                scheduleResync(() => {
-                    window.withViewportRestore(() => {
-                        loadElements(mapId, true);
-                    });
-                });
+                refreshLayers().catch(error => console.warn('Layer resync failed:', error));
+                scheduleResync(reloadCurrentMap);
             } else if (initialLoadFailed) {
-                // Первая загрузка не удалась даже после повторов — пробуем снова.
                 initialLoadFailed = false;
-                loadElements(mapId, true);
+                loadElements(mapId);
+            } else {
+                // The first HTTP read may predate the room subscription.
+                markMapChanged();
             }
         };
         window.socket.on('connect', handleSocketConnect);
@@ -202,8 +163,8 @@ export function initMap(id) {
     initLayout(cy, prepareState);
     initVisibility(cy);
     initSearch(cy);
-    initLayers(id);
-    registerMapCleanup(initSavedViews(cy, id));
+    initLayers(mapId);
+    registerMapCleanup(initSavedViews(cy, mapId));
     initLock(cy);
     initFullscreen();
     initZoomEmphasis(cy);
@@ -258,19 +219,6 @@ export function initMap(id) {
     });
     loadElements(mapId);
 
-    // Оптимизированный batch для обновлений статусов
-    let statusBatch = [];
-    let statusBatchTimeout = null;
-    const STATUS_BATCH_DELAY = 100; // Увеличено с 50мс для производительности
-    registerMapCleanup(() => {
-        if (statusBatchTimeout) clearTimeout(statusBatchTimeout);
-        statusBatch = [];
-        statusBatchTimeout = null;
-    });
-
-    // Реалтайм-обработчики регистрируем только если сокет создан. Иначе (когда
-    // window.socket ещё не готов) не роняем initMap — карта и мини-карта уже
-    // инициализированы выше, дальше только socket.on(...).
     if (!window.socket) {
         console.warn('⚠ window.socket не инициализирован — реалтайм отключён');
         return;
@@ -280,8 +228,13 @@ export function initMap(id) {
         window.socket.on(event, handler);
         registerMapCleanup(() => window.socket.off(event, handler));
     };
-    onMapEvent(window.socket, mapId, 'layers_updated', () => refreshLayers().catch(() => {}));
-    onMapEvent(window.socket, mapId, 'device_acknowledged', data => {
+    const onMapEvent = (event, handler) => listenSocket(event, data => {
+        if (Number(data.map_id) !== Number(mapId) || isLocalOperation(data.operation_id)) return;
+        markMapChanged();
+        handler(data);
+    });
+    onMapEvent('layers_updated', () => refreshLayers().catch(() => {}));
+    onMapEvent('device_acknowledged', data => {
         applyAcknowledgment(cy, cy.getElementById(String(data.id)), data.acknowledged);
     });
 
@@ -292,77 +245,11 @@ export function initMap(id) {
         if (Object.keys(changed).length) node.data(changed);
     }
 
-    listenSocket('device_status', (data) => {
-        const node = cy.getElementById(String(data.id));
-        if (!node.length) return;
-        const newStatus = data.status;
+    listenSocket('device_status', item => applyStatuses([item]));
+    listenSocket('device_status_batch', applyStatuses);
 
-        const monitoringRaw = node.data('monitoring_enabled');
-        const monitoringEnabled = (monitoringRaw === true || monitoringRaw === 'true');
-
-        if (!monitoringEnabled) {
-            if (typeof removePulsingNode === 'function') removePulsingNode(cy, node);
-            writeChangedData(node, {
-                status: 'up',
-                acknowledged: false,
-                quality_status: 'unknown',
-            });
-            updateQualityMeasurements(node);
-            refreshNodeZoomEmphasis([node]);
-            if (getStatusFilter() !== 'all') applyMapVisibility();
-            return;
-        }
-
-        // Поддерживаем и одиночное событие полностью: если backend/прокси
-        // когда-нибудь отправит device_status с quality-полями, карта не
-        // должна оставить старый цвет качества. Основной монитор сейчас
-        // использует device_status_batch, но оба пути должны иметь одинаковую
-        // семантику.
-        const oldQuality = node.data('quality_status');
-        if (Object.prototype.hasOwnProperty.call(data, 'quality_status')) {
-            writeChangedData(node, {
-                quality_status: data.quality_status || 'unknown',
-            });
-            updateQualityMeasurements(node, data);
-        }
-
-        if (node.data('status') === newStatus) {
-            if (oldQuality !== node.data('quality_status')) {
-                refreshNodeZoomEmphasis([node]);
-                if (getStatusFilter() !== 'all') applyMapVisibility();
-            }
-            return;
-        }
-
-        statusBatch.push({ node, newStatus });
-        if (statusBatchTimeout) clearTimeout(statusBatchTimeout);
-        statusBatchTimeout = setTimeout(() => {
-            const changedNodes = new Set();
-            cy.batch(() => {
-                statusBatch.forEach(({ node, newStatus }) => {
-                    if (node.removed()) return;
-                    changedNodes.add(node);
-                    const wasAlarm = node.data('acknowledged') !== true && ['down', 'partial'].includes(node.data('status'));
-                    node.data({ status: newStatus, ...(newStatus === 'up' ? { acknowledged: false } : {}) });
-                    removePulsingNode(cy, node);
-                    if (newStatus === 'down') {
-                        addPulsingNode(cy, node, 'down');
-                    } else if (newStatus === 'partial') {
-                        addPulsingNode(cy, node, 'partial');
-                    }
-                    const isAlarm = node.data('acknowledged') !== true && ['down', 'partial'].includes(newStatus);
-                    if (wasAlarm !== isAlarm) updateSidebarCounter(mapId, isAlarm);
-                });
-            });
-            refreshNodeZoomEmphasis(changedNodes);
-            if (typeof refreshAllCollapsedStatuses === 'function') refreshAllCollapsedStatuses();
-            if (changedNodes.size && getStatusFilter() !== 'all') applyMapVisibility();
-            statusBatch = [];
-            statusBatchTimeout = null;
-        }, STATUS_BATCH_DELAY);
-    });
-    listenSocket('device_status_batch', (statuses) => {
-        if (!cy) return;
+    function applyStatuses(statuses) {
+        recordLiveStatuses(statuses, applyStatuses);
         let groupStatusChanged = false;
         const changedNodes = new Set();
         cy.batch(() => {
@@ -370,12 +257,6 @@ export function initMap(id) {
                 const node = cy.getElementById(String(item.id));
                 if (!node.length) return;
 
-                // Устройство с выключенным мониторингом никогда не должно
-                // считаться алярмом, даже если бэкенд по какой-то причине
-                // включит его в пакет статусов (обычный цикл мониторинга
-                // такие устройства уже не пингует, но полагаться только на
-                // это со стороны фронтенда — хрупко). Та же логика уже есть
-                // в одиночном обработчике 'device_status' выше.
                 const monitoringRaw = Object.prototype.hasOwnProperty.call(item, 'monitoring_enabled')
                     ? item.monitoring_enabled
                     : node.data('monitoring_enabled');
@@ -393,6 +274,9 @@ export function initMap(id) {
                     const statusChanged = node.data('status') !== 'up' || Boolean(node.data('acknowledged'));
                     groupStatusChanged ||= statusChanged;
                     if (statusChanged || oldQuality !== 'unknown') changedNodes.add(node);
+                    if (!node.data('acknowledged') && ['down', 'partial'].includes(node.data('status'))) {
+                        updateSidebarCounter(mapId, false);
+                    }
                     if (node.data('status') !== 'up') node.data('status', 'up');
                     if (node.data('acknowledged')) {
                         node.data('acknowledged', false);
@@ -424,26 +308,11 @@ export function initMap(id) {
                     groupStatusChanged = true;
                     const oldStatus = node.data('status');
                     node.data({ status: item.status, acknowledged: nextAck });
-                    // Остановить старую пульсацию, если была
-                    if (typeof removePulsingNode === 'function') {
-                        removePulsingNode(cy, node);
-                    }
-                    // Запустить новую пульсацию для down/partial
-                    if (item.status === 'down') {
-                        if (typeof addPulsingNode === 'function') {
-                            addPulsingNode(cy, node, 'down');
-                        }
-                    } else if (item.status === 'partial') {
-                        if (typeof addPulsingNode === 'function') {
-                            addPulsingNode(cy, node, 'partial');
-                        }
-                    }
-                    // Обновить счётчик проблемных устройств в сайдбаре
-                    if (typeof updateSidebarCounter === 'function') {
-                        const wasAlarm = !oldAck && ['down', 'partial'].includes(oldStatus);
-                        const isAlarm = !nextAck && ['down', 'partial'].includes(item.status);
-                        if (wasAlarm !== isAlarm) updateSidebarCounter(mapId, isAlarm);
-                    }
+                    removePulsingNode(cy, node);
+                    if (['down', 'partial'].includes(item.status)) addPulsingNode(cy, node, item.status);
+                    const wasAlarm = !oldAck && ['down', 'partial'].includes(oldStatus);
+                    const isAlarm = !nextAck && ['down', 'partial'].includes(item.status);
+                    if (wasAlarm !== isAlarm) updateSidebarCounter(mapId, isAlarm);
                 }
             });
         });
@@ -451,35 +320,34 @@ export function initMap(id) {
         refreshNodeZoomEmphasis(changedNodes);
         if (groupStatusChanged) refreshAllCollapsedStatuses();
         if (changedNodes.size && getStatusFilter() !== 'all') applyMapVisibility();
-    });
+    }
 
     // ─── Точечные события ─────────────────────────────────────────────────────────
 
     // Создание устройства
-    onMapEvent(window.socket, mapId, 'device_created', (data) => {
+    onMapEvent('device_created', (data) => {
         cy.batch(() => {
             _addDeviceToGraph(data.device);
         });
     });
 
     // Обновление устройства
-    onMapEvent(window.socket, mapId, 'device_updated', (data) => {
+    onMapEvent('device_updated', (data) => {
         _updateDevice(data.device);
     });
 
     // Удаление устройства
-    onMapEvent(window.socket, mapId, 'device_deleted', (data) => {
+    onMapEvent('device_deleted', (data) => {
         _removeDeviceFromGraph(data.device_id);
     });
 
     // Изменение позиции устройства
-    onMapEvent(window.socket, mapId, 'device_position_updated', (data) => {
+    onMapEvent('device_position_updated', (data) => {
         updateDevicePositionInGraph(data.device_id, data.x, data.y);
     });
 
     // Массовое изменение позиций
-    onMapEvent(window.socket, mapId, 'bulk_position_updated', (data) => {
-        if (isLocalOperation(data.operation_id)) return;
+    onMapEvent('bulk_position_updated', (data) => {
         if (Array.isArray(data.positions)) {
             cy.batch(() => {
                 for (const route of data.route_updates || []) {
@@ -493,15 +361,11 @@ export function initMap(id) {
 
         // Совместимость с сервером старой версии: у него в событии есть
         // только ID, поэтому перечитываем состояние карты целиком.
-        if (typeof window.withViewportRestore === 'function') {
-            window.withViewportRestore(() => window.reloadMapElements(true));
-        } else {
-            window.reloadMapElements(true);
-        }
+        scheduleResync(reloadCurrentMap);
     });
 
     // Создание связи
-    onMapEvent(window.socket, mapId, 'link_created', (data) => {
+    onMapEvent('link_created', (data) => {
         cy.batch(() => {
             addLinkToGraph(data.link);
         });
@@ -509,44 +373,44 @@ export function initMap(id) {
     });
 
     // Обновление связи
-    onMapEvent(window.socket, mapId, 'link_updated', (data) => {
+    onMapEvent('link_updated', (data) => {
         updateLinkInGraph(data.link);
         refreshCollapsedLinkStates(cy);
         if (typeof window.updateEdgeCurves === 'function') window.updateEdgeCurves();
     });
 
     // Удаление связи
-    onMapEvent(window.socket, mapId, 'link_deleted', (data) => {
+    onMapEvent('link_deleted', (data) => {
         _removeLinkFromGraph(`link_${data.link_id}`);
         if (typeof window.updateEdgeCurves === 'function') window.updateEdgeCurves();
     });
 
     // Создание группы
-    onMapEvent(window.socket, mapId, 'group_created', (data) => {
+    onMapEvent('group_created', (data) => {
         cy.batch(() => {
             addGroupToGraph(data.group);
         });
     });
 
     // Обновление группы
-    onMapEvent(window.socket, mapId, 'group_updated', (data) => {
+    onMapEvent('group_updated', (data) => {
         updateGroupInGraph(data.group);
     });
 
     // Удаление группы
-    onMapEvent(window.socket, mapId, 'group_deleted', (data) => {
+    onMapEvent('group_deleted', (data) => {
         removeGroupFromGraph(data.group_id);
     });
 
     // Создание фигуры
-    onMapEvent(window.socket, mapId, 'shape_created', (data) => {
+    onMapEvent('shape_created', (data) => {
         cy.batch(() => {
             _addShapeToGraph(data.shape);
         });
     });
 
     // Обновление фигуры
-    onMapEvent(window.socket, mapId, 'shape_updated', (data) => {
+    onMapEvent('shape_updated', (data) => {
         const shape = data.shape;
         const node = cy.getElementById(`shape_${shape.id}`);
         if (node.length) {
@@ -568,33 +432,16 @@ export function initMap(id) {
     });
 
     // Удаление фигуры
-    onMapEvent(window.socket, mapId, 'shape_deleted', (data) => {
+    onMapEvent('shape_deleted', (data) => {
         _removeShapeFromGraph(data.shape_id);
     });
 
     // Полная перезагрузка карты (крупные изменения: импорт, массовое редактирование)
-    listenSocket('map_updated', (data) => {
-        if (Number(data.map_id) !== mapId) return;
-        if (data.bulk_device_edit) {
-            if (!isLocalOperation(data.operation_id)) {
-                scheduleResync(() => window.withViewportRestore(() => window.reloadMapElements(true)));
-            }
-            return;
-        }
-        if (isSelfUpdating()) {
-            console.log('⏭️ Skipping map reload (self change, pending:', getPendingCount(), ')');
-            return;
-        }
-        window.withViewportRestore(() => window.reloadMapElements(true));
-    });
+    onMapEvent('map_updated', () => scheduleResync(reloadCurrentMap));
 }
 
-window.setSkipNextMapUpdate = () => {
-    beginSelfUpdate();
-};
-window.clearSkipNextMapUpdate = () => {
-    endSelfUpdate();
-};
+window.setSkipNextMapUpdate = beginSelfUpdate;
+window.clearSkipNextMapUpdate = endSelfUpdate;
 window.zoomIn = () => {
     const cy = window.cy;
     if (cy) withTemporaryPanning(cy, () => {

@@ -306,10 +306,7 @@ function persistDrag(cy, moved, target, original, prepareState) {
         try {
             const writes = shapePositions.map(({ id, x, y }) => putPosition(`/api/shape/${id}`, { x, y }));
             const deviceWriteIndex = writes.length;
-            if (positions.length === 1 && !group) {
-                const { id, x, y } = positions[0];
-                writes.push(putPosition(`/api/device/${id}/position`, { x, y }));
-            } else if (positions.length) {
+            if (positions.length) {
                 const operationId = window.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2);
                 rememberLocalOperation(operationId);
                 writes.push(putPosition('/api/devices/positions', { positions, operation_id: operationId }));

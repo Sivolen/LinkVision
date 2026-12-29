@@ -2,22 +2,26 @@
 // Заменяет булевый skipNextMapUpdate на надёжный счётчик
 
 let pendingSelfUpdates = 0;
+export let mapRevision = 0;
+
+export function markMapChanged() {
+    mapRevision++;
+}
+
 const localOperationIds = new Set();
 
 export function beginSelfUpdate() {
+    markMapChanged();
     pendingSelfUpdates++;
 }
 
 export function endSelfUpdate() {
+    markMapChanged();
     pendingSelfUpdates = Math.max(0, pendingSelfUpdates - 1);
 }
 
 export function isSelfUpdating() {
     return pendingSelfUpdates > 0;
-}
-
-export function getPendingCount() {
-    return pendingSelfUpdates;
 }
 
 // Keep a short-lived record so the initiating tab can ignore its own

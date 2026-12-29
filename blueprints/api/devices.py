@@ -493,6 +493,15 @@ def delete_device(device_id):
         return jsonify({"error": "Internal server error"}), 500
 
 
+def _coordinates(item):
+    if not isinstance(item, dict) or any(isinstance(item[k], bool) for k in ("x", "y")):
+        raise ValueError("Invalid coordinates")
+    x, y = float(item["x"]), float(item["y"])
+    if not math.isfinite(x) or not math.isfinite(y):
+        raise ValueError("Invalid coordinates")
+    return x, y
+
+
 @devices_bp.route("/device/<int:device_id>/position", methods=["PUT"])
 @login_required
 @require_device_edit
@@ -502,13 +511,14 @@ def update_position(device_id):
     if not device:
         return jsonify({"error": "Device not found"}), 404
 
-    data = request.json
-    if "x" not in data or "y" not in data:
-        return jsonify({"error": "x and y are required"}), 400
+    try:
+        x, y = _coordinates(request.get_json(silent=True))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return jsonify(error="Finite x and y are required"), 400
 
     try:
-        device_service.update_device_position(device_id, data["x"], data["y"])
-        notify_device_position_updated(device.map_id, device_id, data["x"], data["y"])
+        device_service.update_device_position(device_id, x, y)
+        notify_device_position_updated(device.map_id, device_id, x, y)
         return jsonify({"status": "ok"})
     except Exception:
         api_logger.exception("Error updating position")
@@ -622,6 +632,8 @@ def update_devices_positions():
     if isinstance(payload, dict):
         data = payload.get("positions")
         operation_id = payload.get("operation_id")
+        if operation_id is not None and (not isinstance(operation_id, str) or len(operation_id) > 64):
+            return jsonify(error="Invalid operation ID"), 400
     else:
         data = payload
     routes = payload.get("routes", []) if isinstance(payload, dict) else []
@@ -644,19 +656,13 @@ def update_devices_positions():
             ):
                 raise ValueError("Invalid device id")
             device_id = int(raw_device_id)
-            x = float(item["x"])
-            y = float(item["y"])
+            x, y = _coordinates(item)
         except (KeyError, TypeError, ValueError, OverflowError):
             return (
                 jsonify({"error": "Each update must contain numeric id, x and y"}),
                 400,
             )
-        if (
-            device_id <= 0
-            or device_id in seen_ids
-            or not math.isfinite(x)
-            or not math.isfinite(y)
-        ):
+        if device_id <= 0 or device_id in seen_ids:
             return jsonify({"error": "Invalid or duplicate device position"}), 400
         seen_ids.add(device_id)
         if "unplaced" in item and type(item["unplaced"]) is not bool:

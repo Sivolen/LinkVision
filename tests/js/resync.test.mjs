@@ -4,6 +4,8 @@
  * Запуск: npm run test:js
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 // Заглушки браузерного окружения.
 const listeners = new Map();
@@ -36,6 +38,46 @@ function makeCy(selectedIds = []) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log(`ok - ${name}`); };
+
+await test('одиночные и пакетные статусы переживают запоздавший снимок карты', () => {
+    const source = name => readFileSync(new URL(`../../static/js/src/map/${name}.js`, import.meta.url), 'utf8');
+    const index = source('index'), elements = source('elements');
+    const values = { monitoring_enabled: 'true', status: 'up' };
+    const node = {
+        length: 1,
+        data(key, value) {
+            if (typeof key === 'object') Object.assign(values, key);
+            else if (value !== undefined) values[key] = value;
+            else return values[key];
+        },
+    };
+    const handlers = {};
+    const noop = () => {};
+    // Execute the production listeners without loading the Cytoscape renderer.
+    const replay = runInNewContext(
+        elements.slice(elements.indexOf('let liveStatuses'), elements.indexOf('let loadSeq')).replace('export ', '') +
+        index.slice(index.indexOf('function writeChangedData'), index.indexOf("onMapEvent('device_created'")) +
+        `liveStatuses = {items: new Map()};
+         () => { const pending = liveStatuses; liveStatuses = null; pending.apply([...pending.items.values()]); }`,
+        {
+            cy: { batch: fn => fn(), getElementById: () => node }, mapId: 1,
+            listenSocket: (event, fn) => { handlers[event] = fn; },
+            updateSidebarCounter: noop, refreshNodeZoomEmphasis: noop, refreshAllCollapsedStatuses: noop,
+            removePulsingNode: noop, addPulsingNode: noop, updateQualityMeasurements: noop,
+            getStatusFilter: () => 'all',
+        }
+    );
+    handlers.device_status({ id: 1, status: 'down' });
+    handlers.device_status({ id: 1, status: 'up', quality_status: 'good' });
+    assert.equal(values.status, 'up');
+    assert.equal(values.quality_status, 'good');
+    handlers.device_status_batch([{ id: 1, status: 'partial' }]);
+    Object.assign(values, { status: 'down', quality_status: 'bad', acknowledged: true });
+    replay();
+    assert.equal(values.status, 'partial');
+    assert.equal(values.acknowledged, false);
+    assert.equal(values.quality_status, 'good');
+});
 
 await test('свободный пользователь: перезагрузка выполняется сразу', () => {
     const cy = makeCy();

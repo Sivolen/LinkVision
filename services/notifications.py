@@ -23,6 +23,7 @@ except ImportError:
     _native_threading = threading
 _batch_signal_lock = _native_threading.Lock()
 _batch_signals = OrderedDict()
+_QUEUE_LIMIT = 4096
 
 
 def start_event_dispatcher(app):
@@ -33,6 +34,7 @@ def start_event_dispatcher(app):
         "owner": _native_threading.get_ident(),
         "lock": _native_threading.Lock(),
         "queue": deque(),
+        "resync": set(),
         "stop": _native_threading.Event(),
     }
     app.extensions["socket_event_dispatcher"] = state
@@ -43,6 +45,10 @@ def start_event_dispatcher(app):
             with state["lock"]:
                 for _ in range(min(100, len(state["queue"]))):
                     batch.append(state["queue"].popleft())
+                # Recover after older queued deltas, even under sustained load.
+                while state["resync"] and len(state["queue"]) < _QUEUE_LIMIT:
+                    map_id = state["resync"].pop()
+                    state["queue"].append(("map_updated", {"map_id": map_id}, {"room": f"map_{map_id}"}))
             for event, payload, options in batch:
                 try:
                     socketio.emit(event, payload, **options)
@@ -65,7 +71,12 @@ def emit_background(event, payload, **options):
     )
     if state and _native_threading.get_ident() != state["owner"]:
         with state["lock"]:
-            if len(state["queue"]) >= 4096:
+            if len(state["queue"]) >= _QUEUE_LIMIT:
+                map_id = payload.get("map_id")
+                if map_id is not None and options.get("room") == f"map_{map_id}":
+                    if map_id in state["resync"]:
+                        return
+                    state["resync"].add(map_id)
                 app_logger.error("Socket notification queue full event=%s", event)
                 return
             state["queue"].append((event, payload, options))

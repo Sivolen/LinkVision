@@ -7,7 +7,6 @@ import { showToast } from '../utils/toast.js';
 import { t } from '../i18n/i18n.js';
 import { reloadMapWithViewportRestore } from './mapIntegration.js';
 import { http } from '../utils/http.js';
-import { beginSelfUpdate, endSelfUpdate } from '../utils/state.js';
 import { parseRawId } from '../map/ids.js';
 import { initColorPicker as initSharedColorPicker } from './colorPicker.js';
 
@@ -239,7 +238,7 @@ export async function saveShape() {
     if (btnLoader) btnLoader.classList.remove('d-none');
     if (saveBtn) saveBtn.disabled = true;
 
-    beginSelfUpdate();
+    window.setSkipNextMapUpdate?.();
 
     try {
         const result = await (method === 'POST' ? http.post : http.put)(url, data);
@@ -302,7 +301,7 @@ export async function saveShape() {
         if (btnText) btnText.classList.remove('d-none');
         if (btnLoader) btnLoader.classList.add('d-none');
         if (saveBtn) saveBtn.disabled = false;
-        endSelfUpdate();
+        window.clearSkipNextMapUpdate?.();
     }
 }
 
@@ -311,7 +310,7 @@ export async function saveShape() {
  */
 export async function deleteShape(shapeId, isMapLink = false) {
     window.confirmAction(t(isMapLink ? 'mapPortal.delete' : 'modal.shape.deleteTitle'), t('common.areYouSure'), async () => {
-        beginSelfUpdate();
+        window.setSkipNextMapUpdate?.();
 
         try {
             await http.del(`/api/shape/${shapeId}`);
@@ -330,7 +329,7 @@ export async function deleteShape(shapeId, isMapLink = false) {
             Logger.error('Ошибка удаления фигуры:', err);
             showToast(t('toast.errorTitle'), err.message || t(isMapLink ? 'mapPortal.deleteFail' : 'modal.shape.deleteFail'), 'error');
         } finally {
-            endSelfUpdate();
+            window.clearSkipNextMapUpdate?.();
         }
     });
 }

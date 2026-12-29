@@ -957,6 +957,7 @@ let wasDisconnected = false;
 
             const reader = new FileReader();
             reader.onload = async function(ev) {
+                window.setSkipNextMapUpdate();
                 try {
                     // JSON files exported by some editors/older versions may start
                     // with an UTF-8 BOM. JSON.parse() rejects it, so remove it first.
@@ -979,7 +980,6 @@ let wasDisconnected = false;
                     // create a new map; the backend also supports an unknown ID.
                     delete data.id;
 
-                    window.setSkipNextMapUpdate();
                     const response = await fetch('/api/map/import', {
                         method: 'POST',
                         headers: {
@@ -1412,15 +1412,6 @@ let wasDisconnected = false;
                     manualReconnectTimer = null;
                 }
                 checkServerVersion();
-                if (window.currentMapId) {
-                    window.socket.emit('join_room', `map_${window.currentMapId}`);
-                    // `connect` fires both on the initial connection and after a
-                    // reconnect. Always request a fresh status snapshot here so
-                    // we do not depend on a separate Socket.IO `reconnect` event.
-                    // This also makes the recovery path deterministic when the
-                    // client library changes its manager/socket event ordering.
-                    window.socket.emit('request_status', { map_id: window.currentMapId });
-                }
                 updateBackendStatus(true);
                 if (wasDisconnected) {
                     const now = Date.now();
