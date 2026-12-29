@@ -296,6 +296,36 @@ await (async () => {
     passed++; console.log('ok - близкие устройства: видны IP и порты, сдвиг обратим');
 }
 
+{
+    const container = new El('div'), cy = makeCy(container);
+    const dispose = initDeviceLabels(cy);
+    let style;
+    const group = {
+        data: () => false, removed: () => false, ancestors: () => [],
+        children: () => ({ boundingBox: () => ({ x1: -30, x2: 30, y1: -30, y2: 190, w: 60, h: 220 }) }),
+        style: values => { style = values; }, removeStyle: () => { style = null; },
+    };
+    const column = [0, 80, 160].map((y, i) => {
+        const node = makeNode(String(i), { name: 'switch', ip: '10.0.0.1', iconUrl: '/i.png' }, { x: 0, y });
+        node.parent = () => [group];
+        cy.add(node);
+        return node;
+    });
+    runFrames(); await sleep(200);
+    assert.equal(cards(container)[1].style.transform, 'translate(-84px, 60px)');
+    assert.equal(style['min-width-bias-left'], 104);
+    assert.equal(style['min-height-bias-bottom'], 44);
+    assert.equal(style['min-height-bias-top'], 44);
+    assert.deepEqual(column.map(n => n.position().x), [0, 0, 0]);
+    cy.drop(column[1]); runFrames(); await sleep(200);
+    assert.equal(style['min-width'], 100);
+    column[0]._visible = column[2]._visible = false;
+    syncDeviceLabelVisibility(); runFrames(); await sleep(200);
+    assert.equal(style, null);
+    dispose();
+    passed++; console.log('ok - плотная колонка: боковая подпись, границы и сворачивание группы');
+}
+
 test('нет слушателя style: смена стиля узла не читает видимость и не будит слой', () => {
     const container = new El('div'); const cy = makeCy(container);
     const dispose = initDeviceLabels(cy);

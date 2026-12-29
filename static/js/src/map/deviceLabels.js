@@ -98,6 +98,7 @@ export function initDeviceLabels(cy) {
 
     const cards = new Map();        // id узла -> card
     const edgeLabels = new WeakMap();
+    const fittedGroups = new Map();
     const dirty = new Set();        // id узлов, требующих пересчёта
     let viewportDirty = true;
     let layerTransform = '';
@@ -146,6 +147,11 @@ export function initDeviceLabels(cy) {
             return false;
         }
         let changed = false;
+        const group = node.parent?.()[0];
+        if (group !== card.group) {
+            card.group = group;
+            changed = true;
+        }
         const visible = node.visible();
         if (card.hidden !== !visible) {
             card.hidden = !visible;
@@ -310,6 +316,32 @@ export function initDeviceLabels(cy) {
         return { l: left, r: left + card.w, t: top, b: top + card.h };
     }
 
+    // Compound bounds omit HTML cards. Extend only the sides that need room.
+    function fitGroups(bounds) {
+        for (const group of fittedGroups.keys()) {
+            if (bounds.has(group)) continue;
+            if (!group.removed()) group.removeStyle('min-width min-height min-width-bias-left min-width-bias-right min-height-bias-top min-height-bias-bottom');
+            fittedGroups.delete(group);
+        }
+        const groups = [...bounds.keys()].sort((a, b) => b.ancestors().length - a.ancestors().length);
+        for (const group of groups) {
+            const box = group.children().boundingBox({ includeLabels: false, includeOverlays: false, useCache: false });
+            const labels = bounds.get(group);
+            const left = Math.max(0, box.x1 - labels.l), right = Math.max(0, labels.r - box.x2);
+            const top = Math.max(0, box.y1 - labels.t), bottom = Math.max(0, labels.b - box.y2);
+            const style = {
+                'min-width': Math.max(80, box.w + left + right),
+                'min-height': Math.max(60, box.h + top + bottom),
+                'min-width-bias-left': left, 'min-width-bias-right': right,
+                'min-height-bias-top': top, 'min-height-bias-bottom': bottom,
+            };
+            const signature = Object.values(style).join(',');
+            if (fittedGroups.get(group) === signature) continue;
+            group.style(style);
+            fittedGroups.set(group, signature);
+        }
+    }
+
     function layoutLabels() {
         layoutTimer = 0;
         if (!usable() || isMapCovered(cy)) return;
@@ -386,6 +418,7 @@ export function initDeviceLabels(cy) {
             return rectangles;
         }
 
+        const bounds = new Map();
         for (const card of sized) {
             let best = rectFor(card, 0, 0);
             let dx = 0;
@@ -397,7 +430,13 @@ export function initDeviceLabels(cy) {
                 let bestCost = cost(best);
                 const above = -(card.iconHeight + 2 * LABEL_GAP + card.h);
                 const side = Math.min(30, Math.max(12, card.w / 4));
-                for (const [x, y] of [[0, above], [-side, 0], [side, 0], [-side, above], [side, above]]) {
+                const beside = (card.iconWidth + card.w) / 2 + LABEL_GAP;
+                const mid = above / 2;
+                const candidates = [[0, above], [-side, 0], [side, 0], [-side, above], [side, above]];
+                for (const x of [-beside, beside]) {
+                    candidates.push([x, mid], [x, mid - card.h / 2], [x, mid + card.h / 2], [x, 0], [x, above]);
+                }
+                for (const [x, y] of candidates) {
                     const candidate = rectFor(card, x, y);
                     const candidateCost = cost(candidate);
                     if (candidateCost >= bestCost) continue;
@@ -409,9 +448,17 @@ export function initDeviceLabels(cy) {
                 }
             }
             // Even when every candidate overlaps, keep the same card and both fields.
-            occupy({ ...best, r: best.r + LABEL_PAD, b: best.b + LABEL_PAD });
+            if (card.group && !card.group.data('collapsed')) {
+                const box = bounds.get(card.group) || best;
+                bounds.set(card.group, {
+                    l: Math.min(box.l, best.l), r: Math.max(box.r, best.r),
+                    t: Math.min(box.t, best.t), b: Math.max(box.b, best.b),
+                });
+            }
+            occupy({ l: best.l - LABEL_PAD, r: best.r + LABEL_PAD, t: best.t - LABEL_PAD, b: best.b + LABEL_PAD });
             placeCard(card, dx, dy);
         }
+        fitGroups(bounds);
     }
 
     function schedule() {
@@ -544,6 +591,7 @@ export function initDeviceLabels(cy) {
         // Нативные подписи возвращаем только живому графу: иначе узлы остались бы
         // без текста; на умирающем графе стили не трогаем.
         if (!destroying && isCyAlive(cy)) {
+            fitGroups(new Map());
             cy.nodes(`.${NATIVE_LABEL_OFF_CLASS}`).removeClass(NATIVE_LABEL_OFF_CLASS);
         }
         cards.clear();
