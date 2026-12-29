@@ -44,12 +44,14 @@ export function utilizationView(endpoints, metrics, thresholds, now = Date.now()
         sides};
 }
 
-export function initLinkUtilization(cy,mapId) {
+export function initLinkUtilization(cy,mapId,analysis) {
     const toggle = document.getElementById('linkUtilizationToggle');
     const labels = document.getElementById('linkUtilizationLabels');
     const status = document.getElementById('linkUtilizationStatus');
     if (!toggle || !labels || !status) return () => {};
     let enabled = false;
+    let analyzing = false;
+    const listening = () => enabled || analyzing;
     let disposed = false;
     let requestId = 0;
     let refreshTimer = null;
@@ -143,7 +145,12 @@ export function initLinkUtilization(cy,mapId) {
     }
     const drawDirty = () => {
         drawFrame = null;
-        if (!enabled || disposed || cy.destroyed()) return;
+        if (!listening() || disposed || cy.destroyed()) return;
+        if (analyzing) analysis.changed?.(dirty);
+        if (!enabled) {
+            dirty.clear();
+            return;
+        }
         const changes = [];
         const update = edge => {
             const change = draw(edge);
@@ -162,7 +169,7 @@ export function initLinkUtilization(cy,mapId) {
     };
     const schedule = ids => {
         for (const id of ids) dirty.add(id);
-        if (enabled && dirty.size && drawFrame === null) drawFrame = requestAnimationFrame(drawDirty);
+        if (listening() && dirty.size && drawFrame === null) drawFrame = requestAnimationFrame(drawDirty);
     };
     const redrawAll = () => schedule(cy.edges().map(edge=>edge.id()));
     const expireMetrics = () => {
@@ -181,14 +188,14 @@ export function initLinkUtilization(cy,mapId) {
         }
     };
     const refresh = async () => {
-        if (!enabled || disposed) return;
+        if (!listening() || disposed) return;
         const token = ++requestId;
         try {
             setStatus(text('Загрузка показаний…','Loading metrics…'));
             const response = await fetch(`/api/map/${mapId}/snmp`);
             if (!response.ok) throw new Error();
             const snapshot = await response.json();
-            if (disposed || !enabled || token!==requestId) return;
+            if (disposed || !listening() || token!==requestId) return;
             links.clear(); byInterface.clear();
             for (const link of snapshot.links) {
                 links.set(String(link.id),link.endpoints);
@@ -212,7 +219,7 @@ export function initLinkUtilization(cy,mapId) {
         }
     };
     const update = payload => {
-        if (!enabled || Number(payload.map_id)!==Number(mapId)) return;
+        if (!listening() || Number(payload.map_id)!==Number(mapId)) return;
         const affected = new Set();
         for (const item of payload.interfaces || []) {
             const old = metrics.get(item.interface_id);
@@ -225,9 +232,37 @@ export function initLinkUtilization(cy,mapId) {
     };
     const queueRefresh = () => {
         clearTimeout(refreshTimer);
-        if (enabled) refreshTimer=setTimeout(refresh,100);
+        if (listening()) refreshTimer=setTimeout(refresh,100);
     };
     const onBindings = payload => { if (Number(payload.map_id) === Number(mapId)) queueRefresh(); };
+    const monitor = () => {
+        if (listening()) {
+            staleTimer=setInterval(expireMetrics,5000);
+            return refresh();
+        }
+        ++requestId;
+        clearInterval(staleTimer);
+        clearTimeout(refreshTimer);
+        metrics.clear();
+        expirations.clear();
+        links.clear();
+        byInterface.clear();
+        dirty.clear();
+    };
+    if (analysis) {
+        analysis.open = () => {
+            analyzing = true;
+            if (!enabled) return monitor();
+        };
+        analysis.close = () => {
+            analyzing = false;
+            if (!enabled) monitor();
+        };
+        analysis.read = id => {
+            const bindings = links.get(id.replace(/^link_/, ''));
+            return {bindings, sides:utilizationView(bindings,metrics,thresholds)?.sides};
+        };
+    }
     const setEnabled = (value,persist=true) => {
         const changed=enabled!==value;
         enabled=value;
@@ -237,14 +272,10 @@ export function initLinkUtilization(cy,mapId) {
         if(persist)remember();
         if(!changed)return;
         setStatus('');
-        if(enabled){
-            refresh();
-            staleTimer=setInterval(expireMetrics,5000);
-        }else{
-            ++requestId;
-            clearInterval(staleTimer);clearTimeout(refreshTimer);
+        if (!analyzing) monitor();
+        if (enabled && analyzing) redrawAll();
+        if (!enabled) {
             hideTooltip();
-            metrics.clear();expirations.clear();links.clear();byInterface.clear();dirty.clear();
             cy.batch(()=>cy.edges().forEach(draw));
             cy.emit('snmp:display-changed');
         }
@@ -313,6 +344,7 @@ export function initLinkUtilization(cy,mapId) {
     socket?.on('connect',queueRefresh);
     setEnabled(saved.enabled===true,false);
     return () => {
+        analyzing=false;
         if (enabled) setEnabled(false,false);
         disposed=true;
         ++requestId;

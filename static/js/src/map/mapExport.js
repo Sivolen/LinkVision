@@ -96,6 +96,10 @@ export function initMapExport(cy) {
             await document.fonts.ready;
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             if (stale()) return;
+            if (full && dialog.querySelector('[data-path-export]:not(:checked)')) {
+                const resume = cy.scratch('_pathExport')?.();
+                if (resume) restore = resume;
+            }
             const visible = cy.elements(':visible');
             if (!visible.length) throw new Error('export-empty');
             if (visible.nodes().some(node => node.backgrounding())) throw new Error('export-icons');
@@ -184,6 +188,10 @@ export function initMapExport(cy) {
                     : error.message === 'export-icons' ? text.icons : text.error;
             if (generateButton) generateButton.disabled = false;
         } finally {
+            if (full && !disposed && !stale()) {
+                restore?.();
+                restore=null;
+            }
             if (canvas) canvas.width = canvas.height = 0;
         }
     }
@@ -199,6 +207,7 @@ export function initMapExport(cy) {
         create.dataset.generate = 'true';
         create.onclick = () => generate(true, null, Number(select.value), ui);
         ui.actions.prepend(select, create);
+        cy.scratch('_pathExport')?.(ui.actions);
     }
     function area() {
         if (overlay) { release(); return; }

@@ -385,6 +385,7 @@ export function initDeviceInspector(cy) {
         }
     };
     const show = (event, tab = 'overview', explicit = false) => {
+        if (!explicit && cy.scratch('_pathPicking')) return;
         const node = event.target;
         const pointer = event.originalEvent;
         if (

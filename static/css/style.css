@@ -23,6 +23,65 @@ LinkVision - Современный дизайн (финальная верси�
 .link-route-panel :is(button, select):focus-visible, .link-route-handle:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 3px; }
 .link-route-handle { position: absolute; width: 24px; height: 24px; transform: translate(-50%, -50%); border: 2px solid var(--accent-color); border-radius: 50%; color: var(--text-primary); background: var(--bg-secondary); cursor: move; touch-action: none; font-size: 11px; }
 .link-route-handle.active { outline: 3px solid color-mix(in srgb, var(--accent-color) 35%, transparent); }
+.lv-path {
+  position: absolute;
+  z-index: 32;
+  inset: 14px 14px auto auto;
+  width: min(390px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: var(--card-shadow);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: default;
+  scrollbar-width: thin;
+}
+.lv-path [hidden] { display:none !important; }
+.lv-path header, .lv-path .pa-actions { display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
+.lv-path header { justify-content:space-between; font-size:17px; }
+.lv-path header button { font-size:22px; border:none; padding:0 6px; background:transparent; }
+.lv-path p, .lv-path small, .lv-path [data-info] { display:block; color:var(--text-secondary); font-size:12px; margin:5px 0 10px; }
+.lv-path :is(input,button,select) { font:inherit; color:inherit; accent-color:var(--accent-color); }
+.lv-path :is(input:not([type=checkbox]),button,select) { padding:6px 9px; min-width:0; border-radius:7px; background-color:var(--bg-primary); border:1px solid var(--border-color); }
+.lv-path :is(select,input:not([type=checkbox])) { display:block; width:100%; margin-top:3px; font-weight:400; }
+.lv-path select { padding-right:25px; }
+.lv-path .pa-actions select { width:auto; }
+.lv-path :is(button,summary):hover { border-color:var(--accent-color); color:var(--accent-color); }
+.lv-path button:disabled { opacity:.5; }
+.lv-path button.pa-primary { background:var(--accent-color); color:white; font-weight:600; flex:1; }
+.lv-path label { display:block; min-width:0; font-size:12px; font-weight:600; margin:4px 0; }
+.lv-path .pa-check { font-weight:400; display:flex; align-items:center; gap:5px; }
+.lv-path .pa-ends,.lv-path .pa-modes,.lv-path .pa-pair,.lv-path .pa-metrics { display:grid; align-items:end; gap:8px; }
+.lv-path .pa-ends { grid-template-columns:1fr 34px 1fr; }
+.lv-path .pa-ends button { margin-bottom:4px; }
+.lv-path .pa-modes { grid-template-columns:1fr 74px; }
+.lv-path .pa-metrics,.lv-path .pa-pair { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.lv-path .pa-actions { margin:8px 0; }
+.lv-path summary,.lv-path .pa-title { font-weight:600; cursor:pointer; color:var(--accent-color); }
+.lv-path article { padding:5px 12px 9px; margin:10px 0; border:1px solid var(--border-color); border-left:4px solid var(--route); border-radius:10px; }
+.lv-path article.pa-active { background:color-mix(in srgb,var(--route) 6%,var(--bg-secondary)); }
+.lv-path .pa-title, .lv-path .pa-object { text-align:left; border:none; background:transparent; padding:3px; overflow-wrap:anywhere; }
+.lv-path .pa-object { display:block; font-weight:600; }
+.lv-path .pa-link { margin-left:8px; border-left:2px dashed var(--route); border-radius:0; padding-left:9px; font-weight:400; }
+.lv-path .pa-metrics span { font-size:11px; color:var(--text-secondary); }
+.lv-path .pa-metrics strong { display:block; color:var(--text-primary); font-size:13px; }
+.lv-path [role=status],.lv-path .pa-warning,.lv-path [data-hidden] { color:var(--text-primary); border-left:3px solid #ea580c; padding-left:9px; }
+.lv-path [role=status]:empty { display:none; }
+.lv-path [data-compare] { overflow:auto; max-height:320px; }
+.lv-path td { min-width:94px; }
+.lv-path .pa-link small { margin:3px 0; }
+.lv-path :is(button,select,input):focus-visible { outline:2px solid var(--accent-color); outline-offset:2px; }
+@media (max-width:700px) {
+  .lv-path { inset:auto 6px 6px; width:calc(100% - 12px); max-height:54%; padding:12px; }
+}
+.lv-path td { padding:5px 8px; font-size:12px; border-bottom:1px solid var(--border-color); vertical-align:top; }
+.lv-path td:first-child { position:sticky; left:0; background:var(--bg-secondary); }
 .map-export-dialog { width: min(900px, 94vw); max-height: 92dvh; padding: 20px; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; }
 .map-export-dialog::backdrop { background: #0008; }
 .map-export-dialog h2 { font-size: 18px; }

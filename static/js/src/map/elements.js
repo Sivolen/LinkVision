@@ -510,6 +510,8 @@ export function removeLinkFromGraph(linkId) {
 function linkPorts(data) {
     const [source, target] = data.label?.split('↔') || [];
     return {
+        noSourcePort: !data.source_interface,
+        noTargetPort: !data.target_interface,
         srcIface: data.source_interface || source?.trim() || 'eth0',
         tgtIface: data.target_interface || target?.trim() || 'eth0',
     };
@@ -544,6 +546,7 @@ export function addLinkToGraph(linkData) {
                 target: tgtId,
                 label: linkData.label || ports.srcIface + ' ↔ ' + ports.tgtIface,
                 link_type: linkData.link_type,
+                layout_speed_bps: linkData.layout_speed_bps,
                 color: linkData.line_color || '#6c757d',
                 width: linkData.line_width || 2,
                 style: linkData.line_style || 'solid',
@@ -570,10 +573,13 @@ export function updateLinkInGraph(linkData) {
     if (!edge.length) return;
 
     const ports = {};
+    if (Object.hasOwn(linkData, 'source_interface')) ports.noSourcePort = !linkData.source_interface;
+    if (Object.hasOwn(linkData, 'target_interface')) ports.noTargetPort = !linkData.target_interface;
     if (Object.hasOwn(linkData, 'source_interface')) ports.srcIface = linkData.source_interface;
     if (Object.hasOwn(linkData, 'target_interface')) ports.tgtIface = linkData.target_interface;
     edge.data({
         ...ports,
+        ...(Object.hasOwn(linkData, 'layout_speed_bps') ? { layout_speed_bps: linkData.layout_speed_bps } : {}),
         ...(Object.hasOwn(linkData, 'link_type') ? { link_type: linkData.link_type } : {}),
         color: linkData.line_color || edge.data('color'),
         width: linkData.line_width || edge.data('width'),

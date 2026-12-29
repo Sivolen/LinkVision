@@ -1,4 +1,5 @@
 import { initNetworkDiscovery } from './networkDiscovery.js';
+import { initPaths } from './pathAnalysis/controller.js';
 import { initLinkUtilization } from './linkUtilization.js';
 import { initNeighborDiscovery } from './neighborDiscovery.js';
 import { initSnmpBatch } from './snmpBatch.js';
@@ -177,7 +178,9 @@ export function initMap(mapId) {
     registerMapCleanup(initMapSummary(cy));
     registerMapCleanup(initPortalStatuses(cy, mapId, window.socket));
     registerMapCleanup(initDeviceInspector(cy));
-    registerMapCleanup(initLinkUtilization(cy, mapId));
+    const pathMetrics = {};
+    registerMapCleanup(initLinkUtilization(cy, mapId, pathMetrics));
+    registerMapCleanup(initPaths(cy, pathMetrics));
     registerMapCleanup(initNeighborDiscovery(mapId));
     registerMapCleanup(initNetworkDiscovery(cy, Number(mapId)));
     registerMapCleanup(initSnmpBatch(cy,mapId));

@@ -678,6 +678,7 @@ export function initInteractions(cy, prepareState) {
                 if (typeof window.deleteDevice === 'function') window.deleteDevice(deviceId);
             }}
         ];
+        items.push(...(cy.scratch('_pathMenu')?.(node) || []));
         if (deviceIp && deviceIp.trim()) {
             items.push({ icon: 'fa-copy', label: t('contextMenu.copyIp'), action: () => {
                 if (navigator.clipboard && navigator.clipboard.writeText) {

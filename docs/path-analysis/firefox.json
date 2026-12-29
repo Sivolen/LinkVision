@@ -1,0 +1,1577 @@
+[
+  {
+    "size": 132,
+    "edges": 73,
+    "pair": [
+      "device-011",
+      "device-075"
+    ],
+    "measurements": [
+      {
+        "run": 0,
+        "hops1": {
+          "prep": 0,
+          "transfer": 10,
+          "ms": 3,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 1,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 3,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 5,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 4,
+          "count": 1
+        },
+        "total": 121,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 49.75124378109453,
+        "refresh": 1
+      },
+      {
+        "run": 1,
+        "hops1": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 3,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 15,
+          "ms": 3,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 17,
+          "ms": 3,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 4,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 11,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 10,
+          "ms": 3,
+          "count": 1
+        },
+        "total": 102,
+        "staticFps": 61.34969325153374,
+        "zoomFps": 51.02040816326531,
+        "refresh": 1
+      },
+      {
+        "run": 2,
+        "hops1": {
+          "prep": 0,
+          "transfer": 14,
+          "ms": 3,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 2,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 15,
+          "ms": 3,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 4,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 14,
+          "ms": 5,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 3,
+          "count": 1
+        },
+        "total": 83,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 50.505050505050505,
+        "refresh": 1
+      },
+      {
+        "run": 3,
+        "hops1": {
+          "prep": 3,
+          "transfer": 19,
+          "ms": 2,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 2,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 16,
+          "ms": 3,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 4,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 1,
+          "transfer": 10,
+          "ms": 3,
+          "count": 1
+        },
+        "total": 101,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 50.76142131979695,
+        "refresh": 1
+      },
+      {
+        "run": 4,
+        "hops1": {
+          "prep": 0,
+          "transfer": 15,
+          "ms": 3,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 2,
+          "transfer": 12,
+          "ms": 3,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 3,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 3,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 10,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 3,
+          "count": 1
+        },
+        "total": 106,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 50.505050505050505,
+        "refresh": 0
+      }
+    ]
+  },
+  {
+    "size": 146,
+    "edges": 95,
+    "pair": [
+      "device-020",
+      "device-089"
+    ],
+    "measurements": [
+      {
+        "run": 0,
+        "hops1": {
+          "prep": 0,
+          "transfer": 16,
+          "ms": 2,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 3,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 16,
+          "ms": 2,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 10,
+          "ms": 4,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 10,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 3,
+          "count": 1
+        },
+        "total": 82,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 50.25125628140704,
+        "refresh": 2
+      },
+      {
+        "run": 1,
+        "hops1": {
+          "prep": 3,
+          "transfer": 18,
+          "ms": 2,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 14,
+          "ms": 3,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 14,
+          "ms": 3,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 6,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 0,
+          "transfer": 14,
+          "ms": 5,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 10,
+          "ms": 7,
+          "count": 1
+        },
+        "total": 111,
+        "staticFps": 65.359477124183,
+        "zoomFps": 50.25125628140704,
+        "refresh": 1
+      },
+      {
+        "run": 2,
+        "hops1": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 2,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 5,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 18,
+          "ms": 4,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 3,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 10,
+          "ms": 4,
+          "count": 1
+        },
+        "total": 96,
+        "staticFps": 59.523809523809526,
+        "zoomFps": 50.25125628140704,
+        "refresh": 1
+      },
+      {
+        "run": 3,
+        "hops1": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 3,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 11,
+          "ms": 3,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 4,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 6,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 9,
+          "ms": 3,
+          "count": 1
+        },
+        "total": 83,
+        "staticFps": 60.24096385542169,
+        "zoomFps": 51.02040816326531,
+        "refresh": 1
+      },
+      {
+        "run": 4,
+        "hops1": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 4,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 3,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 4,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 3,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 3,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 10,
+          "ms": 4,
+          "count": 1
+        },
+        "total": 119,
+        "staticFps": 60.24096385542169,
+        "zoomFps": 51.02040816326531,
+        "refresh": 1
+      }
+    ]
+  },
+  {
+    "size": 393,
+    "edges": 477,
+    "pair": [
+      "d350",
+      "d202"
+    ],
+    "measurements": [
+      {
+        "run": 0,
+        "hops1": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 5,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 2,
+          "transfer": 13,
+          "ms": 5,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 11,
+          "ms": 6,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 11,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 7,
+          "count": 1
+        },
+        "node3": {
+          "prep": 4,
+          "transfer": 12,
+          "ms": 6,
+          "count": 1
+        },
+        "total": 102,
+        "staticFps": 59.523809523809526,
+        "zoomFps": 44.052863436123346,
+        "refresh": 2
+      },
+      {
+        "run": 1,
+        "hops1": {
+          "prep": 0,
+          "transfer": 17,
+          "ms": 6,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 18,
+          "ms": 6,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 7,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 14,
+          "ms": 10,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 10,
+          "ms": 8,
+          "count": 1
+        },
+        "node3": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 6,
+          "count": 1
+        },
+        "total": 104,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 46.728971962616825,
+        "refresh": 1
+      },
+      {
+        "run": 2,
+        "hops1": {
+          "prep": 1,
+          "transfer": 27,
+          "ms": 4,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 21,
+          "ms": 5,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 0,
+          "transfer": 12,
+          "ms": 6,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 8,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 15,
+          "ms": 9,
+          "count": 1
+        },
+        "node3": {
+          "prep": 1,
+          "transfer": 14,
+          "ms": 6,
+          "count": 1
+        },
+        "total": 104,
+        "staticFps": 59.523809523809526,
+        "zoomFps": 49.01960784313726,
+        "refresh": 0
+      },
+      {
+        "run": 3,
+        "hops1": {
+          "prep": 0,
+          "transfer": 17,
+          "ms": 4,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 19,
+          "ms": 7,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 6,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 1,
+          "transfer": 11,
+          "ms": 9,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 6,
+          "count": 1
+        },
+        "node3": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 9,
+          "count": 1
+        },
+        "total": 92,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 46.51162790697674,
+        "refresh": 1
+      },
+      {
+        "run": 4,
+        "hops1": {
+          "prep": 1,
+          "transfer": 21,
+          "ms": 4,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 0,
+          "transfer": 13,
+          "ms": 5,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 6,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 0,
+          "transfer": 11,
+          "ms": 10,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 12,
+          "ms": 6,
+          "count": 1
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 16,
+          "ms": 7,
+          "count": 1
+        },
+        "total": 106,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 46.51162790697674,
+        "refresh": 1
+      }
+    ]
+  },
+  {
+    "size": 500,
+    "edges": 1027,
+    "pair": [
+      "d1",
+      "d251"
+    ],
+    "measurements": [
+      {
+        "run": 0,
+        "hops1": {
+          "prep": 1,
+          "transfer": 16,
+          "ms": 5,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 16,
+          "ms": 8,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 14,
+          "ms": 7,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 3,
+          "transfer": 15,
+          "ms": 9,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 10,
+          "count": 2
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 14,
+          "ms": 11,
+          "count": 2
+        },
+        "total": 161,
+        "staticFps": 59.523809523809526,
+        "zoomFps": 27.548209366391184,
+        "refresh": 1
+      },
+      {
+        "run": 1,
+        "hops1": {
+          "prep": 2,
+          "transfer": 44,
+          "ms": 5,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 17,
+          "ms": 8,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 16,
+          "ms": 7,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 1,
+          "transfer": 14,
+          "ms": 9,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 16,
+          "ms": 14,
+          "count": 2
+        },
+        "node3": {
+          "prep": 1,
+          "transfer": 17,
+          "ms": 13,
+          "count": 2
+        },
+        "total": 160,
+        "staticFps": 60.24096385542169,
+        "zoomFps": 28.985507246376812,
+        "refresh": 0
+      },
+      {
+        "run": 2,
+        "hops1": {
+          "prep": 1,
+          "transfer": 36,
+          "ms": 5,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 2,
+          "transfer": 17,
+          "ms": 8,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 23,
+          "ms": 7,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 8,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 15,
+          "ms": 11,
+          "count": 2
+        },
+        "node3": {
+          "prep": 0,
+          "transfer": 19,
+          "ms": 11,
+          "count": 2
+        },
+        "total": 144,
+        "staticFps": 62.11180124223603,
+        "zoomFps": 30.76923076923077,
+        "refresh": 1
+      },
+      {
+        "run": 3,
+        "hops1": {
+          "prep": 0,
+          "transfer": 38,
+          "ms": 6,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 6,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 23,
+          "ms": 7,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 1,
+          "transfer": 13,
+          "ms": 8,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 1,
+          "transfer": 14,
+          "ms": 13,
+          "count": 2
+        },
+        "node3": {
+          "prep": 1,
+          "transfer": 19,
+          "ms": 10,
+          "count": 2
+        },
+        "total": 159,
+        "staticFps": 62.5,
+        "zoomFps": 30.48780487804878,
+        "refresh": 0
+      },
+      {
+        "run": 4,
+        "hops1": {
+          "prep": 1,
+          "transfer": 36,
+          "ms": 7,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 1,
+          "transfer": 14,
+          "ms": 6,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 1,
+          "transfer": 23,
+          "ms": 7,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 1,
+          "transfer": 15,
+          "ms": 9,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 2,
+          "transfer": 17,
+          "ms": 10,
+          "count": 2
+        },
+        "node3": {
+          "prep": 3,
+          "transfer": 20,
+          "ms": 10,
+          "count": 2
+        },
+        "total": 153,
+        "staticFps": 60.60606060606061,
+        "zoomFps": 29.325513196480937,
+        "refresh": 1
+      }
+    ]
+  },
+  {
+    "size": 600,
+    "edges": 1233,
+    "pair": [
+      "d1",
+      "d301"
+    ],
+    "measurements": [
+      {
+        "run": 0,
+        "hops1": {
+          "prep": 2,
+          "transfer": 15,
+          "ms": 4,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 7,
+          "transfer": 15,
+          "ms": 7,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 2,
+          "transfer": 15,
+          "ms": 6,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 5,
+          "transfer": 15,
+          "ms": 9,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 2,
+          "transfer": 21,
+          "ms": 11,
+          "count": 2
+        },
+        "node3": {
+          "prep": 2,
+          "transfer": 14,
+          "ms": 12,
+          "count": 2
+        },
+        "total": 212,
+        "staticFps": 60.97560975609756,
+        "zoomFps": 13.227513227513228,
+        "refresh": 1
+      },
+      {
+        "run": 1,
+        "hops1": {
+          "prep": 3,
+          "transfer": 91,
+          "ms": 9,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 3,
+          "transfer": 36,
+          "ms": 12,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 3,
+          "transfer": 30,
+          "ms": 14,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 3,
+          "transfer": 29,
+          "ms": 30,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 2,
+          "transfer": 37,
+          "ms": 30,
+          "count": 2
+        },
+        "node3": {
+          "prep": 3,
+          "transfer": 32,
+          "ms": 33,
+          "count": 2
+        },
+        "total": 676,
+        "staticFps": 45.04504504504504,
+        "zoomFps": 14.144271570014144,
+        "refresh": 1
+      },
+      {
+        "run": 2,
+        "hops1": {
+          "prep": 2,
+          "transfer": 67,
+          "ms": 8,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 3,
+          "transfer": 32,
+          "ms": 11,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 3,
+          "transfer": 17,
+          "ms": 14,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 2,
+          "transfer": 23,
+          "ms": 11,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 3,
+          "transfer": 22,
+          "ms": 14,
+          "count": 2
+        },
+        "node3": {
+          "prep": 2,
+          "transfer": 20,
+          "ms": 20,
+          "count": 2
+        },
+        "total": 212,
+        "staticFps": 62.893081761006286,
+        "zoomFps": 25,
+        "refresh": 1
+      },
+      {
+        "run": 3,
+        "hops1": {
+          "prep": 2,
+          "transfer": 44,
+          "ms": 7,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 3,
+          "transfer": 33,
+          "ms": 9,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 3,
+          "transfer": 19,
+          "ms": 7,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 2,
+          "transfer": 43,
+          "ms": 20,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 2,
+          "transfer": 16,
+          "ms": 13,
+          "count": 2
+        },
+        "node3": {
+          "prep": 1,
+          "transfer": 15,
+          "ms": 13,
+          "count": 2
+        },
+        "total": 193,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 24.57002457002457,
+        "refresh": 0
+      },
+      {
+        "run": 4,
+        "hops1": {
+          "prep": 2,
+          "transfer": 56,
+          "ms": 10,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 2,
+          "transfer": 27,
+          "ms": 11,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 4,
+          "transfer": 17,
+          "ms": 9,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 2,
+          "transfer": 20,
+          "ms": 15,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 3,
+          "transfer": 22,
+          "ms": 14,
+          "count": 2
+        },
+        "node3": {
+          "prep": 2,
+          "transfer": 21,
+          "ms": 14,
+          "count": 2
+        },
+        "total": 229,
+        "staticFps": 62.11180124223603,
+        "zoomFps": 25.06265664160401,
+        "refresh": 1
+      }
+    ]
+  },
+  {
+    "size": 1000,
+    "edges": 2058,
+    "pair": [
+      "d1",
+      "d501"
+    ],
+    "measurements": [
+      {
+        "run": 0,
+        "hops1": {
+          "prep": 2,
+          "transfer": 24,
+          "ms": 9,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 3,
+          "transfer": 45,
+          "ms": 19,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 4,
+          "transfer": 19,
+          "ms": 13,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 3,
+          "transfer": 22,
+          "ms": 16,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 2,
+          "transfer": 19,
+          "ms": 22,
+          "count": 2
+        },
+        "node3": {
+          "prep": 2,
+          "transfer": 22,
+          "ms": 22,
+          "count": 2
+        },
+        "total": 342,
+        "staticFps": 60.60606060606061,
+        "zoomFps": 16.556291390728475,
+        "refresh": 1
+      },
+      {
+        "run": 1,
+        "hops1": {
+          "prep": 4,
+          "transfer": 82,
+          "ms": 12,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 4,
+          "transfer": 53,
+          "ms": 15,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 3,
+          "transfer": 21,
+          "ms": 15,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 4,
+          "transfer": 22,
+          "ms": 21,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 3,
+          "transfer": 25,
+          "ms": 21,
+          "count": 2
+        },
+        "node3": {
+          "prep": 3,
+          "transfer": 24,
+          "ms": 17,
+          "count": 2
+        },
+        "total": 321,
+        "staticFps": 64.51612903225806,
+        "zoomFps": 18.315018315018314,
+        "refresh": 1
+      },
+      {
+        "run": 2,
+        "hops1": {
+          "prep": 3,
+          "transfer": 31,
+          "ms": 10,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 3,
+          "transfer": 21,
+          "ms": 8,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 9,
+          "transfer": 39,
+          "ms": 11,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 7,
+          "transfer": 18,
+          "ms": 13,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 3,
+          "transfer": 21,
+          "ms": 16,
+          "count": 2
+        },
+        "node3": {
+          "prep": 7,
+          "transfer": 19,
+          "ms": 20,
+          "count": 2
+        },
+        "total": 341,
+        "staticFps": 63.29113924050633,
+        "zoomFps": 16.556291390728475,
+        "refresh": 1
+      },
+      {
+        "run": 3,
+        "hops1": {
+          "prep": 2,
+          "transfer": 70,
+          "ms": 9,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 3,
+          "transfer": 50,
+          "ms": 10,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 2,
+          "transfer": 22,
+          "ms": 15,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 4,
+          "transfer": 26,
+          "ms": 21,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 5,
+          "transfer": 28,
+          "ms": 24,
+          "count": 2
+        },
+        "node3": {
+          "prep": 2,
+          "transfer": 19,
+          "ms": 20,
+          "count": 2
+        },
+        "total": 318,
+        "staticFps": 65.359477124183,
+        "zoomFps": 18.050541516245488,
+        "refresh": 0
+      },
+      {
+        "run": 4,
+        "hops1": {
+          "prep": 2,
+          "transfer": 74,
+          "ms": 8,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 2,
+          "transfer": 56,
+          "ms": 11,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 2,
+          "transfer": 22,
+          "ms": 10,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 2,
+          "transfer": 28,
+          "ms": 16,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 4,
+          "transfer": 29,
+          "ms": 21,
+          "count": 2
+        },
+        "node3": {
+          "prep": 5,
+          "transfer": 22,
+          "ms": 18,
+          "count": 2
+        },
+        "total": 313,
+        "staticFps": 61.72839506172839,
+        "zoomFps": 18.050541516245488,
+        "refresh": 0
+      }
+    ]
+  },
+  {
+    "size": 5000,
+    "edges": 5037,
+    "pair": [
+      "d4",
+      "d504"
+    ],
+    "measurements": [
+      {
+        "run": 0,
+        "hops1": {
+          "prep": 13,
+          "transfer": 36,
+          "ms": 11,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 5,
+          "transfer": 61,
+          "ms": 12,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 3,
+          "transfer": 28,
+          "ms": 16,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 2,
+          "transfer": 27,
+          "ms": 17,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 12,
+          "transfer": 28,
+          "ms": 29,
+          "count": 3
+        },
+        "node3": {
+          "prep": 3,
+          "transfer": 28,
+          "ms": 31,
+          "count": 3
+        },
+        "total": 534,
+        "staticFps": 59.880239520958085,
+        "zoomFps": 12.936610608020699,
+        "refresh": 1
+      },
+      {
+        "run": 1,
+        "hops1": {
+          "prep": 5,
+          "transfer": 148,
+          "ms": 10,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 22,
+          "transfer": 58,
+          "ms": 11,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 5,
+          "transfer": 43,
+          "ms": 14,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 4,
+          "transfer": 34,
+          "ms": 16,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 4,
+          "transfer": 27,
+          "ms": 27,
+          "count": 3
+        },
+        "node3": {
+          "prep": 4,
+          "transfer": 29,
+          "ms": 28,
+          "count": 3
+        },
+        "total": 472,
+        "staticFps": 61.72839506172839,
+        "zoomFps": 13.054830287206267,
+        "refresh": 0
+      },
+      {
+        "run": 2,
+        "hops1": {
+          "prep": 5,
+          "transfer": 151,
+          "ms": 9,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 3,
+          "transfer": 27,
+          "ms": 11,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 4,
+          "transfer": 28,
+          "ms": 15,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 4,
+          "transfer": 30,
+          "ms": 17,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 3,
+          "transfer": 29,
+          "ms": 29,
+          "count": 3
+        },
+        "node3": {
+          "prep": 4,
+          "transfer": 27,
+          "ms": 30,
+          "count": 3
+        },
+        "total": 513,
+        "staticFps": 63.29113924050633,
+        "zoomFps": 9.460737937559129,
+        "refresh": 2
+      },
+      {
+        "run": 3,
+        "hops1": {
+          "prep": 3,
+          "transfer": 254,
+          "ms": 18,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 7,
+          "transfer": 116,
+          "ms": 28,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 7,
+          "transfer": 71,
+          "ms": 29,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 21,
+          "transfer": 77,
+          "ms": 52,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 8,
+          "transfer": 62,
+          "ms": 82,
+          "count": 3
+        },
+        "node3": {
+          "prep": 14,
+          "transfer": 62,
+          "ms": 67,
+          "count": 3
+        },
+        "total": 838,
+        "staticFps": 64.93506493506493,
+        "zoomFps": 7.407407407407407,
+        "refresh": 1
+      },
+      {
+        "run": 4,
+        "hops1": {
+          "prep": 3,
+          "transfer": 136,
+          "ms": 13,
+          "count": 1
+        },
+        "hops3": {
+          "prep": 9,
+          "transfer": 39,
+          "ms": 14,
+          "count": 3
+        },
+        "hops5": {
+          "prep": 5,
+          "transfer": 31,
+          "ms": 18,
+          "count": 5
+        },
+        "hops10": {
+          "prep": 6,
+          "transfer": 31,
+          "ms": 17,
+          "count": 10
+        },
+        "edge3": {
+          "prep": 5,
+          "transfer": 30,
+          "ms": 30,
+          "count": 3
+        },
+        "node3": {
+          "prep": 5,
+          "transfer": 33,
+          "ms": 35,
+          "count": 3
+        },
+        "total": 534,
+        "staticFps": 61.34969325153374,
+        "zoomFps": 12.690355329949238,
+        "refresh": 0
+      }
+    ]
+  }
+]

@@ -151,6 +151,7 @@
             {% if can_toggle_lock or can_edit %}
             <li><button type="button" class="dropdown-item d-flex align-items-center" id="mapAlignmentOpen" aria-controls="mapAlignmentPanel" aria-expanded="false"><i class="fas fa-crosshairs fa-fw me-2" aria-hidden="true"></i>{{ _('Выравнивание объектов') }}<i class="fas fa-chevron-right ms-auto ps-3" aria-hidden="true"></i></button></li>
             {% endif %}
+            <li><button type="button" class="dropdown-item" id="pathOpen" data-worker="{{ url_for('static', filename='js/dist/path-worker.min.js', v=asset_version) }}"><i class="fas fa-route fa-fw me-2" aria-hidden="true"></i>{{ 'Network Path Analysis' if current_locale == 'en' else 'Анализ сетевых путей' }}</button></li>
             <li><button type="button" class="dropdown-item" id="snmpEventsOpen"><i class="fas fa-bell fa-fw me-2" aria-hidden="true"></i><span data-snmp-events-menu></span><span class="badge bg-danger ms-2" data-snmp-events-badge hidden aria-live="polite"></span></button></li>
             <li><button type="button" class="dropdown-item" id="snmpBatchOpen"><i class="fas fa-network-wired fa-fw me-2" aria-hidden="true"></i><span data-snmp-batch-menu></span></button></li>
             <li><button type="button" class="dropdown-item" id="minimapToggle" onclick="toggleMinimap()"><i class="fas fa-map fa-fw me-2" aria-hidden="true"></i>{{ _('Мини-карта (обзор)') }}</button></li>

@@ -1,3 +1,4 @@
+import { pathStyles } from './pathAnalysis/styles.js';
 import { visibleLinkName } from './linkLabelText.js';
 // styles.js – стили Cytoscape.
 // Цвета подписей/групп зависят от темы и заданы ФУНКЦИЯМИ: они заново
@@ -611,5 +612,6 @@ export const CY_STYLE = [
             'border-opacity': 1,
             'z-index': 20
         }
-    }
+    },
+    ...pathStyles
 ];

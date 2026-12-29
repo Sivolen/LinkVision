@@ -4,6 +4,12 @@ import { syncDeviceLabelVisibility } from './deviceLabels.js';
 import { registerCleanup } from './moduleRegistry.js';
 
 let cy = null;
+let pathReveal = new Set();
+export function revealPath(ids) {
+    if (!ids.size && !pathReveal.size) return;
+    pathReveal = ids;
+    applyMapVisibility();
+}
 let statusFilter = 'all';
 let searchRevealId = null;
 
@@ -43,7 +49,7 @@ export function applyMapVisibility() {
     // every group, especially expensive with nested compound groups.
     cy.nodes().forEach(node => {
         if (node.data('isGroup') || node.data('isShape')) return;
-        const allowed = node.id() === searchRevealId || deviceVisibleByRules(node);
+        const allowed = pathReveal.has(node.id()) || node.id() === searchRevealId || deviceVisibleByRules(node);
         node.ancestors().forEach(parent => {
             populatedGroups.add(parent.id());
             if (allowed) visibleGroups.add(parent.id());
@@ -56,10 +62,10 @@ export function applyMapVisibility() {
                 // A group with only hidden members must not remain as a
                 // clickable empty container. Empty groups stay visible so a
                 // user can still edit them.
-                const hasVisibleMember = (!populatedGroups.has(node.id()) || visibleGroups.has(node.id())) && !isInsideCollapsedGroup(node);
+                const hasVisibleMember = pathReveal.has(node.id()) || (!populatedGroups.has(node.id()) || visibleGroups.has(node.id())) && !isInsideCollapsedGroup(node);
                 return hasVisibleMember ? node.show() : node.hide();
             }
-            ((node.id() === searchRevealId || deviceVisibleByRules(node)) && !isInsideCollapsedGroup(node) ? node.show() : node.hide());
+            (pathReveal.has(node.id()) || (node.id() === searchRevealId || deviceVisibleByRules(node)) && !isInsideCollapsedGroup(node) ? node.show() : node.hide());
         });
         cy.edges().forEach(edge => {
             if (edge.data('isCollapseProxy')) {
@@ -77,12 +83,12 @@ export function applyMapVisibility() {
                 return;
             }
             // Evaluate the rules, since rendered visibility can be stale inside the batch.
-            (edgeAllowed(edge) && !edge.data('_hiddenByCollapse') ? edge.show() : edge.hide());
+            (pathReveal.has(edge.id()) || edgeAllowed(edge) && !edge.data('_hiddenByCollapse') ? edge.show() : edge.hide());
         });
     });
     syncDeviceLabelVisibility();
     window.dispatchEvent(new CustomEvent('linkvision:map-filter-changed', { detail: { filtered: statusFilter !== 'all' } }));
 }
 
-export function cleanupVisibility() { cy = null; statusFilter = 'all'; searchRevealId = null; layerState = { deviceLayers: new Map(), linkLayers: new Map(), visible: null }; }
+export function cleanupVisibility() { cy = null; pathReveal.clear(); statusFilter = 'all'; searchRevealId = null; layerState = { deviceLayers: new Map(), linkLayers: new Map(), visible: null }; }
 registerCleanup(cleanupVisibility);

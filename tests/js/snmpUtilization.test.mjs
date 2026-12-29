@@ -196,7 +196,23 @@ assert.equal(toggle.pressed,'true','Enabled mode is restored on reload');
 assert.equal(labels.value,'traffic','Caption choice is restored too');
 restoredDispose();
 window.currentUserId=8;
-const otherUserDispose=initLinkUtilization(cy,1);
+const analysis={};
+const otherUserDispose=initLinkUtilization(cy,1,analysis);
+await analysis.open();
+runFrame();
+assert.equal(analysis.read('link_1').sides[0].state,'stale');
+const updated=[];
+analysis.changed=ids=>updated.push([...ids]);
+handlers.get('snmp_metrics')({map_id:1,interfaces:[
+    {interface_id:1,metrics:{state:'up',observed_at:now,tx_bps:95e6,rx_bps:75e6}}
+]});
+runFrame();
+assert.deepEqual(updated,[['link_1']]);
+assert.equal(analysis.read('link_1').sides[0].tx_bps,95e6);
+assert.equal(edge.style('label'),before.label);
+assert.deepEqual(edge.data(),before);
+analysis.close();
+assert.equal(analysis.read('link_1').sides,undefined);
 assert.equal(toggle.pressed,'false','Preferences belong to a user and map');
 otherUserDispose();
 window.currentUserId=7;
