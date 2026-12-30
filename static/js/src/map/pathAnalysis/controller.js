@@ -77,6 +77,7 @@ export function initPaths(cy,metrics) {
         if (picking()) pick(event.target);
     }
     function open(node,field) {
+        document.querySelector('#mapDeviceInspector:not([hidden]) #inspectorClose')?.click();
         if (panel.hidden) {
             panel.hidden=false;
             choices();

@@ -42,6 +42,7 @@ LinkVision - Современный дизайн (финальная верси�
   cursor: default;
   scrollbar-width: thin;
 }
+.map-device-inspector:not([hidden]) ~ .lv-path { visibility:hidden; }
 .lv-path [hidden] { display:none !important; }
 .lv-path header, .lv-path .pa-actions { display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
 .lv-path header { justify-content:space-between; font-size:17px; }

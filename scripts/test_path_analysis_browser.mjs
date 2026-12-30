@@ -42,7 +42,9 @@ const worker=template.match(/id="pathOpen"[^>]+filename='([^']+)'/)[1];
 const html=`<!doctype html><html lang="ru" data-theme="light"><meta charset="utf-8"><link rel="stylesheet" href="/static/css/bootstrap.min.css"><link rel="stylesheet" href="/static/css/style.css">
 <style>body{margin:0}#viewport{position:relative;width:100vw;height:calc(100vh - 48px);overflow:hidden;background:var(--bg-primary)}#map{position:absolute;inset:0}#tools{padding:6px 16px;height:48px;display:flex;align-items:center;gap:16px;background:var(--bg-secondary);color:var(--text-primary)}</style>
 <div id="tools"><strong>LinkVision</strong><button id="pathOpen" data-worker="/static/${worker}" class="btn btn-sm btn-primary">Анализ сетевых путей</button><span id="title"></span></div>
-<div class="map-container" id="viewport"><div id="map"></div></div><button hidden id="captureMapArea"></button><button hidden id="exportFullMap"></button>
+<div class="map-container" id="viewport"><div id="map"></div>
+<aside class="map-device-inspector" id="mapDeviceInspector" hidden><button id="inspectorClose" onclick="this.parentElement.hidden=true">×</button></aside>
+</div><button hidden id="captureMapArea"></button><button hidden id="exportFullMap"></button>
 <script src="/static/js/cytoscape.min.js"></script><script src="/app.js"></script></html>`;
 const server=createServer(async(req,res)=>{
     const path=req.url.split('?')[0];
@@ -126,6 +128,15 @@ async function verify(type) {
             return before;
         });
         await form('hops',1);
+        const inspector=page.locator('#mapDeviceInspector');
+        await inspector.evaluate(el=>el.hidden=false);
+        assert.equal(await page.locator('.lv-path').isVisible(),false);
+        await page.click('#inspectorClose');
+        assert.equal(await page.locator('.lv-path article').count(),1);
+        await inspector.evaluate(el=>el.hidden=false);
+        await page.click('#pathOpen');
+        assert.equal(await inspector.isVisible(),false);
+        assert.equal(await page.locator('.lv-path article').isVisible(),true);
         await click('fit');
         await picture('shortest');
         await form('hops',5);
