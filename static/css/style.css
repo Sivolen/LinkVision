@@ -6120,3 +6120,55 @@ details.snmp-device-settings > .snmp-inventory { margin:0 12px; padding:4px 0 12
 #snmpBatchModal.discovery-workspace .discovery-device-name { font-size: 13px; }
 #snmpBatchModal.discovery-workspace .discovery-review-policies .form-check-label { font-size: 13px; font-weight: 400; }
 #snmpBatchModal.discovery-workspace .discovery-review-policies [data-network-existing-options] > summary { font-size: 12px; }
+
+/* Routing Explorer uses the map panel controls and native modal focus management. */
+.map-container .lv-path:not(.ni-wide) {width:min(var(--ni-width,390px),calc(100% - 28px))}
+.lv-path.ni-small {max-height:62px;overflow:hidden}
+.lv-path.ni-small > :not(header) {display:none}
+.lv-path .ni-grip {position:absolute;left:0;top:0;height:100%;width:7px;cursor:ew-resize;touch-action:none}
+.lv-path button[aria-pressed="true"],.lv-path .pa-primary {background:var(--accent-color);color:white}
+.lv-path .ni-hop {padding:8px 12px;border-left:2px solid var(--accent-color);margin:8px 0;background:var(--bg-primary);overflow-wrap:anywhere}
+.lv-path .ni-hop summary {color:var(--text-primary)}
+.lv-path .ni-hop :is(small,span) {display:block;margin:3px 0;font-variant-numeric:tabular-nums}
+.lv-path .ni label:has(input[type=checkbox]),.ni-wide label:has(input[type=checkbox]) {display:flex;align-items:center;gap:6px}
+dialog.lv-path.ni-wide {position:fixed;inset:0;margin:auto;width:min(1560px,96vw);height:92dvh;max-height:96dvh}
+dialog.lv-path.ni-wide[open] {display:flex;flex-direction:column;gap:6px}
+.ni-wide::backdrop {background:color-mix(in srgb,var(--text-primary) 20%,transparent)}
+.lv-path.ni-wide header select {width:min(360px,55%);font-size:14px}
+.ni-wide .pa-actions {margin:2px 0;gap:6px}
+.ni-wide .pa-actions label {flex:1;min-width:104px}
+.ni-wide .ni-content {display:flex;flex:1;flex-direction:column;min-height:120px;min-width:0;overflow:auto;gap:8px}
+.ni-scroll {overflow:auto;min-height:70px}
+.ni-scroll table {width:100%;font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ni-scroll th {position:sticky;top:0;z-index:2;background:var(--bg-primary);text-align:left;padding:6px 10px}
+.ni-scroll td {font-size:13px;min-width:auto;padding:8px 10px;max-width:420px;overflow:auto}
+.ni-scroll td:first-child {position:static}
+.ni-scroll tr:hover td {background:var(--bg-primary)}
+.ni-scroll details {font-family:monospace}
+.ni-compact .ni-scroll td {padding:4px 10px}
+.ni-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}
+.lv-path :is(summary,button,input,select):focus-visible {outline:2px solid var(--accent-color);outline-offset:1px}
+@media(max-width:700px){
+  .map-container .lv-path:not(.ni-wide){width:calc(100% - 12px)}
+  .ni-grip{display:none}
+  .ni-wide .pa-actions{flex-wrap:nowrap;overflow-x:auto}
+  .ni-wide .pa-actions > *{flex-shrink:0;white-space:nowrap}
+}
+
+
+.ni-wide .pa-actions > button { flex:0 0 auto; white-space:nowrap; }
+.ni-wide .pa-actions label { min-width:118px; }
+.ni-wide .pa-actions { flex-wrap:wrap; }
+.ni-wide .ni-content > .pa-actions { flex:0 0 auto; }
+.ni-wide .pa-actions:has([data-key]) { flex-wrap:nowrap; overflow-x:auto; padding:4px 2px; }
+.ni-wide button[aria-pressed="true"] { background:var(--accent-color); color:var(--bg-secondary); }
+.ni-wide button { min-height:32px; }
+.ni-wide :is(td,th) button { min-height:26px; }
+.lv-path .ni-hop summary small, .lv-path .ni-hop summary span { overflow-wrap:anywhere; }
+.lv-path input[type=checkbox] { appearance:auto; width:15px; height:15px; flex:none; padding:0; }
+@media(max-width:900px),(max-height:680px) {
+  .ni-wide .pa-actions:has([data-key]),.ni-wide .pa-actions:has(.pa-primary) { flex-wrap:nowrap; overflow:auto; }
+  .ni-wide .pa-actions:has(.pa-primary) > label { flex:1 0 125px; }
+  dialog.lv-path.ni-wide {padding:10px; height:97dvh; width:98vw; gap:3px}
+  .ni-wide .ni-content {min-height:100px;}
+}

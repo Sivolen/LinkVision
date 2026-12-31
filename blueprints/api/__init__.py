@@ -42,3 +42,4 @@ api_bp.register_blueprint(snmp.snmp_bp)
 
 from .network_discovery import network_discovery_bp
 api_bp.register_blueprint(network_discovery_bp)
+from . import intelligence

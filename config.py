@@ -82,6 +82,7 @@ class Config:
     BABEL_TRANSLATION_DIRECTORIES = "translations"
 
     VERSION = "2.14.3-dev"
+    NI_SSH_NETWORKS = os.getenv("NI_SSH_NETWORKS", "")
     SNMP_ENCRYPTION_KEY = os.getenv("SNMP_ENCRYPTION_KEY")
     # Хеш собранных фронтенд-файлов. Позволяет клиентам заметить обновление
     # (и обойти кэш браузера), даже если VERSION забыли поднять. Считается один

@@ -258,6 +258,8 @@ def create_app(*, start_background_services=True, allow_unconfigured_admin=False
             atexit.register(stop_dispatcher)
         start_monitor()
         atexit.register(stop_monitor)
+        from services import network_collection
+        atexit.register(network_collection.start(app))
         snmp_scheduler.start(app)
         atexit.register(snmp_scheduler.stop, app)
 

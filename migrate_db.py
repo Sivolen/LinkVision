@@ -628,6 +628,8 @@ def run_migration():
         _add_ordering_columns(conn)
         _migrate_quality(conn)
         _migrate_quality_profiles(conn)
+        from models import db
+        db.metadata.create_all(conn, tables=[t for t in db.metadata.tables.values() if t.name.startswith('network_')])
         _migrate_indexes(conn)
         print("Все структурные миграции и индексы применены одной транзакцией.")
 

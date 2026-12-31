@@ -574,6 +574,11 @@ export function initDeviceInspector(cy) {
     cy.on('data add remove','edge',onEdgeChanged);
     cy.on(QUALITY_MEASUREMENTS_EVENT, 'node', onQualityMeasurements);
     cy.on('remove', 'node', onRemove);
+    const routing = field('inspectorRouting');
+    const exploreRoutes = () => {
+        if (currentNode) cy.scratch('_routingExplorer')?.(currentNode);
+    };
+    routing?.addEventListener('click', exploreRoutes);
     close.addEventListener('click', hide);
     settingsForm?.addEventListener('submit', saveSettings);
     addIp?.addEventListener('click', onAddIp);
@@ -594,6 +599,7 @@ export function initDeviceInspector(cy) {
         clearTimeout(linksRefreshTimer);
         cy.off(QUALITY_MEASUREMENTS_EVENT, 'node', onQualityMeasurements);
         cy.off('remove', 'node', onRemove);
+        routing?.removeEventListener('click', exploreRoutes);
         close.removeEventListener('click', hide);
         settingsForm?.removeEventListener('submit', saveSettings);
         addIp?.removeEventListener('click', onAddIp);

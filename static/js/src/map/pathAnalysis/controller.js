@@ -1,3 +1,4 @@
+import {intelligence} from './intelligence.js';
 import {device,physical,direction,describe,snapshot,overlap} from './snapshot.js';
 import {overlay} from './overlay.js';
 import {buildPanel,element,action,tr,modes,card,comparison} from './panel.js';
@@ -74,6 +75,7 @@ export function initPaths(cy,metrics) {
         cy.scratch('_pathPicking',picking());
     }
     function tap(event) {
+        if (network.pick(event.target)) return;
         if (picking()) pick(event.target);
     }
     function open(node,field) {
@@ -88,6 +90,7 @@ export function initPaths(cy,metrics) {
             window.addEventListener('linkvision:map-filter-changed',filterChanged);
             if (!node) cy.nodes(':selected').filter(n=>nodes.has(n.id())).slice(0,2).forEach(n=>pick(n));
         }
+        if (node) network.physical();
         if (node) pick(node,field);
         cy.scratch('_pathPicking',picking());
     }
@@ -121,6 +124,7 @@ export function initPaths(cy,metrics) {
     }
     function close() {
         if (panel.hidden) return;
+        network.close();
         panel.hidden=true;
         cy.off('tap','node',tap);
         cy.off('add remove move data',topology);
@@ -248,6 +252,7 @@ export function initPaths(cy,metrics) {
         }).catch(fail);
     }
     function update(ids) {
+        network.update(ids);
         if (!graph || stale || !ids.size) return;
         dirty=true;
         if (!result) {
@@ -301,7 +306,7 @@ export function initPaths(cy,metrics) {
             return;
         }
         clearTimeout(timer);
-        timer=setTimeout(choices,160);
+        timer=setTimeout(()=>{choices();network.changed();},160);
         if (submit.disabled || result) invalidate();
     }
     function invalidate() {
@@ -342,6 +347,11 @@ export function initPaths(cy,metrics) {
         label.prepend(check);
         container.prepend(label);
     }
+    const network=intelligence(cy,panel,layer,metrics,clear);
+    cy.scratch('_routingExplorer',node=>{
+        open(node,'start');
+        network.exploreDevice(node);
+    });
     const launch=()=>open();
     button.addEventListener('click',launch);
     cy.scratch('_pathMenu',node=>['start','end'].map((field,i)=>({
@@ -382,6 +392,8 @@ export function initPaths(cy,metrics) {
     reset();
     return ()=>{
         close();
+        network.destroy();
+        cy.removeScratch('_routingExplorer');
         panel.remove();
         button.removeEventListener('click',launch);
         cy.removeScratch('_pathMenu');

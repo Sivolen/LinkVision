@@ -671,3 +671,65 @@ class NetworkLinkEvidence(db.Model):
     evidence = db.Column(db.JSON, nullable=False, default=dict)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     link = db.relationship("Link", backref=db.backref("discovery_evidence", uselist=False, cascade="all, delete-orphan"))
+
+class NetworkProfile(db.Model):
+    scope = db.Column(db.String(64), primary_key=True)
+    settings = db.Column(db.JSON, nullable=False, default=dict)
+    encrypted = db.Column(db.LargeBinary)
+
+
+class NetworkJob(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    device_id = db.Column(db.Integer, db.ForeignKey("device.id", ondelete="CASCADE"), nullable=False, index=True)
+    map_id = db.Column(db.Integer, nullable=False)
+    active = db.Column(db.Integer, unique=True)
+    state = db.Column(db.String(24), nullable=False, default="queued")
+    options = db.Column(db.JSON, nullable=False)
+    created = db.Column(db.Float, nullable=False)
+    finished = db.Column(db.Float)
+    progress = db.Column(db.Integer, default=0)
+    error = db.Column(db.String(64))
+
+
+class NetworkSnapshot(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    device_id = db.Column(db.Integer, db.ForeignKey("device.id", ondelete="CASCADE"), nullable=False)
+    dataset = db.Column(db.String(30), nullable=False)
+    vrf = db.Column(db.String(80), nullable=False)
+    target = db.Column(db.String(50), nullable=False, default="")
+    source = db.Column(db.String(32), nullable=False)
+    collected = db.Column(db.Float, nullable=False)
+    count = db.Column(db.Integer, nullable=False, default=0)
+    current = db.Column(db.Boolean, nullable=False, default=False)
+    records = db.Column(db.JSON)
+    __table_args__ = (db.Index("ix_network_current", device_id, dataset, vrf, target, current),)
+
+
+class NetworkRoute(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("network_snapshot.id", ondelete="CASCADE"), nullable=False)
+    prefix = db.Column(db.String(50), nullable=False)
+    family = db.Column(db.Integer, nullable=False)
+    protocol = db.Column(db.String(48), nullable=False)
+    kind = db.Column(db.String(40), nullable=False)
+    distance = db.Column(db.Integer)
+    metric = db.Column(db.BigInteger)
+    selected = db.Column(db.Boolean)
+    fib = db.Column(db.Boolean)
+    __table_args__ = (
+        db.Index("ix_route_prefix", snapshot_id, prefix, id),
+        db.Index("ix_route_protocol", snapshot_id, protocol, id),
+        db.Index("ix_route_family", snapshot_id, family, id),
+        db.Index("ix_route_kind", snapshot_id, kind, id),
+    )
+
+
+class NetworkHop(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    route_id = db.Column(db.Integer, db.ForeignKey("network_route.id", ondelete="CASCADE"), nullable=False, index=True)
+    ip = db.Column(db.String(45), index=True)
+    interface = db.Column(db.String(255), index=True)
+    vrf = db.Column(db.String(80))
+    weight = db.Column(db.Integer)
+    state = db.Column(db.String(32))
+    recursive = db.Column(db.Boolean)

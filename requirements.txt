@@ -62,3 +62,5 @@ coverage>=6.0.0
 pysnmp==7.1.31; python_full_version < "3.11.5"
 pysnmp==7.1.35; python_full_version >= "3.11.5"
 cryptography==50.0.2
+paramiko>=3.5.1,<6
+defusedxml==0.7.1
